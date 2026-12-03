@@ -79,6 +79,26 @@ class TestGuard(unittest.TestCase):
             self.assertEqual(run("道路構造令"), 0)
 
 
+class TestNewProject(unittest.TestCase):
+    def test_relative_data_root_link_resolves(self):
+        import os
+        import shutil
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            shutil.copytree(ROOT / "tools", d / "tools")
+            shutil.copytree(ROOT / "domains", d / "domains")
+            shutil.copytree(ROOT / "projects" / "_template", d / "projects" / "_template")
+            env = dict(os.environ)
+            env.pop("KENKON_PROJECTS_ROOT", None)
+            r = subprocess.run([sys.executable, str(d / "tools" / "new_project.py"), "--no", "2026-999",
+                                "--name", "相対テスト", "--domain", "道路", "--client", "X",
+                                "--data-root", "data"], cwd=d, capture_output=True, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace"))
+            link = d / "projects" / "2026-999_相対テスト"
+            self.assertTrue(link.is_symlink())
+            self.assertTrue((link / "CLAUDE.md").exists(), "リンク先が解決できない")
+
+
 class TestPublicRepoSafety(unittest.TestCase):
     """公開リポジトリに実データが入らないことを検査する。"""
 

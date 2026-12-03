@@ -51,7 +51,8 @@ def main(argv=None):
 
     folder = f"{a.no}_{a.name}"
     link = ROOT / "projects" / folder
-    dest = Path(a.data_root) / folder if a.data_root else link
+    # 相対パスはカレントディレクトリ基準で絶対パスにする（リンクの参照先が projects/ 基準にずれるのを防ぐ）
+    dest = Path(a.data_root).resolve() / folder if a.data_root else link
     if dest.exists():
         sys.exit(f"既に存在します: {dest}")
     shutil.copytree(TEMPLATE, dest)
