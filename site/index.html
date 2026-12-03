@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>建コンナビ ポータル</title>
+<style>
+:root{
+  --bg:#f6f7f9;--surface:#ffffff;--ink:#1c2330;--muted:#5b6474;--line:#dde1e7;
+  --accent:#1f5fae;--accent-soft:#e7effa;--warn:#a3480f;--warn-soft:#fbeee4;--ok:#1d7a4a;
+  --radius:10px;--font:"Hiragino Sans","Noto Sans JP","Yu Gothic UI","Meiryo",system-ui,sans-serif;
+  --mono:ui-monospace,"SFMono-Regular",Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#12161d;--surface:#1a2029;--ink:#e6e9ee;--muted:#9aa3b2;--line:#2c3440;
+  --accent:#7fb0ef;--accent-soft:#1e2b3d;--warn:#f0a774;--warn-soft:#33241a;--ok:#6fcf9b;}}
+:root[data-theme="dark"]{
+  --bg:#12161d;--surface:#1a2029;--ink:#e6e9ee;--muted:#9aa3b2;--line:#2c3440;
+  --accent:#7fb0ef;--accent-soft:#1e2b3d;--warn:#f0a774;--warn-soft:#33241a;--ok:#6fcf9b;}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font);line-height:1.7;font-size:15px}
+header{background:var(--surface);border-bottom:1px solid var(--line)}
+.wrap{max-width:1080px;margin:0 auto;padding:0 16px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 0}
+.brand{font-weight:700;font-size:18px;letter-spacing:.02em}
+.brand small{display:block;font-weight:400;font-size:12px;color:var(--muted)}
+nav a{color:var(--muted);text-decoration:none;margin-left:14px;font-size:14px}
+nav a:hover{color:var(--accent)}
+h2{font-size:19px;margin:40px 0 12px;padding-bottom:6px;border-bottom:2px solid var(--line)}
+p.lead{color:var(--muted);margin:4px 0 16px}
+.flow{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.step{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px}
+.step .n{display:inline-block;background:var(--accent);color:var(--surface);border-radius:999px;width:26px;height:26px;text-align:center;font-weight:700;line-height:26px;margin-right:6px}
+.step h3{margin:0 0 6px;font-size:16px}
+.step p{margin:0;color:var(--muted);font-size:14px}
+code,kbd{font-family:var(--mono);font-size:13px;background:var(--accent-soft);color:var(--accent);padding:1px 6px;border-radius:5px}
+.table-wrap{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:9px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{background:var(--accent-soft);font-weight:600;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+.rules{background:var(--warn-soft);border:1px solid var(--warn);border-radius:var(--radius);padding:12px 18px}
+.rules h3{margin:4px 0 6px;color:var(--warn);font-size:16px}
+.rules ol{margin:0;padding-left:20px}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+input[type=search]{flex:1 1 240px;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit}
+.chip{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:999px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}
+.chip[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--surface)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.card .meta{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.card .id{font-family:var(--mono);font-size:12px;color:var(--muted)}
+.card .cat{font-size:12px;color:var(--accent);background:var(--accent-soft);border-radius:999px;padding:1px 8px}
+.card h3{margin:0;font-size:15px}
+.card pre{margin:0;white-space:pre-wrap;word-break:break-word;font-family:var(--font);font-size:13.5px;color:var(--muted);flex:1}
+.copy{align-self:flex-end;border:1px solid var(--accent);color:var(--accent);background:transparent;border-radius:7px;padding:4px 12px;font:inherit;font-size:13px;cursor:pointer}
+.copy.done{border-color:var(--ok);color:var(--ok)}
+.count{color:var(--muted);font-size:13px}
+footer{color:var(--muted);font-size:13px;padding:40px 0 30px}
+.theme{border:1px solid var(--line);background:var(--surface);color:var(--muted);border-radius:7px;padding:4px 10px;font:inherit;font-size:13px;cursor:pointer}
+@media (max-width:720px){.flow{grid-template-columns:1fr}nav{display:none}}
+</style>
+</head>
+<body>
+<header><div class="wrap top">
+  <div class="brand">建コンナビ<small>建設コンサルタント業務の Claude Code 支援システム</small></div>
+  <div><nav><a href="#flow">作業の型</a><a href="#commands">コマンド</a><a href="#prompts">プロンプト50選</a><a href="#rules">守秘ルール</a><a href="#docs">文書</a></nav>
+  <button class="theme" id="theme" type="button">表示切替</button></div>
+</div></header>
+
+<main class="wrap">
+<h2 id="flow">報告書を3分の1にする作業の型</h2>
+<p class="lead">いきなり本文を書かせない。根拠ファイルにないことはAIに書かせない。</p>
+<div class="flow">
+  <div class="step"><h3><span class="n">1</span>条件整理</h3><p>仕様書・議事録から目的・設計条件・基準の版・未確定事項を表にする。<br><code>/conditions 業務番号</code></p></div>
+  <div class="step"><h3><span class="n">2</span>データ整理</h3><p>現地調査メモ・写真・測定データを報告書で使える表にする。<br><code>/field-survey 業務番号</code></p></div>
+  <div class="step"><h3><span class="n">3</span>本文執筆</h3><p>①②だけを根拠に、構成案→本文の順で章ごとに書く。<br><code>/report-draft 業務番号 第N章</code></p></div>
+</div>
+
+<h2 id="commands">コマンドと専門 Subagent</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>コマンド</th><th>用途</th><th>Subagent</th><th>成果物</th></tr></thead>
+<tbody>
+<tr><td><code>/new-project</code></td><td>業務番号ベースの業務フォルダ作成</td><td>—</td><td>projects/YYYY-NNN_業務名/</td></tr>
+<tr><td><code>/conditions</code></td><td>条件整理（第1段階）</td><td>data-organizer</td><td>04_検討/01_条件整理表.md</td></tr>
+<tr><td><code>/field-survey</code></td><td>現地調査メモ・写真・測定データの整理</td><td>field-survey-organizer</td><td>調査結果整理表・写真台帳</td></tr>
+<tr><td><code>/report-draft</code></td><td>報告書の章ドラフト（構成案→本文）</td><td>report-drafter</td><td>05_報告書/第N章_*.md</td></tr>
+<tr><td><code>/application</code></td><td>申請書の様式分解・字数制限内の記載案</td><td>application-writer</td><td>06_申請書/</td></tr>
+<tr><td><code>/proposal</code></td><td>技術提案書を評価基準から組み立て</td><td>proposal-writer</td><td>評価基準対応表・原稿</td></tr>
+<tr><td><code>/meeting-sheet</code></td><td>打合せ確認シート</td><td>meeting-assistant</td><td>01_打合せ/</td></tr>
+<tr><td><code>/minutes</code></td><td>議事録整形</td><td>meeting-assistant</td><td>01_打合せ/</td></tr>
+<tr><td><code>/review</code></td><td>照査支援（マーカー・整合・表記・字数・守秘）</td><td>quality-reviewer</td><td>90_照査/</td></tr>
+</tbody></table></div>
+
+<h2 id="prompts">すぐ使えるプロンプト50選</h2>
+<p class="lead"><code>{業務番号}</code> などの波括弧を置き換えて使う。原本は <code>prompts/prompts.json</code>。</p>
+<div class="tools">
+  <input type="search" id="q" placeholder="キーワードで検索（例：字数、写真、比較）" aria-label="プロンプトを検索">
+  <div id="cats"></div>
+  <span class="count" id="count"></span>
+</div>
+<div class="grid" id="grid"></div>
+
+<h2 id="rules">守秘・技術士法の絶対ルール</h2>
+<div class="rules">
+  <h3>どの業務でも、誰でも、例外なし</h3>
+  <ol>
+    <li>発注者名・業務名・特定地名・関係者名を外部検索に含めない（フックが自動ブロック）。</li>
+    <li>推測で数値・基準・条文を埋めない。不明は【要データ】【要確認】。</li>
+    <li>数値・判断には出典を付ける。基準の版は業務 CLAUDE.md で確定したものを使う。</li>
+    <li>個人名は「地権者A」等に置換。原本をコピーしない。</li>
+    <li>技術的判断は技術士が行う（【技術士判断】）。AIの出力は下書き。</li>
+    <li>99_納品へはAIが書き込まない。外部への送信は必ず人が行う。</li>
+  </ol>
+</div>
+
+<h2 id="docs">文書</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>No</th><th>文書</th><th>内容</th></tr></thead>
+<tbody>
+<tr><td>01</td><td><a href="../docs/01_導入ガイド.md">導入ガイド</a></td><td>契約プラン、インストール、業務データの置き場所</td></tr>
+<tr><td>02</td><td><a href="../docs/02_フォルダ設計.md">フォルダ設計</a></td><td>業務番号ベースのフォルダと命名規則</td></tr>
+<tr><td>03</td><td><a href="../docs/03_業務フロー.md">業務フロー</a></td><td>報告書・申請書・提案書・現地調査・打合せ</td></tr>
+<tr><td>04</td><td><a href="../docs/04_CLAUDE.md_4階層設計.md">CLAUDE.md 4階層設計</a></td><td>個人・事務所・分野・業務の4層</td></tr>
+<tr><td>05</td><td><a href="../docs/05_MCP連携ガイド.md">MCP連携ガイド</a></td><td>外部連携の原則と審査</td></tr>
+<tr><td>06</td><td><a href="../docs/06_AI利用規程.md">AI利用規程</a></td><td>守秘義務・技術士法・AI倫理</td></tr>
+<tr><td>07</td><td><a href="../docs/07_教育カリキュラム.md">教育カリキュラム</a></td><td>展開4フェーズと20日カリキュラム</td></tr>
+<tr><td>08</td><td><a href="../docs/08_生産性と収益戦略.md">生産性と収益戦略</a></td><td>効果測定、件数増・単価アップ</td></tr>
+</tbody></table></div>
+</main>
+<footer class="wrap">建コンナビ — 社内専用。業務データはこのページに含めない。</footer>
+
+<script src="prompts.js"></script>
+<script>
+(function(){
+  var root=document.documentElement;
+  try{var t=localStorage.getItem("kn-theme");if(t)root.setAttribute("data-theme",t);}catch(e){}
+  document.getElementById("theme").addEventListener("click",function(){
+    var dark=root.getAttribute("data-theme")==="dark"||(!root.getAttribute("data-theme")&&matchMedia("(prefers-color-scheme: dark)").matches);
+    var next=dark?"light":"dark";root.setAttribute("data-theme",next);
+    try{localStorage.setItem("kn-theme",next);}catch(e){}
+  });
+
+  var items=window.PROMPTS||[];
+  var cats=["すべて"];items.forEach(function(p){if(cats.indexOf(p.cat)<0)cats.push(p.cat);});
+  var state={cat:"すべて",q:""};
+  var catBox=document.getElementById("cats"),grid=document.getElementById("grid"),count=document.getElementById("count");
+  cats.forEach(function(c){
+    var b=document.createElement("button");b.type="button";b.className="chip";b.textContent=c;
+    b.setAttribute("aria-pressed",c===state.cat?"true":"false");
+    b.addEventListener("click",function(){state.cat=c;
+      [].forEach.call(catBox.children,function(x){x.setAttribute("aria-pressed",x.textContent===c?"true":"false");});render();});
+    catBox.appendChild(b);
+  });
+  document.getElementById("q").addEventListener("input",function(e){state.q=e.target.value.trim();render();});
+
+  function copy(text,btn){
+    function done(){btn.textContent="コピーしました";btn.classList.add("done");
+      setTimeout(function(){btn.textContent="コピー";btn.classList.remove("done");},1500);}
+    if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(text).then(done,fallback);}else{fallback();}
+    function fallback(){var ta=document.createElement("textarea");ta.value=text;document.body.appendChild(ta);ta.select();
+      try{document.execCommand("copy");done();}catch(e){}document.body.removeChild(ta);}
+  }
+  function render(){
+    grid.textContent="";
+    var q=state.q.toLowerCase();
+    var list=items.filter(function(p){
+      return (state.cat==="すべて"||p.cat===state.cat)&&(!q||(p.id+p.title+p.body).toLowerCase().indexOf(q)>=0);});
+    list.forEach(function(p){
+      var c=document.createElement("article");c.className="card";
+      var m=document.createElement("div");m.className="meta";
+      var id=document.createElement("span");id.className="id";id.textContent=p.id;
+      var cat=document.createElement("span");cat.className="cat";cat.textContent=p.cat;
+      m.appendChild(id);m.appendChild(cat);
+      var h=document.createElement("h3");h.textContent=p.title;
+      var pre=document.createElement("pre");pre.textContent=p.body;
+      var b=document.createElement("button");b.type="button";b.className="copy";b.textContent="コピー";
+      b.addEventListener("click",function(){copy(p.body,b);});
+      c.appendChild(m);c.appendChild(h);c.appendChild(pre);c.appendChild(b);grid.appendChild(c);
+    });
+    count.textContent=list.length+" / "+items.length+" 件";
+  }
+  render();
+})();
+</script>
+</body>
+</html>

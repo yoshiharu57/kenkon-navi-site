@@ -1,0 +1,23 @@
+# ===== 業務データは絶対にリポジトリに入れない（守秘義務） =====
+# 仕組み（ルール・テンプレート・ツール）だけを Git で共有し、
+# 業務フォルダの中身は社内ファイルサーバ／SharePoint 等で管理する。
+projects/*
+!projects/_template/
+!projects/README.md
+!projects/SAMPLE-0000_サンプル市道改良予備設計/
+proposals/*
+!proposals/_template/
+!proposals/README.md
+
+# 個人設定
+.claude/settings.local.json
+CLAUDE.local.md
+
+# 生成物
+*.docx
+!templates/**/reference.docx
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+~$*

@@ -1,0 +1,3 @@
+# この業務で WebSearch / WebFetch に含めてはいけない語（1行1語）
+# 発注者名・業務名・特定箇所の地名・関係者名・未公表の計画名などを書く。
+# 「#」で始まる行はコメント。tools/hooks/guard_confidential.py が自動参照する。

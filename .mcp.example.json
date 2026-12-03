@@ -1,0 +1,10 @@
+{
+  "_説明": "承認済みの MCP サーバだけを .mcp.json に記載する。機密性の高い接続は claude mcp add --scope local で各自設定する。詳細は docs/05_MCP連携ガイド.md",
+  "mcpServers": {
+    "example-readonly-docs": {
+      "command": "<承認済みサーバの起動コマンド>",
+      "args": ["--read-only", "--root", "<対象フォルダ>"],
+      "env": {}
+    }
+  }
+}
