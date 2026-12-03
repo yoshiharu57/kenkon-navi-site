@@ -9,6 +9,13 @@ proposals/*
 !proposals/_template/
 !proposals/README.md
 
+# ===== 実データを書き込むファイル（このリポジトリは公開のため絶対にコミットしない） =====
+# 公開してよいのはひな形（*.example.*）だけ。実ファイルは各PC／社内サーバに置く。
+config/機密語_共通.txt
+knowledge/技術者・実績一覧.md
+*.local.md
+*.local.txt
+
 # 個人設定
 .claude/settings.local.json
 CLAUDE.local.md

@@ -2,7 +2,7 @@
 """PreToolUse フック：WebSearch / WebFetch に機密語が含まれていたらブロックする。
 
 機密語の出典:
-  - config/機密語_共通.txt
+  - config/機密語_共通.txt（Git 管理外の実ファイル。ひな形は 機密語_共通.example.txt）
   - projects/*/機密語.txt（全業務分）
   - proposals/*/機密語.txt（あれば）
 一致した場合は exit code 2 で Claude にブロック理由を返す（ツールは実行されない）。

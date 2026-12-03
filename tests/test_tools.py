@@ -79,6 +79,29 @@ class TestGuard(unittest.TestCase):
             self.assertEqual(run("道路構造令"), 0)
 
 
+class TestPublicRepoSafety(unittest.TestCase):
+    """公開リポジトリに実データが入らないことを検査する。"""
+
+    def test_sensitive_files_are_ignored(self):
+        paths = [
+            "config/機密語_共通.txt",
+            "knowledge/技術者・実績一覧.md",
+            "projects/2026-012_実案件/CLAUDE.md",
+            "proposals/R08-001_実案件/03_提案書原稿/原稿.md",
+            "メモ.local.md",
+            "05_報告書.docx",
+        ]
+        for p in paths:
+            r = subprocess.run(["git", "check-ignore", "-q", "--no-index", p], cwd=ROOT)
+            self.assertEqual(r.returncode, 0, f"{p} が .gitignore で除外されていない")
+
+    def test_templates_are_tracked(self):
+        for p in ["projects/_template/CLAUDE.md", "config/機密語_共通.example.txt",
+                  "knowledge/技術者・実績一覧.example.md"]:
+            r = subprocess.run(["git", "check-ignore", "-q", "--no-index", p], cwd=ROOT)
+            self.assertNotEqual(r.returncode, 0, f"{p} が除外されている")
+
+
 class TestPrompts(unittest.TestCase):
     def test_fifty_prompts_ten_per_category(self):
         items = json.loads((ROOT / "prompts" / "prompts.json").read_text(encoding="utf-8"))
