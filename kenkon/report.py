@@ -100,7 +100,7 @@ def check(project: Path, chs: list[Chapter]) -> list[str]:
 
 
 def run(project_dir: str | Path, title: str | None = None, final: bool = False) -> Result:
-    from . import hikari, ledger, schedule
+    from . import hikari, ledger, review_plan
     project = Path(project_dir)
     chs = chapters(project)
     if not chs:
@@ -111,7 +111,7 @@ def run(project_dir: str | Path, title: str | None = None, final: bool = False) 
     if final and pending:
         raise ReportError(f"[要確認] が {pending}件 残っているため、下書き表示を外せません")
     body = "\n\n<!-- pagebreak -->\n\n".join(c.path.read_text(encoding="utf-8").strip() for c in chs) + "\n"
-    body = schedule.expand(hikari.fill_tokens(body, led), project)
+    body = review_plan.expand_all(hikari.fill_tokens(body, led), project)
     name = (title or "").strip() or default_title(led)
     out = markdown_to_docx(body, project / "output" / f"{name}.docx", ledger=led, title=name, draft=not final,
                            toc=True, page_numbers=True)

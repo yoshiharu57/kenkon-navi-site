@@ -496,8 +496,8 @@ AUTO_CHECKS = {
 }
 
 
-def build(project: Path, led: ledger_mod.Ledger, documents: list[tuple[str, str]], findings: list,
-          master: Path = MASTER_FILE) -> tuple[str, list[Entry]]:
+def entries_for(project: Path, led: ledger_mod.Ledger, master: Path = MASTER_FILE) -> tuple[str, list[Entry]]:
+    """業務区分に合う標準項目と、業務ごとの追加項目（drafts/照査項目_追加.yaml）。自動チェックはしない。"""
     version, raw = load_master(master)
     kind = str(led.get("業務区分") or "")
     entries = _entries(raw, kind, master.name)
@@ -514,6 +514,18 @@ def build(project: Path, led: ledger_mod.Ledger, documents: list[tuple[str, str]
         if not isinstance(items, list):
             raise ChecklistError(f"{EXTRA_NAME} は「- 段階: …」で始まる項目の並びで書いてください")
         entries += _entries(list(items or []), kind, EXTRA_NAME, extra=True)
+    return version, entries
+
+
+def stages(project: Path, led: ledger_mod.Ledger) -> list[str]:
+    """照査の段階（照査チェックリストの「段階」。番号順）。"""
+    _, entries = entries_for(project, led)
+    return sorted(dict.fromkeys(e.stage for e in entries))
+
+
+def build(project: Path, led: ledger_mod.Ledger, documents: list[tuple[str, str]], findings: list,
+          master: Path = MASTER_FILE) -> tuple[str, list[Entry]]:
+    version, entries = entries_for(project, led, master)
     ctx = _Context(project, led, documents, findings)
     for e in entries:
         if e.auto_key:

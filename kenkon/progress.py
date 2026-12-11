@@ -245,6 +245,10 @@ def deadlines(project: Path, led, today: date | None = None) -> list[Deadline]:
             if upcoming:
                 m = upcoming[0]
                 items.append(Deadline(f"打合せ（{m.name}）", m.day, (m.day - today).days, note="業務工程表の予定"))
+            nxt = sorted((r for r in sch.reviews if r.day and r.day >= today), key=lambda r: r.day)
+            if nxt:
+                r = nxt[0]
+                items.append(Deadline(f"照査（{r.name}）", r.day, (r.day - today).days, note="照査計画の予定（工程データ）"))
         except (ValueError, OSError):
             pass  # 工程データの誤りは「業務工程表を作る」で知らせる
 

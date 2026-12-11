@@ -9,7 +9,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import bridge, check, loans, meeting_items, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_report, schedule
+from . import bridge, check, loans, meeting_items, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -71,7 +71,7 @@ def cmd_docx(a):
     led = ledger.load(p)
     title = a.title or src.stem
     out = p / "output" / f"{title}.docx"
-    markdown_to_docx(schedule.expand(fill_tokens(src.read_text(encoding="utf-8"), led), p), out, ledger=led, title=title, draft=not a.final)
+    markdown_to_docx(review_plan.expand_all(fill_tokens(src.read_text(encoding="utf-8"), led), p), out, ledger=led, title=title, draft=not a.final)
     print(f"Wordを出力しました: {out}" + ("" if a.final else "（下書き表示つき）"))
 
 

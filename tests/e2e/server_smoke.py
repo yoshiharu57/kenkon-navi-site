@@ -149,7 +149,8 @@ def main() -> int:
         assert "ひな形" in run(c, d, "schedule")
         download(c, d, "output/業務工程表.xlsx")
         draft = ROOT / "tests" / "e2e" / "_下書き.md"
-        draft.write_text("# 業務計画書\n\n本業務は {{業務名}} である。\n\n## 3 業務工程\n\n〔業務工程表〕\n", encoding="utf-8")
+        draft.write_text("# 業務計画書\n\n本業務は {{業務名}} である。\n\n## 3 業務工程\n\n〔業務工程表〕\n\n### 照査計画\n\n〔照査計画〕\n",
+                         encoding="utf-8")
         try:
             upload(c, d, "drafts", [draft])
         finally:
@@ -158,6 +159,7 @@ def main() -> int:
         with zipfile.ZipFile(io.BytesIO(download(c, d, "output/業務計画書.docx"))) as z:
             body = z.read("word/document.xml").decode("utf-8")
         assert "道路詳細設計" in body and "〔業務工程表〕" not in body, "工程表が Word に入っていません"
+        assert "〔照査計画〕" not in body and "照査技術者" in body, "照査計画が Word に入っていません"
         step("業務計画書：工程表を差し込み")
         minutes = ROOT / "tests" / "e2e" / "打合せ記録簿_第1回.md"
         minutes.write_text("# 打合せ記録簿\n打合年月日：令和8年6月3日\n\n## 内容\n\n| No. | 区分 | 協議・指示事項 | 回答 |\n"

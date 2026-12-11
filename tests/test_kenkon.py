@@ -281,7 +281,8 @@ def test_deadlines(sample):
     assert plan.day == date(2026, 6, 15) and plan.left == 5 and plan.level == "warn" and "着手日から" in plan.note
     assert got["履行期限"].left == (date(2027, 2, 26) - date(2026, 6, 10)).days and got["履行期限"].level == ""
     assert got["打合せ"].day >= date(2026, 6, 10)
-    assert progress.next_deadline(progress.deadlines(p, led, today=date(2026, 6, 10))).label.startswith("業務計画書")
+    assert progress.next_deadline(progress.deadlines(p, led, today=date(2026, 6, 10))).label == "照査（1 実施体制・計画）"
+    assert progress.next_deadline(progress.deadlines(p, led, today=date(2026, 6, 13))).label.startswith("業務計画書")
     # 契約日があればそこから数える。過ぎれば赤
     data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
     data["契約日"] = "2026-05-28"
@@ -440,6 +441,34 @@ def test_loans(sample):
     with pytest.raises(loans.LoansError):
         loans.run(p)
     assert step().status == progress.NA
+
+
+def test_review_plan(sample):
+    from kenkon import checklist, review_plan
+    p = sample("design")
+    led = ledger.load(p)
+    md = review_plan.markdown(p, led)
+    assert md.startswith("照査技術者：照査 花子")
+    assert "| 1 実施体制・計画 | 令和8年6月12日 |" in md and "| 4 成果品 | 令和9年2月10日 |" in md
+    assert "業務計画書の記載事項" in md and "赤黄チェック" in md and "第1108条" in md
+    # Word にするとき 〔照査計画〕 と 〔業務工程表〕 を差し込む
+    text = review_plan.expand_all("## 照査計画\n\n〔照査計画〕\n\n## 業務工程\n\n〔業務工程表〕\n", p)
+    assert "〔" not in text and "| 照査 |" in text and "●：照査" in text
+    # 工程データに照査の日がなければ [要確認]
+    y = p / "schedule" / "工程表.yaml"
+    y.write_text(y.read_text(encoding="utf-8").split("照査:")[0], encoding="utf-8")
+    assert "[要確認：照査の時期]" in review_plan.markdown(p, ledger.load(p))
+    # 工程データのひな形には照査の段階が入る（照査技術者がいる業務）
+    y.unlink()
+    schedule.run(p)
+    raw = y.read_text(encoding="utf-8")
+    assert "照査:" in raw and "{名称: 2 基本条件, 日: }" in raw
+    assert checklist.stages(p, ledger.load(p)) == ["1 実施体制・計画", "2 基本条件", "3 細部条件", "4 成果品"]
+    # 照査技術者がいない業務
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    data["体制"]["照査技術者"] = ""
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    assert review_plan.markdown(p, ledger.load(p)).startswith("[要確認：照査技術者の配置")
 
 
 def test_edelivery(sample):

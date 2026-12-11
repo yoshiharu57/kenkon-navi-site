@@ -62,6 +62,7 @@ class Schedule:
     tasks: list[Task]
     meetings: list[Meeting]
     notes: list[str] = field(default_factory=list)
+    reviews: list[Meeting] = field(default_factory=list)   # 照査の予定日（名称は照査チェックリストの段階）
 
 
 def _date(v, where: str) -> date | None:
@@ -83,8 +84,9 @@ def _period(led: dict) -> tuple[date, date]:
         raise ScheduleError("業務台帳の履行期間（着手・完了）を YYYY-MM-DD で入れてください") from None
 
 
-def template(led: dict) -> str:
-    """業務台帳から工程データのひな形を作る。日付は空欄（技術者が決める）。"""
+def template(led: dict, stages: list[str] | None = None) -> str:
+    """業務台帳から工程データのひな形を作る。日付は空欄（技術者が決める）。
+    stages（照査チェックリストの段階）を渡すと、照査の予定日の欄も作る（照査技術者がいる業務）。"""
     begin, finish = _period(led)
     names = ["計画準備"] + [str(i.get("項目")).strip() for i in led.get("業務内容") or []
                             if isinstance(i, dict) and str(i.get("項目") or "").strip()]
@@ -100,6 +102,11 @@ def template(led: dict) -> str:
     lines.append("打合せ:")
     for m in meetings or ["[要確認：打合せの時期]"]:
         lines.append(f"  - {{名称: {m}, 日: }}")
+    if stages:
+        lines.append("# 照査の予定日（段階ごと。照査計画に使う。照査技術者が決める）")
+        lines.append("照査:")
+        for st in stages:
+            lines.append(f"  - {{名称: {st}, 日: }}")
     return "\n".join(lines) + "\n"
 
 
@@ -137,6 +144,16 @@ def load(project: Path, led: dict) -> Schedule:
         elif not begin <= mt.day <= finish:
             sch.notes.append(f"{where}: {mt.day.isoformat()} が履行期間の外です")
         sch.meetings.append(mt)
+    for i, m in enumerate(raw.get("照査") or [], 1):
+        if not isinstance(m, dict) or not str(m.get("名称") or "").strip():
+            raise ScheduleError(f"照査{i}: 名称（照査の段階）がありません")
+        where = f"照査{i}（{m['名称']}）"
+        rv = Meeting(str(m["名称"]).strip(), _date(m.get("日"), where))
+        if rv.day is None:
+            sch.notes.append(f"{where}: 日が未記入です")
+        elif not begin <= rv.day <= finish:
+            sch.notes.append(f"{where}: {rv.day.isoformat()} が履行期間の外です")
+        sch.reviews.append(rv)
     count = (led.get("打合せ") or {}).get("回数")
     if isinstance(count, int) and count != len(sch.meetings):
         sch.notes.append(f"打合せが{len(sch.meetings)}回です（業務台帳の打合せ回数は{count}回）")
@@ -182,7 +199,7 @@ def write_excel(sch: Schedule, out: Path, draft: bool = True) -> Path:
     ws["A2"] = f"履行期間：{wareki(sch.begin)} 〜 {wareki(sch.finish)}（業務台帳）"
     ws["A2"].font = _FONT
     if draft:
-        ws["A3"] = "【下書き】作業の期間は技術者が決める。■は作業期間、◆は打合せ。"
+        ws["A3"] = "【下書き】作業の期間は技術者が決める。■は作業期間、◆は打合せ" + ("、●は照査。" if sch.reviews else "。")
         ws["A3"].font = Font(name="游ゴシック", size=10, bold=True, color="C00000")
     for c, (label, w) in enumerate((("No.", 5), ("作業", 22), ("開始", 15.5), ("終了", 15.5)), 1):
         ws.merge_cells(start_row=4, start_column=c, end_row=5, end_column=c)
@@ -236,7 +253,27 @@ def write_excel(sch: Schedule, out: Path, draft: bool = True) -> Path:
                     cell = ws.cell(row=r, column=first + k)
                     cell.value = "◆"
                     cell.font, cell.alignment = Font(name="游ゴシック", size=10, color="C00000"), Alignment(horizontal="center")
+    if sch.reviews:
+        r += 1
+        ws.cell(row=r, column=1, value=len(sch.tasks) + 2).font = _FONT
+        ws.cell(row=r, column=2, value="照査").font = _BOLD
+        ws.merge_cells(start_row=r, start_column=3, end_row=r, end_column=4)
+        ws.cell(row=r, column=3, value=f"{len(sch.reviews)}回").font = _FONT
+        for c in range(1, 5):
+            ws.cell(row=r, column=c).border = _BOX
+        grid(r)
+        for m in sch.reviews:
+            if m.day:
+                for k, (a, b, _) in enumerate(ds):
+                    if a <= m.day <= b:
+                        cell = ws.cell(row=r, column=first + k)
+                        cell.value = "●"
+                        cell.font, cell.alignment = Font(name="游ゴシック", size=10, color="14305A"), Alignment(horizontal="center")
     ws.cell(row=r + 2, column=2, value="打合せ：" + (names or "なし")).font = _FONT
+    if sch.reviews:
+        r += 1
+        ws.cell(row=r + 2, column=2, value="照査：" + "、".join(
+            f"{m.name}（{wareki(m.day) if m.day else '[要確認]'}）" for m in sch.reviews)).font = _FONT
     for k, n in enumerate(sch.notes, r + 4):
         ws.cell(row=k, column=2, value=f"確認：{n}").font = Font(name="游ゴシック", size=10, color="C00000")
     ws.freeze_panes = "E6"
@@ -270,9 +307,16 @@ def markdown(sch: Schedule) -> str:
         a, b = month_range(y, m)
         cells.append("◆" * sum(1 for mt in sch.meetings if mt.day and a <= mt.day <= b))
     lines.append("| 打合せ | " + " | ".join(cells) + " |")
+    if sch.reviews:
+        cells = []
+        for y, m in ms:
+            a, b = month_range(y, m)
+            cells.append("●" * sum(1 for rv in sch.reviews if rv.day and a <= rv.day <= b))
+        lines.append("| 照査 | " + " | ".join(cells) + " |")
     lines.append("")
     lines.append("■：作業期間　◆：打合せ（" + "、".join(
-        f"{m.name} {wareki(m.day) if m.day else '[要確認]'}" for m in sch.meetings) + "）")
+        f"{m.name} {wareki(m.day) if m.day else '[要確認]'}" for m in sch.meetings) + "）"
+        + ("　●：照査（段階ごと。照査計画による）" if sch.reviews else ""))
     return "\n".join(lines) + "\n"
 
 
@@ -303,7 +347,14 @@ def run(project_dir: str | Path, draft: bool = True) -> Result:
     created = not path.exists()
     if created:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(template(led), encoding="utf-8")
+        stages = None
+        if ((led.get("体制") or {}).get("照査技術者")):
+            from . import checklist
+            try:
+                stages = checklist.stages(project, ledger.load(project))
+            except (ValueError, OSError):
+                stages = None
+        path.write_text(template(led, stages), encoding="utf-8")
     sch = load(project, led)
     xlsx = write_excel(sch, project / "output" / XLSX_NAME, draft)
     md = project / "output" / MD_NAME
