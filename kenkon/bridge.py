@@ -93,6 +93,7 @@ class StateRecord:
     photos: list[str]
     note: str
     change: str  # 前回との比較（進行／変化なし／新規 など）
+    situations: list[str] = field(default_factory=list)  # この写真が根拠となる想定する状況（国交省様式の写真番号欄に使う）
 
 
 @dataclass
@@ -103,6 +104,9 @@ class Component:
     records: list[StateRecord] = field(default_factory=list)
     finding: str = ""                   # 様式3の所見（案）
     other_situation: str = ""           # 想定する状況「その他」の内容（暴風など）
+    events: dict[str, str] = field(default_factory=dict)  # 構成要素ごとの特定事象の有無（様式3。任意）
+    premise: str = ""                   # 構成要素ごとの健全性の診断の区分の前提（様式3。任意）
+    special_notes: str = ""             # 構成要素ごとの特記事項（様式3。任意）
 
 
 @dataclass
@@ -117,6 +121,7 @@ class Inspection:
     measures: str
     final: dict
     warnings: list[str] = field(default_factory=list)
+    mlit: object = None  # 国交省様式の出力結果（bridge_mlit.MlitResult）
 
     def bridge_evaluation_draft(self) -> dict[str, str | None]:
         """橋（全体として）の評価案。記入がなければ、参考として構成要素の最も厳しい評価を示す。"""
@@ -156,14 +161,26 @@ def load(path: str | Path) -> Inspection:
             raise BridgeError(f"{where}: 想定する状況は {' / '.join(SITUATIONS)} のいずれかです: {', '.join(unknown)}")
         ev = {s: normalize_eval(ev_raw.get(s), f"{where} {s}") for s in SITUATIONS}
         comp = Component(name=name, evaluation=ev, basis=str(raw.get("評価の根拠（案）") or ""),
-                         finding=str(raw.get("所見（案）") or ""), other_situation=str(raw.get("その他の状況") or ""))
+                         finding=str(raw.get("所見（案）") or ""), other_situation=str(raw.get("その他の状況") or ""),
+                         premise=str(raw.get("健全性の診断の区分の前提") or ""), special_notes=str(raw.get("特記事項") or ""))
+        ce = raw.get("特定事象（案）") or {}
+        if not isinstance(ce, dict) or set(ce) - set(SPECIFIC_EVENTS):
+            raise BridgeError(f"{where}: 特定事象（案）は {' / '.join(SPECIFIC_EVENTS)} を項目名にして書きます")
+        comp.events = {k: str(v or "").strip() for k, v in ce.items()}
         for j, r in enumerate(raw.get("状態の記録") or [], 1):
             photos = r.get("写真") or []
             if isinstance(photos, str):
                 photos = [photos]
+            sits = r.get("想定する状況") or []
+            if isinstance(sits, str):
+                sits = [x for x in sits.replace("、", " ").replace(",", " ").split() if x]
+            bad = [x for x in sits if x not in SITUATIONS]
+            if bad:
+                raise BridgeError(f"{where} 記録{j}: 想定する状況は {' / '.join(SITUATIONS)} のいずれかです: {', '.join(bad)}")
             rec = StateRecord(span=str(r.get("径間") or ""), member_no=str(r.get("部材番号") or ""),
                               member_type=str(r.get("部材種別") or ""), deformation=str(r.get("変状の種類") or ""),
-                              photos=list(photos), note=str(r.get("備考") or ""), change=str(r.get("前回との比較") or ""))
+                              photos=[str(x) for x in photos], note=str(r.get("備考") or ""),
+                              change=str(r.get("前回との比較") or ""), situations=list(sits))
             if not rec.photos:
                 warnings.append(f"{where} 記録{j}（{rec.member_no or rec.member_type}）: 根拠となる写真が紐付いていません")
             if "進行" in rec.change:
@@ -255,7 +272,7 @@ def _title(ws, text):
     ws["A3"].font = _F
 
 
-def write_excel(insp: Inspection, out_path: str | Path) -> Path:
+def write_excel(insp: Inspection, out_path: str | Path, mlit=None) -> Path:
     wb = Workbook()
 
     # 様式1：諸元、技術的な評価結果、健全性の診断の区分
@@ -267,11 +284,11 @@ def write_excel(insp: Inspection, out_path: str | Path) -> Path:
     for k in BRIDGE_FIELDS:
         r += 1
         v = insp.bridge.get(k, "")
-        _put(ws, r, [k, "" if v is None else v])
+        _put(ws, r, [k, "" if v is None else ("、".join(map(str, v)) if isinstance(v, list) else v)])
     for k, v in insp.bridge.items():
         if k not in BRIDGE_FIELDS:
             r += 1
-            _put(ws, r, [k, v])
+            _put(ws, r, [k, "、".join(map(str, v)) if isinstance(v, list) else v])
 
     r += 2
     ws.cell(row=r, column=1, value="技術的な評価結果（A/B/C）").font = _BF
@@ -351,15 +368,56 @@ def write_excel(insp: Inspection, out_path: str | Path) -> Path:
     ws4.column_dimensions["A"].width = 6
     ws4.column_dimensions["B"].width = 110
 
+    if mlit is not None:
+        _write_mlit_sheet(wb, mlit)
+
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     wb.save(str(out))
     return out
 
 
-def run(project_dir: str | Path) -> tuple[Path, Inspection]:
+def _write_mlit_sheet(wb, mlit) -> None:
+    """国交省様式（様式1〜3）に差し込んだ結果と、写真番号の割り当て。"""
+    ws = wb.create_sheet("国交省様式への差し込み")
+    _title(ws, "国交省 点検記録様式（様式1〜3）への差し込み")
+    ws.cell(row=3, column=1, value=f"出力：{mlit.path.name}" + ("" if mlit.final else "（下書き。印刷時のヘッダーに【下書き】と表示）")).font = _BF
+    ws.cell(row=4, column=1, value="健全性の診断の区分と技術的な評価結果（A/B/C）は「診断（技術者記入）」の値だけを差し込んでいます。"
+            "写真の画像は貼り付けていません。下の写真番号の順に、様式の注意事項（オブジェクト名「写真01」など）に従って貼り付けてください。")
+    ws.cell(row=4, column=1).alignment = _WRAP
+    ws.merge_cells("A4:F4")
+    ws.row_dimensions[4].height = 36
+    _hdr(ws, 6, ["写真番号", "オブジェクト名", "写真ファイル", "構成要素", "部材番号", "想定する状況"])
+    r = 6
+    for p in mlit.photos:
+        r += 1
+        over = p["番号"] > 20
+        _put(ws, r, [p["番号"], "（登録できない）" if over else f"写真{p['番号']:02d}", p["ファイル"], p["構成要素"],
+                     p["部材番号"], p["想定する状況"]], font=_WARN if over else _F)
+    if not mlit.photos:
+        r += 1
+        _put(ws, r, ["", "", "状態の記録に写真がありません"])
+    r += 2
+    _hdr(ws, r, ["No.", "確認事項（国交省様式）"])
+    for i, w in enumerate(mlit.warnings or ["なし"], 1):
+        r += 1
+        _put(ws, r, [i, w])
+        ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=6)
+    for col, w in zip("ABCDEF", (10, 16, 20, 22, 14, 60)):
+        ws.column_dimensions[col].width = w
+
+
+def run(project_dir: str | Path, final: bool = False) -> tuple[Path, Inspection]:
+    """点検調書（下書き）と国交省の点検記録様式（様式1〜3）を出力する。
+
+    国交省様式の結果は insp.mlit（bridge_mlit.MlitResult）に入る。
+    final は国交省様式の下書き表示を外す（健全性の診断の区分が確定しているときだけ）。
+    """
+    from . import bridge_mlit
+
     project = Path(project_dir)
     insp = load(project / "bridge" / "inspection.yaml")
     name = insp.bridge.get("橋梁名", "橋梁")
-    out = write_excel(insp, project / "output" / f"点検調書_{name}.xlsx")
+    insp.mlit = bridge_mlit.write_mlit(insp, project / "output" / f"点検記録様式_{name}.xlsx", final=final)
+    out = write_excel(insp, project / "output" / f"点検調書_{name}.xlsx", mlit=insp.mlit)
     return out, insp

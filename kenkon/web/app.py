@@ -501,8 +501,10 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         outs = quantity.run(p, draft=not final)
         return f"数量計算書を{len(outs)}件作成しました" if outs else "数量計算データ（quantities/*.yaml）がありません"
     if action == "bridge":
-        out, insp = bridge.run(p)
-        return f"{out.name} を作成しました（確認事項 {len(insp.warnings)}件。Excelの「確認事項」シートを確認してください）"
+        out, insp = bridge.run(p, final=final)
+        return (f"{out.name} と {insp.mlit.path.name}（国交省様式1〜3{'' if insp.mlit.final else '・下書き'}）を作成しました"
+                f"（確認事項 {len(insp.warnings)}件、様式の確認 {len(insp.mlit.warnings)}件。"
+                "点検調書の「確認事項」「国交省様式への差し込み」シートを確認してください）")
     if action == "env":
         out, n, imp, has_rl = env.run(p)
         return f"{out.name} を作成しました（{n}種、重要種 {imp}種）" + ("" if has_rl else "。重要種リストが未登録のため照合していません")

@@ -164,6 +164,13 @@ def test_path_traversal_and_edit_limits(web):
     assert (store.projects_dir() / folder / "input" / "evil.txt").exists()
     assert not (store.projects_dir() / "evil.txt").exists()
     assert taro.get("/p/..%2F..%2Fx").status_code in (403, 404)
+    # 点検調書と国交省様式（ひな形のまま：区分は未確定なので --final 相当は断る）
+    assert "%E5%9B%BD%E4%BA%A4%E7%9C%81" in taro.post(f"/p/{folder}/run/bridge", data={"csrf": csrf},
+                                                      follow_redirects=False).headers["location"]  # 「国交省」
+    out = store.projects_dir() / folder / "output"
+    assert (out / "点検記録様式_[橋梁名].xlsx").exists() or list(out.glob("点検記録様式_*.xlsx"))
+    r = taro.post(f"/p/{folder}/run/bridge", data={"csrf": csrf, "final": "1"}, follow_redirects=False)
+    assert "%E7%A2%BA%E5%AE%9A" in r.headers["location"]  # 「確定」していないエラー
 
 
 def test_admin_only_pages_and_disable_user(web):

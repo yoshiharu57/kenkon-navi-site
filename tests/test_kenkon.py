@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from openpyxl import load_workbook
 
-from kenkon import bridge, check, env, ledger, project, quantity
+from kenkon import bridge, bridge_mlit, check, env, ledger, project, quantity
 from kenkon.docx_writer import docx_text, markdown_to_docx, wareki_month
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -204,6 +204,92 @@ def test_bridge_iv_warns_first(tmp_path):
     y = _write(tmp_path, "橋梁: {橋梁名: X}\n健全性の診断の区分（案）: IV\n区分の理由（案）: 支承破断\n措置の方針（案）: 通行止め検討\n")
     insp = bridge.load(y)
     assert "緊急措置段階" in insp.warnings[0]
+
+
+def _mlit_cells(path, sheet, refs):
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ws = load_workbook(path)[sheet]
+    return {r: ws[r].value for r in refs}
+
+
+def test_bridge_mlit_draft_has_no_ai_judgement(sample):
+    """国交省様式：AIの案（区分 III・評価 B など）は差し込まず、諸元・写真番号・特定事象だけを入れる。"""
+    import zipfile
+    p = sample("bridge")
+    out, insp = bridge.run(p)
+    m = insp.mlit
+    assert m.path.name == "点検記録様式_サンプル橋.xlsx" and not m.final
+    s1 = _mlit_cells(m.path, "様式-1", ["A6", "S14", "O14", "AA15", "AJ15", "AR15", "Y18", "A14", "H24", "S24", "N25", "Y25"])
+    assert s1["A6"] == "サンプル橋" and s1["S14"] == 24.5 and s1["O14"] == 1978
+    assert s1["AA15"].startswith("121-") and s1["AJ15"] == "11-重力式橋台" and s1["AR15"] == "0-直接基礎"
+    assert s1["Y18"] == "令和8年10月15日"
+    assert s1["A14"] is None and s1["H24"] is None and s1["S24"] is None   # 未確定は空欄
+    assert s1["N25"] == "1,2,3" and s1["Y25"] == "1,2"
+    s2 = _mlit_cells(m.path, "様式-2", ["G7", "D8", "M8", "K24", "C25", "J6"])
+    assert s2["G7"] == "上部構造" and s2["D8"] == "1-活荷重" and s2["M8"] is None and s2["K24"] == "Mg0101"
+    assert "腐食" in s2["C25"]
+    s3 = _mlit_cells(m.path, "様式-3", ["W10", "W14", "W12", "AA10", "AI14", "K21"])
+    assert s3["W10"] == "有" and s3["W14"] == "有" and s3["W12"] == "－"   # 様式の「－」は上書きしない
+    assert s3["AA10"] == "－" and "近接目視" in s3["AI14"] and "【上部構造】" in s3["K21"]
+    assert "未確定" in m.warnings[0]
+    # 様式の保護・プルダウン・画像はそのまま、印刷ヘッダーに下書き表示
+    with zipfile.ZipFile(m.path) as z, zipfile.ZipFile(bridge_mlit.TEMPLATE) as t:
+        assert sorted(z.namelist()) == sorted(t.namelist())
+        x = z.read("xl/worksheets/sheet2.xml").decode()
+        assert "<sheetProtection" in x and "【下書き】" in x
+        assert x.count("<x14:dataValidation ") == t.read("xl/worksheets/sheet2.xml").decode().count("<x14:dataValidation ")
+    wb = load_workbook(out)
+    assert "国交省様式への差し込み" in wb.sheetnames
+    photos = [r for r in wb["国交省様式への差し込み"].iter_rows(values_only=True) if r[1] == "写真01"]
+    assert photos and photos[0][2] == "P001.jpg"
+
+
+def test_bridge_mlit_uses_engineer_values(sample):
+    import yaml
+    p = sample("bridge")
+    y = p / "bridge" / "inspection.yaml"
+    d = yaml.safe_load(y.read_text(encoding="utf-8"))
+    with pytest.raises(bridge.BridgeError, match="区分が確定していない"):
+        bridge.run(p, final=True)
+    d["診断（技術者記入）"] = {"技術的な評価": {"橋（全体として）": "活荷重B 地震B 豪雨・出水A", "上部構造": "活荷重B 地震Ｂ 豪雨･出水A",
+                                              "その他（伸縮装置）": {"活荷重": "B", "地震": "－"}},
+                             "健全性の診断の区分": "III", "確定者": "技術 太郎", "確定日": "2026-11-01"}
+    y.write_text(yaml.safe_dump(d, allow_unicode=True), encoding="utf-8")
+    _, insp = bridge.run(p, final=True)
+    s1 = _mlit_cells(insp.mlit.path, "様式-1", ["A14", "H22", "S24", "AD24", "H32", "S32", "H26"])
+    assert s1 == {"A14": "Ⅲ", "H22": "B", "S24": "B", "AD24": "A", "H32": "B", "S32": "－", "H26": None}
+    assert _mlit_cells(insp.mlit.path, "様式-2", ["M8"])["M8"] == "B"
+    import zipfile
+    with zipfile.ZipFile(insp.mlit.path) as z:
+        assert "【下書き】" not in z.read("xl/worksheets/sheet2.xml").decode()
+    assert any("未記入の構成要素" in w and "下部構造" in w for w in insp.mlit.warnings)
+
+
+def test_bridge_mlit_helpers():
+    assert bridge_mlit.parse_confirmed_eval("活荷重B 地震:C 豪雨・出水 A その他－") == \
+        {"活荷重": "B", "地震": "C", "豪雨・出水": "A", "その他": "－"}
+    with pytest.raises(bridge.BridgeError):
+        bridge_mlit.parse_confirmed_eval("よい")
+    with pytest.raises(bridge.BridgeError):
+        bridge_mlit.parse_confirmed_eval({"活荷重": "D"})
+    types = bridge_mlit.structure_types()
+    assert bridge_mlit.match_type(121, types["上部構造形式"]).startswith("121-")
+    assert bridge_mlit.match_type("重力式橋台", types["下部構造形式"]) == "11-重力式橋台"
+    assert bridge_mlit.match_type("なにか", types["下部構造形式"]) is None
+
+
+def test_bridge_mlit_photo_limit(tmp_path):
+    recs = "\n".join(f"      - {{部材番号: M{i}, 想定する状況: [活荷重], 写真: [P{i}.jpg]}}" for i in range(22))
+    (tmp_path / "bridge").mkdir()
+    (tmp_path / "bridge" / "inspection.yaml").write_text(
+        f"橋梁: {{橋梁名: X}}\n構成要素:\n  - 構成要素: 上部構造\n    状態の記録:\n{recs}\n", encoding="utf-8")
+    _, insp = bridge.run(tmp_path)
+    assert len(insp.mlit.photos) == 22
+    assert any("20 枚まで" in w for w in insp.mlit.warnings)
+    s2 = _mlit_cells(insp.mlit.path, "様式-2", ["Z195", "K24"])
+    assert s2 == {"Z195": "M19", "K24": "M0"}
 
 
 # ---- 環境調査 ----

@@ -73,10 +73,15 @@ def cmd_quantity(a):
 
 
 def cmd_bridge(a):
-    out, insp = bridge.run(_project(a.project))
+    out, insp = bridge.run(_project(a.project), final=a.final)
     print(f"点検調書（下書き）を出力しました: {out}")
     for w in insp.warnings:
         print(f"  確認: {w}")
+    m = insp.mlit
+    print(f"国交省の点検記録様式（様式1〜3）を出力しました{'' if m.final else '（下書き）'}: {m.path}")
+    print(f"  写真 {len(m.photos)}枚に写真番号を割り当てました（画像の貼り付けは点検調書の「国交省様式への差し込み」シートを参照）")
+    for w in m.warnings:
+        print(f"  様式の確認: {w}")
 
 
 def cmd_env(a):
@@ -191,8 +196,10 @@ def main(argv=None):
     s = sub.add_parser("parts", help="数量計算の部品（よく使う計算式）の一覧を表示する")
     s.set_defaults(func=cmd_parts)
 
-    s = sub.add_parser("bridge", help="橋梁点検調書（下書き）を作る")
+    s = sub.add_parser("bridge", help="橋梁点検調書（下書き）と国交省の点検記録様式（様式1〜3）を作る")
     s.add_argument("project")
+    s.add_argument("--final", action="store_true",
+                   help="国交省様式の下書き表示を外す（健全性の診断の区分を技術者が確定した後、技術者の指示があるときだけ）")
     s.set_defaults(func=cmd_bridge)
 
     s = sub.add_parser("env", help="確認種リスト・重要種一覧を作る")

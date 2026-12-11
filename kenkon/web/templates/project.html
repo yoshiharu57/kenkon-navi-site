@@ -20,14 +20,15 @@
   {% for act, label, kinds in [
       ('extract', '発注者資料（PDF）から文字を取り出す', ['設計','橋梁点検','環境調査']),
       ('quantity', '数量計算書を作る（Excel）', ['設計','橋梁点検','環境調査']),
-      ('bridge', '点検調書 様式1〜3を作る（Excel）', ['橋梁点検']),
+      ('bridge', '点検調書と国交省の点検記録様式1〜3を作る（Excel）', ['橋梁点検']),
       ('env', '確認種リスト・重要種照合を作る（Excel）', ['環境調査']),
       ('check', '整合チェック・照査チェックリストを作る', ['設計','橋梁点検','環境調査'])] %}
     {% if led.get('業務区分') in kinds %}
-    <form method="post" action="/p/{{ folder | urlencode }}/run/{{ act }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ label }}</button></form>
+    <form method="post" action="/p/{{ folder | urlencode }}/run/{{ act }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ label }}</button>{% if act == 'bridge' %}<label class="check"><input type="checkbox" name="final" value="1"> 技術者が診断を確定した（国交省様式の「下書き」表示を外す）</label>{% endif %}</form>
     {% endif %}
   {% endfor %}
   </div>
+  {% if led.get('業務区分') == '橋梁点検' %}<p class="note">国交省の点検記録様式（道路橋データベース登録用）には、健全性の診断の区分と技術的な評価（A/B/C）は「診断（技術者記入）」の値だけを差し込む。写真は点検調書の「国交省様式への差し込み」シートの写真番号どおりに貼り付ける。</p>{% endif %}
   <p class="note">数量計算データ（quantities/*.yaml）では、式の代わりに<a href="/parts">数量計算の部品</a>（平均断面法・台形柱・長方形面積など）が使える。</p>
   <h3>下書き（Markdown）をWordにする</h3>
   {% if drafts %}
