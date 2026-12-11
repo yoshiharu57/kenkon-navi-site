@@ -86,6 +86,26 @@ def cmd_check(a):
     print(f"照査チェック結果を出力しました: {out}（台帳 {len(issues)}件、書類 {len(findings)}件）")
 
 
+def cmd_serve(a):
+    import uvicorn
+    from .web import store
+    print(f"建コンナビ サーバー: http://{a.host}:{a.port}/  データ: {store.data_dir()}")
+    if not store.load_users():
+        print("利用者が未登録です。先に python -m kenkon adduser <ログイン名> --admin を実行してください。")
+    uvicorn.run("kenkon.web.app:app", host=a.host, port=a.port, log_level="info",
+                ssl_certfile=a.cert, ssl_keyfile=a.key, proxy_headers=False)
+
+
+def cmd_adduser(a):
+    import getpass
+    from .web import store
+    pw = getpass.getpass("パスワード（10文字以上）: ")
+    if pw != getpass.getpass("もう一度: "):
+        raise ValueError("パスワードが一致しません")
+    store.add_user(a.username, a.display or a.username, pw, admin=a.admin)
+    print(f"{a.username} を登録しました（{'管理者' if a.admin else '一般'}）。データ: {store.data_dir()}")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="kenkon", description="建設コンサルタント業務のAI補助ツール")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -128,6 +148,19 @@ def main(argv=None):
     s = sub.add_parser("check", help="業務台帳と書類の整合をチェックする")
     s.add_argument("project")
     s.set_defaults(func=cmd_check)
+
+    s = sub.add_parser("serve", help="社内サーバーとしてブラウザ画面を起動する")
+    s.add_argument("--host", default="127.0.0.1", help="待ち受けるアドレス（社内LANに公開するときは 0.0.0.0）")
+    s.add_argument("--port", type=int, default=8080)
+    s.add_argument("--cert", help="HTTPSの証明書ファイル（PEM）")
+    s.add_argument("--key", help="HTTPSの秘密鍵ファイル（PEM）")
+    s.set_defaults(func=cmd_serve)
+
+    s = sub.add_parser("adduser", help="ブラウザ画面の利用者を登録する")
+    s.add_argument("username", help="ログイン名（半角英数字）")
+    s.add_argument("--display", help="表示名（例：建設 太郎）")
+    s.add_argument("--admin", action="store_true", help="管理者にする")
+    s.set_defaults(func=cmd_adduser)
 
     a = ap.parse_args(argv)
     try:

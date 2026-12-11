@@ -93,3 +93,15 @@ projects/                 実際の業務フォルダ（Gitの管理対象外）
 
 - フェーズ2：数量計算の部品（土工・擁壁・舗装など）、照査チェックリストの充実、発注者指定様式への対応
 - フェーズ3：ブラウザからアップロードするだけで使える社内向け画面
+
+## 社内サーバー（ブラウザ画面）
+
+会社の Windows Server で動かし、社内LANのブラウザから使える画面を用意している（AIは使わず、計算・様式・チェックだけを行う）。
+導入手順は [deploy/windows/README.md](deploy/windows/README.md) を参照。
+
+```bash
+python -m kenkon adduser admin --admin      # 最初の管理者を登録
+python -m kenkon serve --host 0.0.0.0 --port 8080
+```
+
+データは環境変数 `KENKON_DATA_DIR`（省略時は `server-data/`、Git管理外）に保存する。

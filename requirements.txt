@@ -3,3 +3,10 @@ python-docx>=1.1
 pypdf>=4.0
 PyYAML>=6.0
 pytest>=8.0
+# 社内サーバー（ブラウザ画面）用
+fastapi
+uvicorn
+jinja2
+python-multipart
+# テスト用
+httpx

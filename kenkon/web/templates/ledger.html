@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block body %}
+<p><a href="/p/{{ folder | urlencode }}">← 業務に戻る</a></p>
+<h1>業務台帳</h1>
+{% if issues %}<ul class="issues">{% for i in issues %}<li class="{{ 'err' if i.level == 'エラー' else 'warn' }}">[{{ i.level }}] {{ i.item }}：{{ i.message }}</li>{% endfor %}</ul>{% else %}<p class="msg ok">確認事項はありません。</p>{% endif %}
+<form method="post" action="/p/{{ folder | urlencode }}/ledger" class="grid">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>業務番号<input name="業務番号" value="{{ d.get('業務番号', '') }}"></label>
+  <label>業務名<input name="業務名" value="{{ d.get('業務名', '') }}"></label>
+  <label>発注者<input name="発注者" value="{{ d.get('発注者', '') }}"></label>
+  <label>業務区分<select name="業務区分">{% for k in kinds %}<option {% if d.get('業務区分') == k %}selected{% endif %}>{{ k }}</option>{% endfor %}</select></label>
+  <label class="span">業務箇所<input name="業務箇所" value="{{ d.get('業務箇所', '') }}"></label>
+  <label>着手（YYYY-MM-DD）<input name="着手" value="{{ (d.get('履行期間') or {}).get('着手', '') }}" pattern="\d{4}-\d{2}-\d{2}"></label>
+  <label>完了（YYYY-MM-DD）<input name="完了" value="{{ (d.get('履行期間') or {}).get('完了', '') }}" pattern="\d{4}-\d{2}-\d{2}"></label>
+  <label class="span">業務内容（1行に「項目, 数量, 単位, 備考」）<textarea name="業務内容" rows="6">{{ work }}</textarea></label>
+  <label class="span">適用基準（1行に1つ。名称と版を書く）<textarea name="適用基準" rows="4">{{ (d.get('適用基準') or []) | join('\n') }}</textarea></label>
+  <label>打合せ回数<input name="打合せ回数" value="{{ (d.get('打合せ') or {}).get('回数', '') if (d.get('打合せ') or {}).get('回数') is not none else '' }}"></label>
+  <label>打合せ時期（読点区切り）<input name="打合せ時期" value="{{ ((d.get('打合せ') or {}).get('時期') or []) | join('、') }}"></label>
+  <label>主任技術者<input name="主任技術者" value="{{ (d.get('体制') or {}).get('主任技術者', '') }}"></label>
+  <label>照査技術者<input name="照査技術者" value="{{ (d.get('体制') or {}).get('照査技術者', '') }}"></label>
+  <label class="span">担当技術者（読点区切り、8名まで。照査技術者は兼ねられない）<input name="担当技術者" value="{{ ((d.get('体制') or {}).get('担当技術者') or []) | join('、') }}"></label>
+  <label class="span">貸与資料（1行に1つ）<textarea name="貸与資料" rows="3">{{ (d.get('貸与資料') or []) | join('\n') }}</textarea></label>
+  <label class="span">成果品（1行に1つ）<textarea name="成果品" rows="3">{{ (d.get('成果品') or []) | join('\n') }}</textarea></label>
+  <label class="span">特記事項（1行に1つ）<textarea name="特記事項" rows="3">{{ (d.get('特記事項') or []) | join('\n') }}</textarea></label>
+  <label class="span">出典（1行に「項目: 資料名 p.ページ」）<textarea name="出典" rows="4">{{ sources }}</textarea></label>
+  <button class="span">保存して検証</button>
+</form>
+{% endblock %}

@@ -1,0 +1,137 @@
+"""社内サーバー（ブラウザ画面）のテスト。"""
+
+import re
+
+import pytest
+
+pytest.importorskip("fastapi")
+from fastapi.testclient import TestClient  # noqa: E402
+
+
+@pytest.fixture()
+def web(tmp_path, monkeypatch):
+    monkeypatch.setenv("KENKON_DATA_DIR", str(tmp_path / "data"))
+    from kenkon.web import store
+    from kenkon.web.app import app
+    store.add_user("admin", "管理 者", "admin-password-1", admin=True)
+    store.add_user("taro", "建設 太郎", "taro-password-1")
+    store.add_user("hanako", "照査 花子", "hanako-password-1")
+    return store, app
+
+
+def _login(app, user, pw):
+    c = TestClient(app)
+    r = c.post("/login", data={"username": user, "password": pw}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    return c
+
+
+def _csrf(c, url="/"):
+    return re.search(r'name="csrf" value="([0-9a-f]+)"', c.get(url).text).group(1)
+
+
+def test_login_required_and_wrong_password(web):
+    store, app = web
+    c = TestClient(app)
+    assert c.get("/", follow_redirects=False).headers["location"] == "/login"
+    r = c.post("/login", data={"username": "taro", "password": "wrong-password"}, follow_redirects=False)
+    assert "msg=" in r.headers["location"]
+    assert store.read_audit(1)[0]["操作"] == "ログイン失敗"
+
+
+def test_project_flow_and_member_access(web, tmp_path):
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    # CSRFトークンなしは拒否
+    r = taro.post("/projects", data={"number": "R8-001", "name": "町道テスト線設計", "kind": "設計"})
+    assert r.status_code == 403
+    r = taro.post("/projects", data={"csrf": csrf, "number": "R8-001", "name": "町道テスト線設計", "kind": "設計"},
+                  follow_redirects=False)
+    assert r.status_code == 303
+    folder = "R8-001_町道テスト線設計"
+    page = taro.get(f"/p/{folder}")
+    assert page.status_code == 200 and "数量計算書を作る" in page.text
+
+    # 担当者でない人は開けない・一覧にも出ない
+    hanako = _login(app, "hanako", "hanako-password-1")
+    assert hanako.get(f"/p/{folder}").status_code == 403
+    assert "町道テスト線設計" not in hanako.get("/").text
+    # 管理者は開ける
+    admin = _login(app, "admin", "admin-password-1")
+    assert admin.get(f"/p/{folder}").status_code == 200
+
+    # 数量計算（テンプレートの sample.yaml）→ 成果のダウンロード
+    r = taro.post(f"/p/{folder}/run/quantity", data={"csrf": csrf}, follow_redirects=False)
+    assert "%E6%95%B0%E9%87%8F" in r.headers["location"]  # 「数量」
+    outs = list((store.projects_dir() / folder / "output").glob("*.xlsx"))
+    assert outs
+    r = taro.get(f"/p/{folder}/file", params={"path": f"output/{outs[0].name}"})
+    assert r.status_code == 200 and r.content[:2] == b"PK"
+
+    # 台帳の保存と検証
+    r = taro.post(f"/p/{folder}/ledger", data={
+        "csrf": csrf, "業務番号": "R8-001", "業務名": "町道テスト線設計", "発注者": "架空土木事務所", "業務区分": "設計",
+        "着手": "2026-06-01", "完了": "2027-02-26", "業務内容": "道路詳細設計, 0.8, km, 2車線",
+        "主任技術者": "建設 太郎", "照査技術者": "照査 花子", "担当技術者": "照査 花子、担当 一郎"}, follow_redirects=False)
+    assert "level=err" in r.headers["location"]  # 照査技術者が担当技術者を兼ねている
+    import json
+    d = json.loads((store.projects_dir() / folder / "ledger.json").read_text(encoding="utf-8"))
+    assert d["業務内容"][0] == {"項目": "道路詳細設計", "数量": 0.8, "単位": "km", "備考": "2車線"}
+
+    # 下書きをアップロードしてWordへ
+    r = taro.post(f"/p/{folder}/upload", data={"csrf": csrf, "area": "drafts"},
+                  files={"files": ("業務計画書.md", "# 業務計画書\n\n## 1 業務概要\n本文である。\n".encode())},
+                  follow_redirects=False)
+    assert r.status_code == 303
+    taro.post(f"/p/{folder}/run/docx", data={"csrf": csrf, "path": "drafts/業務計画書.md", "title": "業務計画書"})
+    assert (store.projects_dir() / folder / "output" / "業務計画書.docx").exists()
+
+    # ZIP一括ダウンロード（.members.json は含めない）
+    import io
+    import zipfile
+    z = zipfile.ZipFile(io.BytesIO(taro.get(f"/p/{folder}/zip").content))
+    names = z.namelist()
+    assert f"{folder}/ledger.json" in names and not any(".members" in n for n in names)
+
+    acts = [r["操作"] for r in store.read_audit(100, folder)]
+    assert "一括ダウンロード" in acts and "閲覧拒否" in acts
+
+
+def test_path_traversal_and_edit_limits(web):
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-002", "name": "点検", "kind": "橋梁点検"})
+    folder = "R8-002_点検"
+    for bad in ("../users.json", "../../secret.key", ".members.json"):
+        assert taro.get(f"/p/{folder}/file", params={"path": bad}).status_code == 403
+    # 発注者資料（input）は画面で書き換えない
+    r = taro.post(f"/p/{folder}/edit", data={"csrf": csrf, "path": "input/a.md", "text": "x"})
+    assert r.status_code == 403
+    r = taro.post(f"/p/{folder}/upload", data={"csrf": csrf, "area": "input"},
+                  files={"files": ("../evil.txt", b"x")}, follow_redirects=False)
+    assert r.status_code == 303
+    assert (store.projects_dir() / folder / "input" / "evil.txt").exists()
+    assert not (store.projects_dir() / "evil.txt").exists()
+    assert taro.get("/p/..%2F..%2Fx").status_code in (403, 404)
+
+
+def test_admin_only_pages_and_disable_user(web):
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    assert taro.get("/admin/users").status_code == 403
+    admin = _login(app, "admin", "admin-password-1")
+    csrf = _csrf(admin, "/admin/users")
+    admin.post("/admin/users/taro", data={"csrf": csrf, "active": "0"})
+    assert taro.get("/", follow_redirects=False).status_code == 303  # 無効化でログイン切れ
+    assert store.authenticate("taro", "taro-password-1") is None
+
+
+def test_session_tamper(web):
+    store, app = web
+    token = store.make_session("taro")
+    assert store.read_session(token) == "taro"
+    import base64
+    raw = base64.urlsafe_b64decode(token).decode().replace("taro", "admin", 1)
+    assert store.read_session(base64.urlsafe_b64encode(raw.encode()).decode()) is None

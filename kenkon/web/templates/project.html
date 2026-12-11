@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}{{ led.get('業務名') }} - 建コンナビ{% endblock %}
+{% block body %}
+<p><a href="/">← 業務一覧</a></p>
+<h1>{{ led.get('業務名') or folder }}</h1>
+<p class="meta">{{ led.get('業務番号') }}　｜　{{ led.get('業務区分') }}　｜　{{ led.get('発注者') }}　｜　履行期間 {{ (led.get('履行期間') or {}).get('着手', '') }} 〜 {{ (led.get('履行期間') or {}).get('完了', '') }}</p>
+
+<div class="cols">
+<section class="card">
+  <h2>① 業務台帳</h2>
+  {% set errs = issues | selectattr('level', 'equalto', 'エラー') | list %}
+  <p>エラー {{ errs | length }}件 ／ 警告 {{ (issues | length) - (errs | length) }}件　<a class="button" href="/p/{{ folder | urlencode }}/ledger">台帳を開く</a></p>
+  {% if issues %}<ul class="issues">{% for i in issues[:8] %}<li class="{{ 'err' if i.level == 'エラー' else 'warn' }}">{{ i.item }}：{{ i.message }}</li>{% endfor %}{% if issues | length > 8 %}<li>ほか {{ (issues | length) - 8 }}件</li>{% endif %}</ul>{% endif %}
+  <p class="note">業務名・業務番号・発注者・履行期間・数量は、書類にはこの台帳からそのまま引用する。</p>
+</section>
+
+<section class="card">
+  <h2>② 計算・様式・チェック</h2>
+  <div class="actions">
+  {% for act, label, kinds in [
+      ('extract', '発注者資料（PDF）から文字を取り出す', ['設計','橋梁点検','環境調査']),
+      ('quantity', '数量計算書を作る（Excel）', ['設計','橋梁点検','環境調査']),
+      ('bridge', '点検調書 様式1〜3を作る（Excel）', ['橋梁点検']),
+      ('env', '確認種リスト・重要種照合を作る（Excel）', ['環境調査']),
+      ('check', '整合チェックを行う', ['設計','橋梁点検','環境調査'])] %}
+    {% if led.get('業務区分') in kinds %}
+    <form method="post" action="/p/{{ folder | urlencode }}/run/{{ act }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ label }}</button></form>
+    {% endif %}
+  {% endfor %}
+  </div>
+  <h3>下書き（Markdown）をWordにする</h3>
+  {% if drafts %}
+  <form method="post" action="/p/{{ folder | urlencode }}/run/docx" class="grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>下書き<select name="path">{% for f in drafts %}<option value="{{ f.rel }}">{{ f.name }}</option>{% endfor %}</select></label>
+    <label>表紙の書類名（空欄ならファイル名）<input name="title" placeholder="例：業務計画書"></label>
+    <label class="check span"><input type="checkbox" name="final" value="1"> 技術者が内容を確認した（「下書き」表示を外す）</label>
+    <button class="span">Wordを作る</button>
+  </form>
+  {% else %}<p class="note">drafts/ に Markdown（.md）の下書きをアップロードすると選べます。下書きは各自の Claude Code で作成します。</p>{% endif %}
+</section>
+</div>
+
+<section class="card">
+  <h2>③ 成果（output）</h2>
+  {% if outputs %}
+  <ul class="files">{% for f in outputs %}<li><a href="/p/{{ folder | urlencode }}/file?path={{ f.rel | urlencode }}">{{ f.name }}</a> <small>{{ (f.size / 1024) | round(1) }} KB</small></li>{% endfor %}</ul>
+  {% else %}<p class="note">まだありません。</p>{% endif %}
+  <p><a class="button secondary" href="/p/{{ folder | urlencode }}/zip">業務フォルダをまとめてダウンロード（ZIP）</a></p>
+  <p class="note">ZIPは各自の Claude Code で下書きを作るときに使う。社外のサービスにアップロードしない（共通仕様書 第1130条 守秘義務）。</p>
+</section>
+
+<section class="card">
+  <h2>④ 資料・データ</h2>
+  <form method="post" action="/p/{{ folder | urlencode }}/upload" enctype="multipart/form-data" class="grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>アップロード先<select name="area">{% for a in areas %}<option value="{{ a.key }}">{{ a.label }}</option>{% endfor %}</select></label>
+    <label>ファイル（複数可）<input type="file" name="files" multiple required></label>
+    <button class="span">アップロード</button>
+  </form>
+  {% for a in areas %}
+  <details {% if a.files %}open{% endif %}>
+    <summary>{{ a.label }}（{{ a.key }}/）{{ a.files | length }}件</summary>
+    <table class="list small">
+    {% for f in a.files %}
+    <tr>
+      <td><a href="/p/{{ folder | urlencode }}/file?path={{ f.rel | urlencode }}">{{ f.name }}</a></td>
+      <td>{{ (f.size / 1024) | round(1) }} KB</td>
+      <td>{% if f.editable %}<a href="/p/{{ folder | urlencode }}/edit?path={{ f.rel | urlencode }}">編集</a>{% endif %}</td>
+      <td><form method="post" action="/p/{{ folder | urlencode }}/delete" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="path" value="{{ f.rel }}"><button class="link danger">削除</button></form></td>
+    </tr>
+    {% endfor %}
+    </table>
+    {% if a.key in ['drafts', 'quantities', 'bridge', 'env'] %}
+    <form method="post" action="/p/{{ folder | urlencode }}/newfile" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="area" value="{{ a.key }}">
+      <input name="name" placeholder="新しいファイル名" required> <button class="secondary">新規作成</button>
+    </form>
+    {% endif %}
+  </details>
+  {% endfor %}
+</section>
+
+<section class="card">
+  <h2>⑤ 担当者と操作記録</h2>
+  <p>担当者：{{ members | join('、') or '（未登録）' }}</p>
+  {% if is_admin %}
+  <form method="post" action="/p/{{ folder | urlencode }}/members">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% for u, name in all_users %}<label class="check"><input type="checkbox" name="members" value="{{ u }}" {% if u in members %}checked{% endif %}> {{ name }}（{{ u }}）</label>{% endfor %}
+    <button class="secondary">担当者を変更</button>
+  </form>
+  {% endif %}
+  <table class="list small">
+  {% for r in history %}<tr><td>{{ r['日時'] }}</td><td>{{ r['利用者'] }}</td><td>{{ r['操作'] }}</td><td>{{ r['内容'] }}</td></tr>{% endfor %}
+  </table>
+</section>
+{% endblock %}

@@ -7,3 +7,4 @@ __pycache__/
 ~$*
 /samples/*/output/
 /samples/*/input/_text/
+/server-data/
