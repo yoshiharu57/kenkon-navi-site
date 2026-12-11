@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import meeting_items
+from . import meeting_items, report
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
 PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
@@ -45,6 +45,7 @@ BUTTONS = {
     "env": "確認種リスト・重要種照合を作る",
     "photos": "写真台帳を作る",
     "meetings": "打合せの協議・指示事項の処理一覧を作る",
+    "report": "報告書をまとめる",
     "check": "整合チェック・照査チェックリストを作る",
     "review": "照査報告書を作る",
     "delivery": "成果品をまとめる",
@@ -135,6 +136,17 @@ def steps(project: Path, led) -> list[Step]:
                        "" if data else "bridge/ に点検データ（inspection.yaml）がありません"))
     if kind == "環境調査":
         s.append(_made(_files(out, "確認種リスト*.xlsx"), _files(p / "env", "*"), "確認種リスト・重要種の照合", "env"))
+
+    chs = report.chapters(p)
+    name = report.default_title(led)
+    if chs:
+        st = _made(_files(out, f"{name}.docx"), [c.path for c in chs], f"{name}（Word）", "report")
+        pend = sum(c.pending for c in chs)
+        if st.status == DONE and pend:
+            st.status, st.detail = CHECK, f"章の下書きに [要確認] が {pend}件 残っています"
+        s.append(st)
+    else:
+        s.append(Step(f"{name}（Word）", TODO, "章の下書き（drafts/報告書_第1章.md など）がありません", "report"))
 
     photos = [f for f in _files(p / "photos", "*") if f.suffix.lower() in (".jpg", ".jpeg", ".png")]
     if photos:

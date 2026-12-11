@@ -9,7 +9,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import bridge, check, meeting_items, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, quantity, quantity_parts, redlist, review_report, schedule
+from . import bridge, check, meeting_items, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -153,6 +153,14 @@ def cmd_schedule(a):
     if res.created:
         print(f"工程データのひな形を作りました: {schedule.FILE.as_posix()}（業務台帳の業務内容・打合せから。日付は空欄）")
     print(f"業務工程表を出力しました: {res.xlsx}、{res.md.name}（下書きの {schedule.TOKEN} はWordにするときこの表になる）")
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
+def cmd_report(a):
+    res = report.run(_project(a.project), title=a.title, final=a.final)
+    print(f"報告書を出力しました: {res.path}（{len(res.chapters)}章：" + "、".join(f"第{c.no}章" for c in res.chapters) + "）"
+          + ("" if a.final else "（下書き表示つき）"))
     for w in res.notes:
         print(f"  確認: {w}")
 
@@ -324,6 +332,12 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_photos)
+
+    s = sub.add_parser("report", help="章ごとの下書き（drafts/報告書_第n章*.md）を順につなぎ、目次つきの報告書（Word）にする")
+    s.add_argument("project")
+    s.add_argument("--title", help="書名（省略時は業務台帳の成果品の「…報告書」、なければ「報告書」）")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ。[要確認] が残っていると外せない）")
+    s.set_defaults(func=cmd_report)
 
     s = sub.add_parser("meetings", help="打合せ記録簿の下書きから協議・指示事項の処理一覧（Excel）を作る")
     s.add_argument("project")

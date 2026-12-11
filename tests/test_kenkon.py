@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from openpyxl import load_workbook
 
-from kenkon import bridge, bridge_mlit, check, meeting_items, delivery, edelivery, env, ledger, photobook, progress, project, quantity, review_report, schedule
+from kenkon import bridge, bridge_mlit, check, meeting_items, delivery, edelivery, env, ledger, photobook, progress, project, quantity, report, review_report, schedule
 from kenkon.docx_writer import docx_text, markdown_to_docx, wareki_month
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -361,6 +361,40 @@ def test_meeting_items(sample):
     # 表の見出しがない下書き
     (p / "drafts" / "打合せメモ.md").write_text("# 打合せメモ\n\n## 内容\n\n口頭で確認した。\n", encoding="utf-8")
     assert any("協議・指示事項の表" in n for n in meeting_items.run(p).notes)
+
+
+def test_report(sample):
+    import zipfile
+    p = sample("env")  # 成果品に「調査報告書」
+    shutil.rmtree(p / "output", ignore_errors=True)
+    with pytest.raises(report.ReportError):
+        report.run(p)
+    d = p / "drafts"
+    d.mkdir(exist_ok=True)
+    (d / "報告書_章立て.md").write_text("# 章立て\n- 第1章 業務概要\n- 第2章 調査結果\n- 第3章 考察\n", encoding="utf-8")
+    (d / "報告書_第2章_調査結果.md").write_text("# 第2章 調査結果\n\n## 2.1 確認種\n\n確認種は [要確認：種数] 種である。\n", encoding="utf-8")
+    (d / "報告書_第１章.md").write_text("# 第1章 業務概要\n\n本業務は 〔業務名〕 である。\n", encoding="utf-8")
+    res = report.run(p)
+    assert res.path.name == "調査報告書.docx" and [c.no for c in res.chapters] == [1, 2] and res.pending == 1
+    assert any("第3章" in n for n in res.notes) and any("[要確認] が 1件" in n for n in res.notes)
+    text = docx_text(res.path)
+    assert text.index("第1章 業務概要") < text.index("第2章 調査結果")
+    assert ledger.load(p).get("業務名") in text and "〔業務名〕" not in text
+    with zipfile.ZipFile(res.path) as z:
+        xml = z.read("word/document.xml").decode("utf-8")
+        footer = "".join(z.read(n).decode("utf-8") for n in z.namelist() if n.startswith("word/footer"))
+        settings = z.read("word/settings.xml").decode("utf-8")
+    assert 'TOC \\o "1-3"' in xml and 'w:val="Heading1"' in xml and "PAGE" in footer and "updateFields" in settings
+    with pytest.raises(report.ReportError):
+        report.run(p, final=True)  # [要確認] が残っている
+    st = next(x for x in progress.steps(p, ledger.load(p)) if x.label == "調査報告書（Word）")
+    assert st.status == progress.CHECK and "[要確認] が 1件" in st.detail
+    # 直して確定。見出しのない章は知らせる
+    (d / "報告書_第2章_調査結果.md").write_text("# 第2章 調査結果\n\n確認種は 52種である。\n", encoding="utf-8")
+    (d / "報告書_第3章.md").write_text("考察を書く。\n", encoding="utf-8")
+    res = report.run(p, title="報告書", final=True)
+    assert res.path.name == "報告書.docx" and any("第3章.md: 最初の行" in n for n in res.notes)
+    assert not any("飛んで" in n or "下書きがない章" in n for n in res.notes)
 
 
 def test_edelivery(sample):

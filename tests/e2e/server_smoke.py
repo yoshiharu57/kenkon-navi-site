@@ -167,6 +167,18 @@ def main() -> int:
         finally:
             minutes.unlink()
         assert "未処理 1件" in run(c, d, "meetings")
+        ch = [ROOT / "tests" / "e2e" / n for n in ("報告書_第1章.md", "報告書_第2章_設計条件.md")]
+        ch[0].write_text("# 第1章 業務概要\n\n本業務は 〔業務名〕 である。\n", encoding="utf-8")
+        ch[1].write_text("# 第2章 設計条件\n\n## 2.1 道路規格\n\n第3種第4級（案）とする。\n", encoding="utf-8")
+        try:
+            upload(c, d, "drafts", ch)
+        finally:
+            for f in ch:
+                f.unlink()
+        assert "2章" in run(c, d, "report")
+        with zipfile.ZipFile(io.BytesIO(download(c, d, "output/報告書.docx"))) as z:
+            body = z.read("word/document.xml").decode("utf-8")
+        assert "TOC" in body and "町道サンプル線道路設計" in body, "報告書に目次・業務名が入っていません"
         ws = load_workbook(io.BytesIO(download(c, d, "output/協議事項処理一覧.xlsx")))["協議事項処理一覧"]
         assert ws["E5"].value.startswith("起点側"), ws["E5"].value
         assert "電子納品_事前確認.xlsx" in run(c, d, "edelivery")

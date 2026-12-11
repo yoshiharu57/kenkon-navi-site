@@ -5,6 +5,7 @@ Wordに変換する。技術者の確認前は、ヘッダーに「下書き」�
 
 対応する記法: 見出し(#〜####)、段落、箇条書き(- / *)、番号付き(1.)、表(| 区切り)、
 **太字**、改ページ(<!-- pagebreak -->)。
+見出しは Word の「見出し1〜4」スタイルにする（目次・ナビゲーションに使える）。
 """
 
 from __future__ import annotations
@@ -18,7 +19,8 @@ from docx import Document
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
 from docx.oxml.ns import qn
-from docx.shared import Mm, Pt
+from docx.oxml import OxmlElement
+from docx.shared import Mm, Pt, RGBColor
 
 from .ledger import Ledger
 
@@ -69,6 +71,90 @@ def _add_inline(paragraph, text: str, size: float = 10.5, font: str = BODY_FONT)
         pos = m.end()
     if pos < len(text):
         _set_font(paragraph.add_run(text[pos:]), font, size)
+
+
+def _field(paragraph, instr: str, placeholder: str = "") -> None:
+    """Word のフィールド（PAGE・TOC など）を入れる。値は Word が開くときに計算する。"""
+    def fld(kind: str):
+        r = OxmlElement("w:r")
+        c = OxmlElement("w:fldChar")
+        c.set(qn("w:fldCharType"), kind)
+        r.append(c)
+        return r
+    p = paragraph._p
+    p.append(fld("begin"))
+    r = OxmlElement("w:r")
+    t = OxmlElement("w:instrText")
+    t.set(qn("xml:space"), "preserve")
+    t.text = f" {instr} "
+    r.append(t)
+    p.append(r)
+    p.append(fld("separate"))
+    if placeholder:
+        _set_font(paragraph.add_run(placeholder), BODY_FONT, 10.5)
+    p.append(fld("end"))
+
+
+def _page_numbers(doc: Document, skip_first: bool = False) -> None:
+    for sec in doc.sections:
+        if skip_first:  # 表紙にはページ番号を出さない（下書き表示は表紙にも出す）
+            sec.different_first_page_header_footer = True
+            head = sec.header.paragraphs[0].text
+            if head:
+                q = sec.first_page_header.paragraphs[0]
+                q.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                _set_font(q.add_run(head), HEAD_FONT, 9, bold=True)
+        p = sec.footer.paragraphs[0]
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        r = p.add_run("- ")
+        _set_font(r, BODY_FONT, 9)
+        _field(p, "PAGE")
+        _set_font(p.add_run(" -"), BODY_FONT, 9)
+
+
+def _toc(doc: Document, entries: list[tuple[int, str]]) -> None:
+    """目次（Word の TOC フィールド）。仮の表示として見出しの一覧を入れておき、ページ番号は Word の更新で入る。"""
+    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    _set_font(p.add_run("目　次"), HEAD_FONT, 14, bold=True)
+
+    def fld(kind: str):
+        r = OxmlElement("w:r")
+        c = OxmlElement("w:fldChar")
+        c.set(qn("w:fldCharType"), kind)
+        r.append(c)
+        return r
+
+    lines = [(lv, t) for lv, t in entries if lv <= 3] or [(1, "（目次は、Word で開いて「目次の更新」をすると表示される）")]
+    paras = []
+    for lv, text in lines:
+        q = doc.add_paragraph()
+        q.paragraph_format.left_indent = Pt(10.5 * (lv - 1))
+        q.paragraph_format.space_after = Pt(2)
+        paras.append((q, text))
+    first, last = paras[0][0]._p, paras[-1][0]._p
+    first.append(fld("begin"))
+    r = OxmlElement("w:r")
+    t = OxmlElement("w:instrText")
+    t.set(qn("xml:space"), "preserve")
+    t.text = ' TOC \\o "1-3" \\h \\z \\u '
+    r.append(t)
+    first.append(r)
+    first.append(fld("separate"))
+    for q, text in paras:
+        _set_font(q.add_run(text), BODY_FONT, 10.5)
+    last.append(fld("end"))
+    note = doc.add_paragraph()
+    _set_font(note.add_run("※ページ番号は、Word で開いて目次を更新すると入る（開くときに更新を確かめる表示が出たら「はい」）。"),
+              BODY_FONT, 8.5)
+    # 開くときに目次・ページ番号を更新するよう Word に求める
+    settings = doc.settings.element
+    upd = settings.find(qn("w:updateFields"))
+    if upd is None:
+        upd = OxmlElement("w:updateFields")
+        settings.append(upd)
+    upd.set(qn("w:val"), "true")
+    doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
 
 
 def _new_document(draft: bool) -> Document:
@@ -141,10 +227,19 @@ def _split_row(line: str) -> list[str]:
 
 
 def markdown_to_docx(markdown: str, out_path: str | Path, ledger: Ledger | None = None,
-                     title: str | None = None, draft: bool = True) -> Path:
+                     title: str | None = None, draft: bool = True, toc: bool = False, page_numbers: bool = False) -> Path:
     doc = _new_document(draft)
     if ledger is not None and title:
         _cover(doc, ledger, title)
+    if toc:
+        entries = []
+        for ln in markdown.splitlines():
+            st = ln.strip()
+            if st.startswith("#") and not st.startswith("#!"):
+                entries.append((min(len(st) - len(st.lstrip("#")), 4), st.lstrip("#").strip()))
+        _toc(doc, entries)
+    if page_numbers:
+        _page_numbers(doc, skip_first=ledger is not None and bool(title))
 
     lines = markdown.splitlines()
     i = 0
@@ -170,10 +265,14 @@ def markdown_to_docx(markdown: str, out_path: str | Path, ledger: Ledger | None 
         elif stripped.startswith("#"):
             flush()
             level = min(len(stripped) - len(stripped.lstrip("#")), 4)
-            h = doc.add_paragraph()
+            h = doc.add_paragraph(style=f"Heading {level}")
             size = {1: 16, 2: 13, 3: 11.5, 4: 10.5}[level]
             h.paragraph_format.space_before = Pt(10 if level <= 2 else 6)
-            _set_font(h.add_run(stripped.lstrip("#").strip()), HEAD_FONT, size, bold=True)
+            h.paragraph_format.space_after = Pt(4)
+            r = h.add_run(stripped.lstrip("#").strip())
+            _set_font(r, HEAD_FONT, size, bold=True)
+            r.font.color.rgb = RGBColor(0, 0, 0)
+            r.italic = False
         elif stripped.startswith("|"):
             flush()
             rows = []

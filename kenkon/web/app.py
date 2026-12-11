@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, bridge, check, delivery, edelivery, env, forms, hikari, ledger, meeting_items, pdftext, photobook, progress, project, quantity, quantity_parts, review_report, schedule
+from .. import __version__, bridge, check, delivery, edelivery, env, forms, hikari, ledger, meeting_items, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -538,6 +538,11 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         made = f"工程データのひな形（{schedule.FILE.as_posix()}）を業務台帳から作りました。日付を入れてから、もう一度作ってください。" if res.created else ""
         return (f"{made}{res.xlsx.name} と {res.md.name} を作成しました（確認事項 {len(res.notes)}件）。"
                 f"下書きに {schedule.TOKEN} と書くと、Wordにするときこの表が入ります")
+    if action == "report":
+        res = report.run(p, title=_safe_name(title.strip()) if title.strip() else None, final=final)
+        notes = f"。確認事項 {len(res.notes)}件：" + "／".join(res.notes[:3]) + ("…" if len(res.notes) > 3 else "") if res.notes else ""
+        return (f"{res.path.name} を作成しました（{len(res.chapters)}章、目次・ページ番号つき）"
+                + ("（下書き表示なし：技術者確認済み）" if final else "（下書き表示つき）") + notes)
     if action == "meetings":
         res = meeting_items.run(p, draft=not final)
         added = f"一覧（drafts/{meeting_items.LIST_NAME}）に{res.added}件を追加しました。" if res.added else ""

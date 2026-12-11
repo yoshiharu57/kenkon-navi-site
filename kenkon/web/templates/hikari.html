@@ -29,7 +29,7 @@
   <h2>③ 光AIの回答を貼り付けて保存</h2>
   <form method="post" action="/p/{{ folder | urlencode }}/hikari/save" class="stack">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label>保存するファイル名（drafts/ に保存）<input name="name" value="{{ save_name }}" required></label>
+    <label>保存するファイル名（drafts/ に保存{% if save_name.startswith('報告書_第') %}。章の番号に直す。例：報告書_第2章_設計条件.md{% endif %}）<input name="name" value="{{ save_name }}" required></label>
     <label>光AIの回答（Markdown。照査項目の追加は YAML）<textarea name="text" rows="16" class="code" required></textarea></label>
     <label class="check"><input type="checkbox" name="overwrite" value="1"> 同じ名前のファイルがあれば上書きする</label>
     <button>drafts/ に保存（伏せ字は台帳の値に戻す）</button>
