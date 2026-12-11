@@ -20,6 +20,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from . import bridge as bridge_mod
 from . import env as env_mod
 from . import ledger as ledger_mod
+from . import meeting_items
 from . import photobook as photobook_mod
 from . import quantity as quantity_mod
 
@@ -240,9 +241,20 @@ def _meetings(c: _Context) -> Auto:
     if not files:
         return Auto(NG, ["打合せ記録（ファイル名に「打合せ」を含む下書き・Word）が見つかりません"])
     details = [f"打合せ記録のファイル: {len(files)}件（{'、'.join(Path(f).name for f in files)}）"]
+    ng = False
     if isinstance(planned, int) and len(files) < planned:
-        return Auto(NG, details + [f"業務台帳の打合せ回数は {planned}回です。残りの回の記録を確認してください"])
-    return Auto(INFO, details)
+        details.append(f"業務台帳の打合せ回数は {planned}回です。残りの回の記録を確認してください")
+        ng = True
+    path = c.project / "drafts" / meeting_items.LIST_NAME
+    if path.exists():
+        items = meeting_items.read_list(path)
+        left = [i for i in items if i.status in meeting_items.OPEN]
+        details.append(f"協議・指示事項 {len(items)}件のうち未処理（未・対応中）{len(left)}件（drafts/{meeting_items.LIST_NAME}）")
+        details += [f"  {i.meeting} No.{i.no}：{i.text[:40]}（{i.status}）" for i in left[:5]]
+        ng = ng or bool(left)
+    elif meeting_items.minutes(c.project):
+        details.append("協議・指示事項の処理一覧がまだありません（「打合せの協議・指示事項の処理一覧を作る」）")
+    return Auto(NG if ng else INFO, details)
 
 
 def _standards(c: _Context) -> Auto:

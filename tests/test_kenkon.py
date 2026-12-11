@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from openpyxl import load_workbook
 
-from kenkon import bridge, bridge_mlit, check, delivery, edelivery, env, ledger, photobook, progress, project, quantity, review_report, schedule
+from kenkon import bridge, bridge_mlit, check, meeting_items, delivery, edelivery, env, ledger, photobook, progress, project, quantity, review_report, schedule
 from kenkon.docx_writer import docx_text, markdown_to_docx, wareki_month
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -300,6 +300,67 @@ def test_deadlines(sample):
     assert any(i.item == "契約日" and i.level == "エラー" for i in ledger.validate(data))
     data["契約日"] = "2026-06-05"
     assert any(i.item == "契約日" and i.level == "警告" for i in ledger.validate(data))
+
+
+MINUTES = """# 打合せ記録簿
+発議年月日：令和8年6月3日
+打合年月日：令和8年6月3日
+打合場所：○○土木事務所
+
+## 内容
+
+| No. | 区分 | 協議・指示事項 | 回答 |
+|---|---|---|---|
+| 1 | 指示 | 起点側の取付位置は現道に合わせること | 承知しました。平面図に反映します |
+| 2 | 協議 | 舗装構成は既設と同じでよいか | [要確認] |
+
+次回までに縦断計画案を作成する。
+"""
+
+
+def test_meeting_items(sample):
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)
+    with pytest.raises(meeting_items.MeetingItemsError):
+        meeting_items.run(p)
+    (p / "drafts" / "打合せ記録簿_第1回.md").write_text(MINUTES, encoding="utf-8")
+    res = meeting_items.run(p)
+    assert res.added == 2 and len(res.open_items) == 2 and res.notes == []
+    it = res.items[0]
+    assert (it.meeting, it.no, it.day, it.kind) == ("打合せ記録簿_第1回", "1", "令和8年6月3日", "指示")
+    assert it.answer.startswith("承知しました")
+    ws = load_workbook(res.path)["協議事項処理一覧"]
+    assert ws["A2"].value.startswith("【下書き】全2件：未 2件") and ws["E5"].value.startswith("起点側") and ws["G5"].value == "未"
+    # 技術者が対応状況を書く。作り直しても書き換えない
+    path = p / "drafts" / meeting_items.LIST_NAME
+    items = meeting_items.read_list(path)
+    items[0].state, items[0].action = "済", "平面図（第2回打合せで確認）"
+    items[1].state = "済"   # 対応内容が空欄 → 確認事項
+    meeting_items.write_list(path, items)
+    status = lambda: next(x for x in progress.steps(p, ledger.load(p)) if x.label == "協議・指示事項の処理")  # noqa: E731
+    res = meeting_items.run(p, draft=False)
+    assert res.added == 0 and not res.open_items and any("対応内容・反映先が空欄" in n for n in res.notes)
+    assert meeting_items.read_list(path)[0].action == "平面図（第2回打合せで確認）"
+    assert load_workbook(res.path)["協議事項処理一覧"]["A2"].value.startswith("全2件")
+    assert status().status == progress.DONE
+    # 2回目の打合せの事項は末尾に足す。下書きから消えた事項は残して知らせる
+    (p / "drafts" / "打合せ記録簿_第2回.md").write_text(
+        MINUTES.replace("令和8年6月3日", "令和8年7月8日").replace("| 2 | 協議 | 舗装構成は既設と同じでよいか | [要確認] |\n", ""),
+        encoding="utf-8")
+    (p / "drafts" / "打合せ記録簿_第1回.md").write_text(MINUTES.replace("| 2 | 協議 | 舗装構成は既設と同じでよいか | [要確認] |\n", ""),
+                                                   encoding="utf-8")
+    res = meeting_items.run(p)
+    assert res.added == 1 and res.items[-1].meeting == "打合せ記録簿_第2回" and len(res.open_items) == 1
+    assert any("第1回 No.2: 打合せ記録簿の下書きにありません" in n for n in res.notes)
+    assert status().status == progress.CHECK and "未処理（未・対応中）1件" in status().detail
+    # 照査チェックリストの「打合せ記録」にも未処理が出る
+    from kenkon import checklist
+    ctx = checklist._Context(p, ledger.load(p), [(str(f), f.read_text(encoding="utf-8")) for f in meeting_items.minutes(p)], [])
+    auto = checklist._meetings(ctx)
+    assert auto.status == checklist.NG and any("未処理（未・対応中）1件" in d for d in auto.details)
+    # 表の見出しがない下書き
+    (p / "drafts" / "打合せメモ.md").write_text("# 打合せメモ\n\n## 内容\n\n口頭で確認した。\n", encoding="utf-8")
+    assert any("協議・指示事項の表" in n for n in meeting_items.run(p).notes)
 
 
 def test_edelivery(sample):

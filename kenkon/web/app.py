@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, bridge, check, delivery, edelivery, env, forms, hikari, ledger, pdftext, photobook, progress, project, quantity, quantity_parts, review_report, schedule
+from .. import __version__, bridge, check, delivery, edelivery, env, forms, hikari, ledger, meeting_items, pdftext, photobook, progress, project, quantity, quantity_parts, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -538,6 +538,11 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         made = f"工程データのひな形（{schedule.FILE.as_posix()}）を業務台帳から作りました。日付を入れてから、もう一度作ってください。" if res.created else ""
         return (f"{made}{res.xlsx.name} と {res.md.name} を作成しました（確認事項 {len(res.notes)}件）。"
                 f"下書きに {schedule.TOKEN} と書くと、Wordにするときこの表が入ります")
+    if action == "meetings":
+        res = meeting_items.run(p, draft=not final)
+        added = f"一覧（drafts/{meeting_items.LIST_NAME}）に{res.added}件を追加しました。" if res.added else ""
+        return (f"{res.path.name} を作成しました（{len(res.items)}件、未処理 {len(res.open_items)}件、確認事項 {len(res.notes)}件）。{added}"
+                "対応状況・対応内容は一覧を開いて技術者が書いてから、もう一度作ってください")
     if action == "photos":
         res = photobook.run(p, draft=not final)
         added = f"写真一覧（photos/{photobook.LIST_NAME}）に{len(res.added)}枚を追加しました。" if res.added else ""

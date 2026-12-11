@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
+from . import meeting_items
+
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
 PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
 SOON_DAYS = 7    # この日数以内の期限は「近い」として目立たせる
@@ -42,6 +44,7 @@ BUTTONS = {
     "bridge": "点検調書と国交省の点検記録様式1〜3を作る",
     "env": "確認種リスト・重要種照合を作る",
     "photos": "写真台帳を作る",
+    "meetings": "打合せの協議・指示事項の処理一覧を作る",
     "check": "整合チェック・照査チェックリストを作る",
     "review": "照査報告書を作る",
     "delivery": "成果品をまとめる",
@@ -106,6 +109,17 @@ def steps(project: Path, led) -> list[Step]:
     planned = (led.get("打合せ") or {}).get("回数")
     s.append(Step("打合せ記録簿", DONE if meetings else TODO,
                   f"下書き {len(meetings)}件" + (f"（台帳の打合せ回数 {planned}回）" if planned else ""), "form"))
+
+    mins = _files(p / "drafts", "*打合せ*.md")
+    if not mins:
+        s.append(Step("協議・指示事項の処理", NA, "打合せ記録簿の下書きがありません", "meetings"))
+    else:
+        st = _made(_files(out, meeting_items.OUT_NAME), mins + _files(p / "drafts", meeting_items.LIST_NAME),
+                   "協議・指示事項の処理", "meetings")
+        n = meeting_items.open_count(p)
+        if st.status == DONE and n:
+            st.status, st.detail = CHECK, f"未処理（未・対応中）{n}件。対応状況・対応内容は技術者が書く"
+        s.append(st)
 
     if kind == "設計":
         survey = _files(p / "drafts", "*踏査*.md") + _files(out, "*踏査*.docx")

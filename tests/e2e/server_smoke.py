@@ -159,6 +159,16 @@ def main() -> int:
             body = z.read("word/document.xml").decode("utf-8")
         assert "道路詳細設計" in body and "〔業務工程表〕" not in body, "工程表が Word に入っていません"
         step("業務計画書：工程表を差し込み")
+        minutes = ROOT / "tests" / "e2e" / "打合せ記録簿_第1回.md"
+        minutes.write_text("# 打合せ記録簿\n打合年月日：令和8年6月3日\n\n## 内容\n\n| No. | 区分 | 協議・指示事項 | 回答 |\n"
+                           "|---|---|---|---|\n| 1 | 指示 | 起点側の取付位置は現道に合わせること | 承知しました |\n", encoding="utf-8")
+        try:
+            upload(c, d, "drafts", [minutes])
+        finally:
+            minutes.unlink()
+        assert "未処理 1件" in run(c, d, "meetings")
+        ws = load_workbook(io.BytesIO(download(c, d, "output/協議事項処理一覧.xlsx")))["協議事項処理一覧"]
+        assert ws["E5"].value.startswith("起点側"), ws["E5"].value
         assert "電子納品_事前確認.xlsx" in run(c, d, "edelivery")
         download(c, d, "output/電子納品_事前確認.xlsx")
         page = c.get(f"/p/{d}").text
