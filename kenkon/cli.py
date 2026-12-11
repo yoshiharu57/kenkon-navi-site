@@ -69,7 +69,7 @@ def cmd_quantity(a):
     if not outs:
         print("quantities/ に計算データ（*.yaml）がありません。")
     for o in outs:
-        print(f"数量計算書を出力しました: {o}")
+        print(f"{'数量集計表' if o.name == quantity.SUMMARY_NAME else '数量計算書'}を出力しました: {o}")
 
 
 def cmd_bridge(a):

@@ -499,7 +499,8 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         return f"{len(res)}件のPDFから文字を取り出しました" + (f"。文字が取れないページ：{'、'.join(empty)}（スキャン画像の可能性）" if empty else "")
     if action == "quantity":
         outs = quantity.run(p, draft=not final)
-        return f"数量計算書を{len(outs)}件作成しました" if outs else "数量計算データ（quantities/*.yaml）がありません"
+        return (f"数量計算書を{len(outs) - 1}件と{quantity.SUMMARY_NAME}を作成しました" if outs
+                else "数量計算データ（quantities/*.yaml）がありません")
     if action == "bridge":
         out, insp = bridge.run(p, final=final)
         return (f"{out.name} と {insp.mlit.path.name}（国交省様式1〜3{'' if insp.mlit.final else '・下書き'}）を作成しました"

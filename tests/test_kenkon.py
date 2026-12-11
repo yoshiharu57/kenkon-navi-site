@@ -94,6 +94,34 @@ def test_sample_quantities(sample):
     assert ws["F5"].value == 518 and ws["G5"].value == "図面No.12〜14 横断図"
 
 
+def test_quantity_summary(sample, tmp_path):
+    p = sample("design")
+    outs = quantity.run(p)
+    assert outs[-1].name == "数量集計表.xlsx"
+    rows = {r[2]: r for r in load_workbook(outs[-1])["数量集計表"].iter_rows(min_row=5, values_only=True)}
+    assert rows["掘削"][5:8] == (518, None, 518) and rows["表層"][5:8] == (None, 283, 283)
+    # 同じ種別は区間ごとに合計し、区間が書かれていなければ「（区間なし）」、単位・桁の違いは注意に出す
+    q = tmp_path / "q"
+    q.mkdir()
+    (q / "a.yaml").write_text("""工種一覧:
+  - {工種: 土工, 種別: 掘削, 規格: 土砂, 単位: m3, 丸め: 1, 根拠: 図1, 区間: 1工区, 計算: [{式: A, 値: {A: 10.04}}]}
+  - {工種: 土工, 種別: 掘削, 規格: 土砂, 単位: m3, 丸め: 1, 根拠: 図2, 区間: 2工区, 計算: [{式: A, 値: {A: 5.06}}]}
+  - {工種: 土工, 種別: 掘削, 規格: 土砂, 単位: m2, 根拠: 図3, 区間: 1工区, 計算: [{式: A, 値: {A: 1}}]}
+""", encoding="utf-8")
+    (q / "b.yaml").write_text("""工種一覧:
+  - {工種: 土工, 種別: 掘削, 規格: 土砂, 単位: m3, 丸め: 2, 根拠: 図4, 区間: 1工区, 計算: [{式: A, 値: {A: 0.333}}]}
+  - {工種: 舗装工, 種別: 表層, 単位: m2, 根拠: 図5, 計算: [{式: A, 値: {A: 3}}]}
+""", encoding="utf-8")
+    files = [(f.name, quantity.load(f)[1]) for f in sorted(q.glob("*.yaml"))]
+    sections, rows, notes = quantity.summarize(files)
+    assert sections == ["1工区", "2工区", quantity.NO_SECTION]
+    m3 = next(r for r in rows if r["種別"] == "掘削" and r["単位"] == "m3")
+    assert m3["区間"] == {"1工区": Decimal("10.33"), "2工区": Decimal("5.1")} and m3["合計"] == Decimal("15.43")
+    assert m3["桁"] == 2
+    text = "\n".join(notes)
+    assert "単位がそろっていません" in text and "丸めの桁" in text and "区間」が書かれていない" in text
+
+
 def test_quantity_parts(sample):
     title, items = quantity.load(sample("design") / "quantities" / "舗装工.yaml")
     surface, base = items

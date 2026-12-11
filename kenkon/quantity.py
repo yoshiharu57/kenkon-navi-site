@@ -110,6 +110,7 @@ class Item:
     digits: int
     row_digits: int
     rows: list[Row] = field(default_factory=list)
+    section: str = ""   # 区間（工区・測点の範囲など。数量集計表の列になる）
 
     @property
     def subtotal(self) -> Decimal:
@@ -140,6 +141,7 @@ def load(path: str | Path) -> tuple[str, list[Item]]:
     with open(path, encoding="utf-8") as f:
         doc = yaml.safe_load(f) or {}
     title = doc.get("表題", "数量計算書")
+    file_section = str(doc.get("区間") or "")
     items: list[Item] = []
     for n, raw in enumerate(doc.get("工種一覧") or [], 1):
         where = f"{Path(path).name} {n}番目（{raw.get('種別', '')}）"
@@ -150,6 +152,7 @@ def load(path: str | Path) -> tuple[str, list[Item]]:
             category=raw["工種"], kind=raw["種別"], spec=str(raw.get("規格", "")), unit=raw["単位"],
             basis=raw["根拠"], digits=int(raw.get("丸め", DEFAULT_ROUND)),
             row_digits=int(raw.get("明細丸め", DEFAULT_ROW_ROUND)),
+            section=str(raw.get("区間") or file_section),
         )
         shared = {k: _dec(v, f"{where} 共通値 {k}") for k, v in (raw.get("共通値") or {}).items()}
         rows = _section_rows(raw, where) + list(raw.get("計算") or [])
@@ -296,11 +299,118 @@ def write_excel(title: str, items: list[Item], out_path: str | Path, draft: bool
     return out
 
 
+NO_SECTION = "（区間なし）"
+SUMMARY_NAME = "数量集計表.xlsx"
+
+
+def summarize(files: list[tuple[str, list[Item]]]) -> tuple[list[str], list[dict], list[str]]:
+    """全ファイルの数量を 工種／種別／規格／単位 ごと・区間ごとに集計する（各種別の数量＝丸め後の値を合計）。
+
+    返り値：区間の並び、集計の行（{"工種","種別","規格","単位","桁","区間": {区間: Decimal}, "合計", "出典"}）、注意
+    """
+    sections: list[str] = []
+    rows: dict[tuple, dict] = {}
+    notes: list[str] = []
+    seen_units: dict[tuple, set] = {}
+    for fname, items in files:
+        for it in items:
+            sec = it.section or NO_SECTION
+            if sec not in sections:
+                sections.append(sec)
+            key = (it.category, it.kind, it.spec, it.unit)
+            seen_units.setdefault(key[:3], set()).add(it.unit)
+            row = rows.setdefault(key, {"工種": it.category, "種別": it.kind, "規格": it.spec, "単位": it.unit,
+                                        "桁": it.digits, "区間": {}, "出典": []})
+            if it.digits != row["桁"]:
+                notes.append(f"{it.category}／{it.kind}（{it.spec}）の丸めの桁がファイルによって違います"
+                             f"（{row['桁']}桁と{it.digits}桁）。集計表は多いほうの桁で表示します")
+                row["桁"] = max(row["桁"], it.digits)
+            row["区間"][sec] = row["区間"].get(sec, Decimal(0)) + it.total
+            row["出典"].append(f"{fname}（{sec}）" if it.section else fname)
+    for k, units in seen_units.items():
+        if len(units) > 1:
+            notes.append(f"{k[0]}／{k[1]}（{k[2]}）の単位がそろっていません（{'、'.join(sorted(units))}）。別の行に分けました")
+    if NO_SECTION in sections and len(sections) > 1:
+        notes.append("「区間」が書かれていない種別があります（「（区間なし）」の列に集計）。"
+                     "区間ごとに集計する場合は、数量計算データの各種別またはファイルの先頭に「区間」を書いてください")
+    order = {c: i for i, c in enumerate(dict.fromkeys(r["工種"] for r in rows.values()))}
+    out = sorted(rows.values(), key=lambda r: order[r["工種"]])  # 工種は最初に出てきた順、その中はファイルの順
+    for r in out:
+        r["合計"] = sum(r["区間"].values(), Decimal(0))
+    return sections, out, notes
+
+
+def write_summary(title: str, files: list[tuple[str, list[Item]]], out_path: str | Path, draft: bool = True) -> tuple[Path, list[str]]:
+    sections, rows, notes = summarize(files)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "数量集計表"
+    ws["A1"] = title + "　数量集計表"
+    ws["A1"].font = Font(name="游ゴシック", bold=True, size=14)
+    if draft:
+        ws["A2"] = "【下書き】各数量計算書の数量（丸め後）をプログラムで合計した。区間の分け方・集計の単位は技術者が確認すること。"
+        ws["A2"].font = Font(name="游ゴシック", bold=True, color="C00000")
+    show_sections = sections if sections != [NO_SECTION] else []
+    labels = ["No.", "工種", "種別", "規格", "単位", *show_sections, "合計", "出典（数量計算データ）"]
+    _header(ws, 4, labels)
+    prev = None
+    for i, r in enumerate(rows, 1):
+        rr = 4 + i
+        vals = [i, r["工種"] if r["工種"] != prev else "", r["種別"], r["規格"], r["単位"],
+                *[(float(r["区間"][s]) if s in r["区間"] else None) for s in show_sections],
+                float(r["合計"]), "、".join(dict.fromkeys(r["出典"]))]
+        prev = r["工種"]
+        for c, v in enumerate(vals, 1):
+            cell = ws.cell(row=rr, column=c, value=v)
+            cell.font, cell.border = _FONT, _BORDER
+            if 6 <= c < 6 + len(show_sections) + 1:
+                cell.number_format = _fmt(r["桁"])
+        ws.cell(row=rr, column=6 + len(show_sections)).font = _BOLD
+    from openpyxl.utils import get_column_letter
+    widths = [6, 16, 22, 18, 8, *[14] * len(show_sections), 14, 40]
+    for c, w in enumerate(widths, 1):
+        ws.column_dimensions[get_column_letter(c)].width = w
+    ws.freeze_panes = "F5"
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+
+    ws2 = wb.create_sheet("集計の記録")
+    _header(ws2, 1, ["数量計算データ", "区間", "工種", "種別", "規格", "単位", "数量"])
+    r2 = 1
+    for fname, items in files:
+        for it in items:
+            r2 += 1
+            for c, v in enumerate([fname, it.section or NO_SECTION, it.category, it.kind, it.spec, it.unit, float(it.total)], 1):
+                cell = ws2.cell(row=r2, column=c, value=v)
+                cell.font, cell.border = _FONT, _BORDER
+            ws2.cell(row=r2, column=7).number_format = _fmt(it.digits)
+    for i, n in enumerate(notes, r2 + 2):
+        ws2.cell(row=i, column=1, value=f"注意：{n}").font = _BOLD
+    for col, w in zip("ABCDEFG", (22, 16, 16, 22, 18, 8, 14)):
+        ws2.column_dimensions[col].width = w
+
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(str(out))
+    return out, notes
+
+
 def run(project_dir: str | Path, draft: bool = True) -> list[Path]:
-    """quantities/*.yaml をすべて計算し、output/ にExcelを出力する。"""
+    """quantities/*.yaml をすべて計算し、output/ に数量計算書（ファイルごと）と数量集計表（業務全体）を出力する。
+
+    数量集計表は最後の要素（数量計算データが1件以上あるとき）。
+    """
     project = Path(project_dir)
-    outputs = []
+    outputs, files, titles = [], [], []
     for y in sorted((project / "quantities").glob("*.yaml")):
         title, items = load(y)
         outputs.append(write_excel(title, items, project / "output" / f"数量計算書_{y.stem}.xlsx", draft))
+        files.append((y.name, items))
+        titles.append(title)
+    if files:
+        title = titles[0] if len(set(titles)) == 1 else "数量集計表"
+        out, _ = write_summary(title, files, project / "output" / SUMMARY_NAME, draft)
+        outputs.append(out)
     return outputs
