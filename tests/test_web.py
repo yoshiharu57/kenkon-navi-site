@@ -259,6 +259,8 @@ def test_hikari_prompt_mask_and_paste_back(web):
     r = taro.get(f"/p/{folder}/hikari", params={"doc": "plan", "mask": "0"})
     assert "栃木県架空土木事務所" in html.unescape(r.text)
     # 他業種の書類・業務外のファイルは添付できない
+    r = taro.get(f"/p/{folder}/hikari", params={"doc": "summary"})
+    assert r.status_code == 200 and "コントロールポイント" in r.text and "設計業務成果概要書.md" in r.text
     assert taro.get(f"/p/{folder}/hikari", params={"doc": "nope"}).status_code == 403
     assert taro.get(f"/p/{folder}/hikari", params={"attach": "../users.json"}).status_code == 403
 

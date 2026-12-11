@@ -126,6 +126,13 @@ def steps(project: Path, led) -> list[Step]:
     if kind == "設計":
         survey = _files(p / "drafts", "*踏査*.md") + _files(out, "*踏査*.docx")
         s.append(Step("現地踏査報告書", DONE if survey else TODO, "、".join(f.name for f in survey[:2]) or "まだ作っていません", "docx"))
+        smd = _files(p / "drafts", "*概要書*.md")
+        sdoc = _files(out, "*概要書*.docx")
+        if sdoc:
+            s.append(_made(sdoc, smd, "設計業務成果概要書", "docx"))
+        else:
+            s.append(Step("設計業務成果概要書", CHECK if smd else TODO,
+                          "下書きはあるが Word にしていません" if smd else "第1211条の成果の1つ（光AIの「設計業務成果概要書」で下書き）", "docx"))
         yamls = _files(p / "quantities", "*.yaml")
         if yamls:
             s.append(_made(_files(out, "数量計算書_*.xlsx") + _files(out, "数量集計表.xlsx"), yamls, "数量計算書・数量集計表", "quantity"))

@@ -339,6 +339,25 @@ def _deliverables(c: _Context) -> Auto:
     return Auto(INFO, details or ["第1211条の7項目に当たるファイルがそろっています"])
 
 
+SUMMARY_ITEMS = ("設計条件", "特に考慮した事項", "コントロールポイント", "検討内容", "施工性", "経済性",
+                 "耐久性", "維持管理", "美観", "環境")
+
+
+def _summary(c: _Context) -> Auto:
+    docs = c.docs("成果概要書", "概要書")
+    if not docs:
+        return Auto(NG, ["設計業務成果概要書（drafts/ または output/ の「概要書」を含む名前のファイル）が見つかりません"])
+    text = "\n".join(t for _, t in docs)
+    # 見出しは「## 2 設計条件」（下書き）や「2 設計条件」（Word の段落）の形。番号と記号を外して行の始まりで見る
+    heads = [re.sub(r"^[#\s\d０-９.．、)）(（]+", "", ln) for ln in text.splitlines()]
+    missing = [w for w in SUMMARY_ITEMS if not any(h.startswith(w) for h in heads)]
+    hits = [f"見出しが見つかりません: {m}" for m in missing]
+    pending = len(re.findall(r"\[要確認[^\]]*\]", text))
+    if pending:
+        hits.append(f"[要確認] が {pending}件 残っています")
+    return Auto(NG, hits) if hits else Auto(OK, [f"第1211条第1号の{len(SUMMARY_ITEMS)}項目の見出しがあります（内容は照査技術者が確認）"])
+
+
 def _premise(c: _Context) -> Auto:
     return c.bridge_warnings("前提")
 
@@ -483,7 +502,7 @@ def _draft_mark(c: _Context) -> Auto:
 
 
 AUTO_CHECKS = {
-    "台帳": _ledger, "体制": _team, "計画書": _plan, "照査計画": _review_plan, "打合せ": _meetings,
+    "台帳": _ledger, "体制": _team, "計画書": _plan, "照査計画": _review_plan, "打合せ": _meetings, "概要書": _summary,
     "適用基準": _standards, "現地踏査": _survey, "数量根拠": _quantity_basis, "数量と書類": _quantity_in_docs,
     "成果品構成": _deliverables,
     "点検の前提": _premise, "点検記録": _records, "変状の進行": _progress, "技術的な評価": _evaluation,

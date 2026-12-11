@@ -471,6 +471,36 @@ def test_review_plan(sample):
     assert review_plan.markdown(p, ledger.load(p)).startswith("[要確認：照査技術者の配置")
 
 
+def test_summary_check(sample):
+    from kenkon import checklist, hikari
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)
+    ctx = lambda: checklist._Context(p, ledger.load(p), [(str(f.relative_to(p)), f.read_text(encoding="utf-8"))  # noqa: E731
+                                                          for f in (p / "drafts").glob("*.md")], [])
+    assert checklist._summary(ctx()).status == checklist.NG
+    body = "# 設計業務成果概要書\n\n## 1 業務概要\n\n" + "".join(
+        f"## {i} {w}\n\n内容。\n\n" for i, w in enumerate(checklist.SUMMARY_ITEMS, 2))
+    (p / "drafts" / "設計業務成果概要書.md").write_text(body.replace("美観\n\n内容。", "美観\n\n[要確認：記載の要否]"),
+                                                     encoding="utf-8")
+    auto = checklist._summary(ctx())
+    assert auto.status == checklist.NG and auto.details == ["[要確認] が 1件 残っています"]
+    (p / "drafts" / "設計業務成果概要書.md").write_text(body.replace("## 8 耐久性\n\n内容。\n\n", ""), encoding="utf-8")
+    assert checklist._summary(ctx()).details == ["見出しが見つかりません: 耐久性"]
+    (p / "drafts" / "設計業務成果概要書.md").write_text(body, encoding="utf-8")
+    assert checklist._summary(ctx()).status == checklist.OK
+    # Word にしても見出しを読める
+    from kenkon.docx_writer import markdown_to_docx
+    out = markdown_to_docx(body, p / "output" / "設計業務成果概要書.docx")
+    (p / "drafts" / "設計業務成果概要書.md").unlink()
+    c = checklist._Context(p, ledger.load(p), [("output/設計業務成果概要書.docx", docx_text(out))], [])
+    assert checklist._summary(c).status == checklist.OK
+    # 光AIの指示文に見出しが入っている
+    assert all(w in hikari.DOCS["summary"]["body"]["*"] for w in checklist.SUMMARY_ITEMS)
+    # 進み具合
+    st = next(x for x in progress.steps(p, ledger.load(p)) if x.label == "設計業務成果概要書")
+    assert st.status == progress.DONE
+
+
 def test_edelivery(sample):
     p = sample("design")
     res = edelivery.run(p)  # ひな形は業務台帳・会社情報から
