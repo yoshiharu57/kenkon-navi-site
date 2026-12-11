@@ -8,8 +8,8 @@ AIは**下書きと整理**を担当し、**技術的な判断と最終責任は
 | レベル | 場所 | 内容 |
 |---|---|---|
 | 1 会社全体 | この `CLAUDE.md`、`standards/company/` | 文体・表記・守秘・AIに任せないこと |
-| 2 発注者共通 | `standards/tochigi/` | 栃木県 業務委託共通仕様書の要点 |
-| 3 業種別 | `standards/design/` `standards/bridge/` `standards/environment/` | 設計／橋梁点検（道路橋定期点検要領）／環境調査 |
+| 2 発注者共通 | `standards/tochigi/` | 栃木県業務委託共通仕様書（令和2年度版、令和3年4月一部改訂）の要点・原本・様式 |
+| 3 業種別 | `standards/design/` `standards/bridge/` `standards/environment/` | 設計／橋梁点検（道路橋定期点検要領 令和6年3月）／環境調査 |
 | 4 個別業務 | `projects/<業務>/CLAUDE.md`、`ledger.json` | 特記仕様書と業務台帳 |
 
 下位のレベルほど優先する。基準の要点ファイルは社内の整理であり、**原本（PDF）を正**とする。原本は各フォルダの `原本/` に置く。要点と原本が食い違う場合は原本に従い、要点ファイルの修正を提案する。

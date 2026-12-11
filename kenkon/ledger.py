@@ -116,8 +116,18 @@ def validate(data: dict) -> list[Issue]:
             issues.append(Issue("警告", f"業務内容[{i}]", f"数量が数値ではありません: {qty}"))
 
     team = data.get("体制") or {}
-    if team and team.get("管理技術者") and team.get("管理技術者") == team.get("照査技術者"):
-        issues.append(Issue("エラー", "体制", "管理技術者と照査技術者が同一人物です（共通仕様書上、兼務できません）"))
+    if team:
+        chief = team.get("主任技術者") or team.get("管理技術者")
+        checker = team.get("照査技術者")
+        staff = team.get("担当技術者") or []
+        if "管理技術者" in team and "主任技術者" not in team:
+            issues.append(Issue("警告", "体制", "栃木県 業務委託共通仕様書では「主任技術者」です（第1107条）。キー名を「主任技術者」にしてください"))
+        if checker and checker in staff:
+            issues.append(Issue("エラー", "体制", "担当技術者は照査技術者を兼ねることはできません（栃木県 業務委託共通仕様書 第1109条第3項）"))
+        if len(staff) > 8:
+            issues.append(Issue("エラー", "体制", f"担当技術者は8名までです（同 第1109条第1項）。現在 {len(staff)} 名"))
+        if chief and checker and chief == checker:
+            issues.append(Issue("警告", "体制", "主任技術者と照査技術者が同一人物です。照査結果は主任技術者が確認する体制のため（同 第1107条第6項）、特記仕様書で可否を確認してください"))
 
     for path, text in _walk_strings(data):
         if PLACEHOLDER.search(text):

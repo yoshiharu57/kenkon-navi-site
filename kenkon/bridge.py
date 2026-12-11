@@ -1,10 +1,20 @@
-"""橋梁定期点検（国土交通省 道路橋定期点検要領に準拠）の記録整理と調書の下書き。
+"""橋梁定期点検の記録整理と調書の下書き。
+
+準拠：道路橋定期点検要領（技術的助言の解説・運用標準）令和6年3月 国土交通省道路局
+（原本：standards/bridge/原本/yobo7_6.pdf）
+
+要領の考え方（令和6年版）:
+- 健全性の診断の区分（I〜IV）は、施設単位（道路橋ごと）に決定する。
+- 上部構造・下部構造・上下部接続部・その他（伸縮装置、フェールセーフ等）の構成要素ごとに、
+  想定する状況（活荷重・地震・豪雨・出水・その他）に対する状態を A/B/C で概略評価し、
+  区分の決定の参考とする（様式1・様式2）。
+- 特定事象（疲労・塩害・アルカリ骨材反応・防食機能の低下・洗掘・その他）の有無、
+  健全性の診断の区分の前提、所見を記録する（様式3）。
 
 重要な線引き:
-- 健全性の診断（I〜IV）は、知識と技能を有する者（技術者）が行う。
-- このモジュールは損傷の程度から健全性を機械的に決めない。AI・技術者が記入した
-  「健全性案」と「判定理由」を集計し、確定欄は技術者が記入するまで空欄のままにする。
-- 道路橋単位の欄は、参考として「部材の最も厳しい区分」を示すだけで、確定はしない。
+- 技術的な評価（A/B/C）と健全性の診断の区分は、知識と技能を有する者が決定する。
+- このモジュールは区分を機械的に決めない。AI・担当者が記入した「案」を様式に整理し、
+  案どうしの食い違いや記録漏れを指摘する。確定欄は技術者が記入するまで空欄のままにする。
 
 入力の形式は templates/project/bridge_inspection.yaml を参照。
 """
@@ -18,21 +28,36 @@ import yaml
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
-# 判定区分（道路橋の健全性の診断）。定義の文言は原本（告示・点検要領）で確認すること。
+GUIDELINE = "道路橋定期点検要領（技術的助言の解説・運用標準）令和6年3月 国土交通省道路局"
+
+# 表-5.1 健全性の診断の区分（告示の定義）
 SOUNDNESS = {
-    "I": "健全",
-    "II": "予防保全段階",
-    "III": "早期措置段階",
-    "IV": "緊急措置段階",
+    "I": ("健全", "道路橋の機能に支障が生じていない状態。"),
+    "II": ("予防保全段階", "道路橋の機能に支障が生じていないが、予防保全の観点から措置を講ずることが望ましい状態。"),
+    "III": ("早期措置段階", "道路橋の機能に支障が生じる可能性があり、早期に措置を講ずべき状態。"),
+    "IV": ("緊急措置段階", "道路橋の機能に支障が生じている、又は生じる可能性が著しく高く、緊急に措置を講ずべき状態。"),
 }
-_ORDER = {"I": 1, "II": 2, "III": 3, "IV": 4}
 _ALIASES = {"Ⅰ": "I", "Ⅱ": "II", "Ⅲ": "III", "Ⅳ": "IV", "1": "I", "2": "II", "3": "III", "4": "IV"}
 
-# 損傷程度の区分（a が最も軽い）。採用する区分は発注者・要領の指定に従う。
-GRADES = ("a", "b", "c", "d", "e")
+# 技術的な評価（想定する状況に対してどのような状態となる可能性があるか）
+EVAL = {
+    "A": "何らかの変状が生じる可能性は低い",
+    "B": "致命的な状態となる可能性は低いものの何らかの変状が生じる可能性がある",
+    "C": "致命的な状態となる可能性がある",
+}
+_EVAL_ALIASES = {"Ａ": "A", "Ｂ": "B", "Ｃ": "C"}
 
-# 部材区分（記録様式の部材単位の区分を想定。要領の版により確認すること）
-MEMBER_GROUPS = ("上部構造（主桁）", "上部構造（横桁）", "上部構造（床版）", "下部構造", "支承部", "その他")
+# 構成要素（様式1の行）
+COMPONENTS = ("上部構造", "下部構造", "上下部接続部", "その他（伸縮装置）", "その他（フェールセーフ）", "その他")
+# 想定する状況（様式1の列）
+SITUATIONS = ("活荷重", "地震", "豪雨・出水", "その他")
+# 特定事象（様式3）
+SPECIFIC_EVENTS = ("疲労", "塩害", "アルカリ骨材反応", "防食機能の低下", "洗掘", "その他")
+
+# 様式1の諸元（要領 6.記録(1) の項目）
+BRIDGE_FIELDS = ("橋梁名", "フリガナ", "路線名", "所在地", "緯度", "経度", "施設ID", "管理者名", "路下条件",
+                 "代替路の有無", "自専道or一般道", "緊急輸送道路", "占用物件", "架設年度", "橋長", "幅員",
+                 "橋梁形式", "定期点検実施年月日", "定期点検者")
 
 
 class BridgeError(ValueError):
@@ -45,58 +70,61 @@ def normalize_soundness(value) -> str | None:
     v = str(value).strip().upper()
     v = _ALIASES.get(v, v)
     if v not in SOUNDNESS:
-        raise BridgeError(f"健全性の区分は I / II / III / IV のいずれかです: {value}")
+        raise BridgeError(f"健全性の診断の区分は I / II / III / IV のいずれかです: {value}")
     return v
 
 
-def worst(values) -> str | None:
-    vals = [v for v in values if v]
-    return max(vals, key=_ORDER.__getitem__) if vals else None
+def normalize_eval(value, where: str = "") -> str | None:
+    if value in (None, "", "-", "－", "対象外"):
+        return None
+    v = _EVAL_ALIASES.get(str(value).strip(), str(value).strip().upper())
+    if v not in EVAL:
+        raise BridgeError(f"{where}: 技術的な評価は A / B / C のいずれかです: {value}")
+    return v
 
 
 @dataclass
-class Damage:
-    kind: str
-    grade: str
-    previous: str | None
+class StateRecord:
+    """様式2：状況写真（構成要素の状態の記録）の1行。"""
+    span: str
+    member_no: str
+    member_type: str
+    deformation: str
     photos: list[str]
-    finding: str
-
-    @property
-    def progressed(self) -> bool | None:
-        if not self.previous:
-            return None
-        return GRADES.index(self.grade) > GRADES.index(self.previous)
+    note: str
+    change: str  # 前回との比較（進行／変化なし／新規 など）
 
 
 @dataclass
-class Member:
-    group: str
+class Component:
     name: str
-    element: str
-    damages: list[Damage] = field(default_factory=list)
-    soundness_draft: str | None = None
-    reason: str = ""
-    measures: str = ""
+    evaluation: dict[str, str | None]   # 想定する状況 → A/B/C（案）
+    basis: str                          # 評価の根拠（案）
+    records: list[StateRecord] = field(default_factory=list)
+    finding: str = ""                   # 様式3の所見（案）
+    other_situation: str = ""           # 想定する状況「その他」の内容（暴風など）
 
 
 @dataclass
 class Inspection:
     bridge: dict
-    members: list[Member]
-    final: dict  # 技術者が記入する確定欄
+    components: list[Component]
+    specific_events: dict[str, str]
+    premise: str
+    special_notes: str
+    soundness_draft: str | None
+    reason: str
+    measures: str
+    final: dict
     warnings: list[str] = field(default_factory=list)
 
-    def group_draft(self) -> dict[str, str | None]:
-        out: dict[str, str | None] = {}
-        for g in MEMBER_GROUPS:
-            ms = [m for m in self.members if m.group == g]
-            if ms:
-                out[g] = worst(m.soundness_draft for m in ms)
+    def bridge_evaluation_draft(self) -> dict[str, str | None]:
+        """橋（全体として）の評価案。記入がなければ、参考として構成要素の最も厳しい評価を示す。"""
+        out = {}
+        for s in SITUATIONS:
+            vals = [c.evaluation.get(s) for c in self.components if c.evaluation.get(s)]
+            out[s] = max(vals) if vals else None  # "C" > "B" > "A"
         return out
-
-    def bridge_reference(self) -> str | None:
-        return worst(self.group_draft().values())
 
 
 def load(path: str | Path) -> Inspection:
@@ -105,133 +133,223 @@ def load(path: str | Path) -> Inspection:
     bridge = doc.get("橋梁") or {}
     if not bridge.get("橋梁名"):
         raise BridgeError("「橋梁.橋梁名」は必須です")
-    members: list[Member] = []
     warnings: list[str] = []
-    for i, raw in enumerate(doc.get("部材") or [], 1):
-        where = f"部材{i}（{raw.get('部材名', '')} {raw.get('要素番号', '')}）"
-        group = raw.get("部材区分")
-        if group not in MEMBER_GROUPS:
-            raise BridgeError(f"{where}: 部材区分は {' / '.join(MEMBER_GROUPS)} のいずれかです: {group}")
-        m = Member(group=group, name=str(raw.get("部材名", "")), element=str(raw.get("要素番号", "")),
-                   soundness_draft=normalize_soundness(raw.get("健全性案")),
-                   reason=str(raw.get("判定理由") or ""), measures=str(raw.get("措置方針案") or ""))
-        for j, d in enumerate(raw.get("損傷") or [], 1):
-            grade = str(d.get("程度", "")).lower()
-            prev = str(d.get("前回程度")).lower() if d.get("前回程度") else None
-            if grade not in GRADES:
-                raise BridgeError(f"{where} 損傷{j}: 程度は {'/'.join(GRADES)} のいずれかです: {d.get('程度')}")
-            if prev and prev not in GRADES:
-                raise BridgeError(f"{where} 損傷{j}: 前回程度は {'/'.join(GRADES)} のいずれかです: {d.get('前回程度')}")
-            if not d.get("種類"):
-                raise BridgeError(f"{where} 損傷{j}: 損傷の種類がありません")
-            photos = d.get("写真") or []
+    missing = [k for k in ("路線名", "所在地", "定期点検実施年月日", "定期点検者") if not bridge.get(k)]
+    if missing:
+        warnings.append(f"様式1の諸元が未記入です: {'、'.join(missing)}")
+    if not bridge.get("架設年度"):
+        warnings.append("架設年度が未記入です（不明の場合は「不明」と記入）")
+
+    components: list[Component] = []
+    seen = set()
+    for i, raw in enumerate(doc.get("構成要素") or [], 1):
+        name = raw.get("構成要素")
+        where = f"構成要素{i}（{name}）"
+        if name not in COMPONENTS:
+            raise BridgeError(f"{where}: 構成要素は {' / '.join(COMPONENTS)} のいずれかです")
+        if name in seen:
+            raise BridgeError(f"{where}: 同じ構成要素が2回あります")
+        seen.add(name)
+        ev_raw = raw.get("技術的な評価（案）") or {}
+        unknown = set(ev_raw) - set(SITUATIONS)
+        if unknown:
+            raise BridgeError(f"{where}: 想定する状況は {' / '.join(SITUATIONS)} のいずれかです: {', '.join(unknown)}")
+        ev = {s: normalize_eval(ev_raw.get(s), f"{where} {s}") for s in SITUATIONS}
+        comp = Component(name=name, evaluation=ev, basis=str(raw.get("評価の根拠（案）") or ""),
+                         finding=str(raw.get("所見（案）") or ""), other_situation=str(raw.get("その他の状況") or ""))
+        for j, r in enumerate(raw.get("状態の記録") or [], 1):
+            photos = r.get("写真") or []
             if isinstance(photos, str):
                 photos = [photos]
-            dmg = Damage(kind=d["種類"], grade=grade, previous=prev, photos=list(photos), finding=str(d.get("所見") or ""))
-            if not dmg.photos:
-                warnings.append(f"{where} {dmg.kind}: 損傷写真が紐付いていません")
-            if dmg.progressed:
-                warnings.append(f"{where} {dmg.kind}: 前回 {prev} → 今回 {grade} に進行しています。所見に進行の状況を記載してください")
-            m.damages.append(dmg)
-        if m.soundness_draft and not m.reason:
-            warnings.append(f"{where}: 健全性案（{m.soundness_draft}）の判定理由が未記入です")
-        if m.soundness_draft in ("III", "IV") and not m.measures:
-            warnings.append(f"{where}: 健全性案が {m.soundness_draft} ですが、措置方針案が未記入です")
-        if m.damages and not m.soundness_draft:
-            warnings.append(f"{where}: 損傷がありますが健全性案が未記入です")
-        members.append(m)
+            rec = StateRecord(span=str(r.get("径間") or ""), member_no=str(r.get("部材番号") or ""),
+                              member_type=str(r.get("部材種別") or ""), deformation=str(r.get("変状の種類") or ""),
+                              photos=list(photos), note=str(r.get("備考") or ""), change=str(r.get("前回との比較") or ""))
+            if not rec.photos:
+                warnings.append(f"{where} 記録{j}（{rec.member_no or rec.member_type}）: 根拠となる写真が紐付いていません")
+            if "進行" in rec.change:
+                warnings.append(f"{where} 記録{j}（{rec.member_no or rec.member_type} {rec.deformation}）: 前回から進行しています。所見に進行の状況を記載してください")
+            comp.records.append(rec)
 
-    final = doc.get("診断（技術者記入）") or {}
-    insp = Inspection(bridge=bridge, members=members, final=final, warnings=warnings)
-    if any(m.soundness_draft == "IV" for m in members):
-        warnings.insert(0, "健全性案に IV（緊急措置段階）があります。直ちに管理技術者・発注者へ報告する必要があるか確認してください")
-    if not final.get("診断者"):
-        warnings.append("健全性の診断の確定（診断者・道路橋単位の区分）が未記入です。技術者が記入してください")
+        if any(ev.values()) and not comp.basis:
+            warnings.append(f"{where}: 技術的な評価（案）の根拠が未記入です")
+        if any(ev.values()) and not comp.records:
+            warnings.append(f"{where}: 評価の根拠となる状態の記録（様式2）がありません")
+        if name == "その他（伸縮装置）" and any(ev.get(s) for s in SITUATIONS if s != "活荷重"):
+            warnings.append(f"{where}: 伸縮装置は「活荷重」に対する走行性の確保の観点で評価します（要領 様式1の記録の手引き）")
+        if name == "その他（フェールセーフ）" and any(ev.get(s) for s in SITUATIONS if s != "地震"):
+            warnings.append(f"{where}: フェールセーフは「地震」の影響に対して評価します（要領 様式1の記録の手引き）")
+        if ev.get("その他") and not comp.other_situation:
+            warnings.append(f"{where}: 想定する状況「その他」の内容（暴風など）が未記入です")
+        components.append(comp)
+
+    for required in ("上部構造", "下部構造", "上下部接続部"):
+        if required not in seen:
+            warnings.append(f"構成要素「{required}」の記録がありません")
+
+    events_raw = doc.get("特定事象（案）") or {}
+    events = {}
+    for e in SPECIFIC_EVENTS:
+        v = str(events_raw.get(e) or "").strip()
+        if e != "その他" and v not in ("有", "無"):
+            warnings.append(f"特定事象「{e}」の有無が未記入です（有／無）")
+        events[e] = v
+
+    soundness = normalize_soundness(doc.get("健全性の診断の区分（案）"))
+    insp = Inspection(
+        bridge=bridge, components=components, specific_events=events,
+        premise=str(doc.get("健全性の診断の区分の前提") or ""), special_notes=str(doc.get("特記事項") or ""),
+        soundness_draft=soundness, reason=str(doc.get("区分の理由（案）") or ""),
+        measures=str(doc.get("措置の方針（案）") or ""), final=doc.get("診断（技術者記入）") or {}, warnings=warnings,
+    )
+
+    any_c = [c.name for c in components if "C" in c.evaluation.values()]
+    if soundness is None:
+        warnings.append("健全性の診断の区分（案）が未記入です")
+    else:
+        if not insp.reason:
+            warnings.append(f"健全性の診断の区分（案）{soundness} の理由が未記入です")
+        if soundness in ("III", "IV") and not insp.measures:
+            warnings.append(f"健全性の診断の区分（案）が {soundness} ですが、措置の方針（案）が未記入です")
+        if any_c and soundness in ("I", "II"):
+            warnings.append(f"技術的な評価（案）に C（{'、'.join(any_c)}）がありますが、区分（案）が {soundness} です。"
+                            "整合を技術者が確認してください")
+    if not insp.premise:
+        warnings.append("健全性の診断の区分の前提（近接目視で把握できない部位・部材の有無）が未記入です")
+    if soundness == "IV":
+        warnings.insert(0, "健全性の診断の区分（案）が IV（緊急措置段階）です。直ちに主任技術者・道路管理者へ報告する必要があるか確認してください")
+    if not insp.final.get("健全性の診断の区分") or not insp.final.get("確定者"):
+        warnings.append("健全性の診断の区分の確定（区分・確定者）が未記入です。知識と技能を有する技術者が記入してください")
     return insp
 
 
 _THIN = Side(style="thin", color="7F8C9D")
 _B = Border(left=_THIN, right=_THIN, top=_THIN, bottom=_THIN)
 _HF = PatternFill("solid", fgColor="14305A")
+_SF = PatternFill("solid", fgColor="EAF1F9")
 _HFONT = Font(name="游ゴシック", bold=True, color="FFFFFF")
 _F = Font(name="游ゴシック")
+_BF = Font(name="游ゴシック", bold=True)
 _WRAP = Alignment(wrap_text=True, vertical="top")
 _WARN = Font(name="游ゴシック", bold=True, color="C00000")
 
 
-def _hdr(ws, row, labels):
-    for c, v in enumerate(labels, 1):
+def _hdr(ws, row, labels, col=1):
+    for c, v in enumerate(labels, col):
         cell = ws.cell(row=row, column=c, value=v)
         cell.font, cell.fill, cell.border = _HFONT, _HF, _B
         cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
 
-def _put(ws, row, values):
-    for c, v in enumerate(values, 1):
+def _put(ws, row, values, col=1, font=_F):
+    for c, v in enumerate(values, col):
         cell = ws.cell(row=row, column=c, value=v)
-        cell.font, cell.border, cell.alignment = _F, _B, _WRAP
+        cell.font, cell.border, cell.alignment = font, _B, _WRAP
+
+
+def _title(ws, text):
+    ws["A1"] = text
+    ws["A1"].font = Font(name="游ゴシック", bold=True, size=14)
+    ws["A2"] = "【下書き】技術的な評価・健全性の診断の区分の「案」はAI・担当者の記入。確定は知識と技能を有する技術者が行う。"
+    ws["A2"].font = _WARN
+    ws["A3"] = f"準拠：{GUIDELINE} 付録 様式1〜3に準じた構成（提出様式は発注者の指定に従う）"
+    ws["A3"].font = _F
 
 
 def write_excel(insp: Inspection, out_path: str | Path) -> Path:
     wb = Workbook()
+
+    # 様式1：諸元、技術的な評価結果、健全性の診断の区分
     ws = wb.active
-    ws.title = "総括（諸元・健全性）"
-    ws["A1"] = "橋梁定期点検　点検調書（下書き）"
-    ws["A1"].font = Font(name="游ゴシック", bold=True, size=14)
-    ws["A2"] = "【下書き】健全性の診断の確定は技術者が行う。AIの記入は「案」であり、確定欄は技術者が記入する。"
-    ws["A2"].font = _WARN
-    r = 4
+    ws.title = "様式1"
+    _title(ws, "様式1　橋梁諸元・技術的な評価結果・健全性の診断の区分（下書き）")
+    r = 5
     _hdr(ws, r, ["項目", "内容"])
-    for k, v in insp.bridge.items():
+    for k in BRIDGE_FIELDS:
         r += 1
-        _put(ws, r, [k, v if not isinstance(v, (list, dict)) else str(v)])
+        v = insp.bridge.get(k, "")
+        _put(ws, r, [k, "" if v is None else v])
+    for k, v in insp.bridge.items():
+        if k not in BRIDGE_FIELDS:
+            r += 1
+            _put(ws, r, [k, v])
 
     r += 2
-    _hdr(ws, r, ["部材区分", "健全性（案・部材の最も厳しい区分）", "区分の名称", "確定（技術者記入）"])
-    confirmed = insp.final.get("部材区分") or {}
-    for g, v in insp.group_draft().items():
+    ws.cell(row=r, column=1, value="技術的な評価結果（A/B/C）").font = _BF
+    r += 1
+    _hdr(ws, r, ["構成要素", *[f"{s}（案）" for s in SITUATIONS], "評価の根拠（案）", "確定（技術者記入）"])
+    confirmed = insp.final.get("技術的な評価") or {}
+    for c in insp.components:
         r += 1
-        _put(ws, r, [g, v or "未記入", SOUNDNESS.get(v, ""), normalize_soundness(confirmed.get(g)) or ""])
+        _put(ws, r, [c.name, *[c.evaluation.get(s) or "" for s in SITUATIONS], c.basis, str(confirmed.get(c.name) or "")])
     r += 1
-    ref = insp.bridge_reference()
-    _put(ws, r, ["道路橋単位", f"参考：{ref}（部材の最も厳しい区分）" if ref else "未記入", SOUNDNESS.get(ref, ""),
-                 normalize_soundness(insp.final.get("道路橋単位")) or ""])
-    for c in range(1, 5):
-        ws.cell(row=r, column=c).font = Font(name="游ゴシック", bold=True)
+    ref = insp.bridge_evaluation_draft()
+    _put(ws, r, ["橋（全体として）", *[(f"参考：{ref[s]}" if ref[s] else "") for s in SITUATIONS],
+                 "参考値は構成要素の最も厳しい評価。橋全体の評価は技術者が決める", str(confirmed.get("橋（全体として）") or "")],
+         font=_BF)
+    for col in range(1, 8):
+        ws.cell(row=r, column=col).fill = _SF
+    r += 1
+    others = [f"{c.name}：{c.other_situation}" for c in insp.components if c.other_situation]
+    _put(ws, r, ["想定する状況「その他」", "、".join(others) or "なし"])
+    r += 1
+    _put(ws, r, ["評価の凡例", " ／ ".join(f"{k}：{v}" for k, v in EVAL.items())])
+
     r += 2
-    _put(ws, r, ["診断者（技術者記入）", insp.final.get("診断者") or ""])
+    ws.cell(row=r, column=1, value="告示に基づく健全性の診断の区分").font = _BF
     r += 1
-    _put(ws, r, ["診断日", insp.final.get("診断日") or ""])
-    for col, w in zip("ABCD", (24, 40, 18, 22)):
+    _hdr(ws, r, ["", "区分", "名称", "理由・措置の方針"])
+    d = insp.soundness_draft
+    r += 1
+    _put(ws, r, ["案（AI・担当者）", d or "未記入", SOUNDNESS[d][0] if d else "",
+                 f"{insp.reason}\n措置の方針（案）：{insp.measures}" if insp.measures else insp.reason])
+    fin = normalize_soundness(insp.final.get("健全性の診断の区分"))
+    r += 1
+    _put(ws, r, ["確定（技術者記入）", fin or "", SOUNDNESS[fin][0] if fin else "",
+                 f"確定者：{insp.final.get('確定者') or ''}　確定日：{insp.final.get('確定日') or ''}"], font=_BF)
+    for col, w in zip("ABCDEFG", (24, 16, 16, 16, 16, 44, 20)):
         ws.column_dimensions[col].width = w
 
-    ws2 = wb.create_sheet("部材別の判定")
-    _hdr(ws2, 1, ["部材区分", "部材名", "要素番号", "主な損傷", "健全性（案）", "判定理由（案）", "措置方針（案）"])
-    for i, m in enumerate(insp.members, 2):
-        dmg = "、".join(f"{d.kind}({d.grade})" for d in m.damages) or "なし"
-        _put(ws2, i, [m.group, m.name, m.element, dmg, m.soundness_draft or "未記入", m.reason, m.measures])
-    for col, w in zip("ABCDEFG", (18, 14, 10, 30, 12, 40, 32)):
+    # 様式2：状況写真（構成要素の状態の記録）
+    ws2 = wb.create_sheet("様式2")
+    _title(ws2, "様式2　状況写真（様式1に対応する状態の記録）（下書き）")
+    _hdr(ws2, 5, ["構成要素", "径間", "部材番号", "部材種別", "変状の種類", "前回との比較", "写真番号", "備考（技術的な評価の補足）"])
+    r = 5
+    for c in insp.components:
+        for rec in c.records:
+            r += 1
+            _put(ws2, r, [c.name, rec.span, rec.member_no, rec.member_type, rec.deformation, rec.change,
+                          "、".join(rec.photos), rec.note])
+            if "進行" in rec.change:
+                ws2.cell(row=r, column=6).font = _WARN
+    for col, w in zip("ABCDEFGH", (20, 8, 12, 12, 16, 12, 18, 50)):
         ws2.column_dimensions[col].width = w
 
-    ws3 = wb.create_sheet("損傷記録")
-    _hdr(ws3, 1, ["部材区分", "部材名", "要素番号", "損傷の種類", "今回程度", "前回程度", "進行", "写真番号", "所見"])
-    r = 1
-    for m in insp.members:
-        for d in m.damages:
-            r += 1
-            prog = {True: "進行あり", False: "進行なし", None: "前回なし"}[d.progressed]
-            _put(ws3, r, [m.group, m.name, m.element, d.kind, d.grade, d.previous or "", prog, "、".join(d.photos), d.finding])
-            if d.progressed:
-                ws3.cell(row=r, column=7).font = _WARN
-    for col, w in zip("ABCDEFGHI", (18, 14, 10, 16, 9, 9, 10, 18, 44)):
-        ws3.column_dimensions[col].width = w
+    # 様式3：特定事象の有無、健全性の診断に関する所見
+    ws3 = wb.create_sheet("様式3")
+    _title(ws3, "様式3　特定事象の有無、健全性の診断に関する所見（下書き）")
+    _hdr(ws3, 5, ["特定事象", "有無（案）"])
+    r = 5
+    for e in SPECIFIC_EVENTS:
+        r += 1
+        _put(ws3, r, [e, insp.specific_events.get(e) or ("" if e == "その他" else "未記入")])
+    r += 2
+    _put(ws3, r, ["健全性の診断の区分の前提", insp.premise or "未記入"], font=_BF)
+    r += 2
+    _hdr(ws3, r, ["該当部位", "所見（案）"])
+    for c in insp.components:
+        r += 1
+        _put(ws3, r, [c.name, c.finding])
+    r += 2
+    _put(ws3, r, ["特記事項（第三者被害の可能性に対する応急措置の実施の有無等）", insp.special_notes or "なし"])
+    ws3.column_dimensions["A"].width = 34
+    ws3.column_dimensions["B"].width = 90
 
     ws4 = wb.create_sheet("確認事項")
     _hdr(ws4, 1, ["No.", "確認事項（技術者が確認・対応）"])
     for i, w in enumerate(insp.warnings or ["なし"], 2):
         _put(ws4, i, [i - 1, w])
     ws4.column_dimensions["A"].width = 6
-    ws4.column_dimensions["B"].width = 100
+    ws4.column_dimensions["B"].width = 110
 
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)

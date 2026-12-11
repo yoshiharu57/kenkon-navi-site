@@ -35,14 +35,15 @@ def test_ledger_detects_problems():
     issues = ledger.validate({
         "業務名": "テスト業務", "業務区分": "測量",
         "履行期間": {"着手": "2027-03-01", "完了": "2027-01-01"},
-        "体制": {"管理技術者": "山田", "照査技術者": "山田"},
+        "体制": {"主任技術者": "山田", "照査技術者": "鈴木", "担当技術者": ["鈴木"] + [f"担当{i}" for i in range(8)]},
         "業務箇所": "[要確認：場所]",
     })
     text = "\n".join(map(str, issues))
     assert "業務番号" in text and "未入力" in text
     assert "測量" in text
     assert "着手日が完了日より後" in text
-    assert "兼務できません" in text
+    assert "照査技術者を兼ねることはできません" in text
+    assert "8名まで" in text
     assert "確認待ち" in text
 
 
@@ -98,38 +99,69 @@ def test_quantity_requires_basis(tmp_path):
         quantity.load(y)
 
 
-# ---- 橋梁点検 ----
+# ---- 橋梁点検（道路橋定期点検要領 令和6年3月） ----
 
 def test_bridge_sample(sample):
     out, insp = bridge.run(sample("bridge"))
-    assert insp.group_draft()["上部構造（主桁）"] == "III"
-    assert insp.bridge_reference() == "III"
+    assert insp.soundness_draft == "III"
+    ref = insp.bridge_evaluation_draft()
+    assert ref == {"活荷重": "B", "地震": "B", "豪雨・出水": "A", "その他": None}
     text = "\n".join(insp.warnings)
-    assert "c → 今回 d に進行" in text
+    assert "前回から進行しています" in text
     assert "写真が紐付いていません" in text
     assert "技術者が記入" in text
     wb = load_workbook(out)
-    assert {"総括（諸元・健全性）", "部材別の判定", "損傷記録", "確認事項"} <= set(wb.sheetnames)
-    # 確定欄は技術者が記入するまで空欄
-    rows = list(wb["総括（諸元・健全性）"].iter_rows(values_only=True))
-    bridge_row = next(r for r in rows if r[0] == "道路橋単位")
-    assert bridge_row[3] in (None, "")
+    assert {"様式1", "様式2", "様式3", "確認事項"} <= set(wb.sheetnames)
+    # 区分の確定欄は技術者が記入するまで空欄
+    rows = list(wb["様式1"].iter_rows(values_only=True))
+    final = next(r for r in rows if r[0] == "確定（技術者記入）")
+    assert final[1] in (None, "")
+    events = {r[0]: r[1] for r in wb["様式3"].iter_rows(values_only=True) if r[0] in bridge.SPECIFIC_EVENTS}
+    assert events["防食機能の低下"] == "有"
+
+
+def _write(tmp_path, text):
+    y = tmp_path / "i.yaml"
+    y.write_text(text, encoding="utf-8")
+    return y
 
 
 def test_bridge_rejects_bad_values(tmp_path):
-    y = tmp_path / "i.yaml"
-    y.write_text("橋梁: {橋梁名: X}\n部材:\n  - {部材区分: 下部構造, 損傷: [{種類: 腐食, 程度: f}]}\n", encoding="utf-8")
-    with pytest.raises(bridge.BridgeError, match="程度"):
+    y = _write(tmp_path, "橋梁: {橋梁名: X}\n構成要素:\n  - {構成要素: 上部構造, 技術的な評価（案）: {活荷重: D}}\n")
+    with pytest.raises(bridge.BridgeError, match="A / B / C"):
+        bridge.load(y)
+    y = _write(tmp_path, "橋梁: {橋梁名: X}\n構成要素:\n  - {構成要素: 主桁}\n")
+    with pytest.raises(bridge.BridgeError, match="構成要素は"):
         bridge.load(y)
     assert bridge.normalize_soundness("Ⅲ") == "III"
+    assert bridge.normalize_eval("Ｂ") == "B"
     with pytest.raises(bridge.BridgeError):
         bridge.normalize_soundness("V")
 
 
+def test_bridge_consistency_warnings(tmp_path):
+    y = _write(tmp_path, """橋梁: {橋梁名: X}
+構成要素:
+  - 構成要素: 上部構造
+    技術的な評価（案）: {活荷重: C}
+    評価の根拠（案）: 主桁の破断
+    状態の記録: [{部材番号: Mg01, 写真: [P1.jpg]}]
+  - 構成要素: その他（伸縮装置）
+    技術的な評価（案）: {地震: B}
+    評価の根拠（案）: x
+    状態の記録: [{部材番号: Ej01, 写真: [P2.jpg]}]
+健全性の診断の区分（案）: II
+区分の理由（案）: x
+""")
+    text = "\n".join(bridge.load(y).warnings)
+    assert "C（上部構造）がありますが、区分（案）が II" in text
+    assert "伸縮装置は「活荷重」" in text
+    assert "構成要素「下部構造」の記録がありません" in text
+    assert "特定事象「疲労」の有無が未記入" in text
+
+
 def test_bridge_iv_warns_first(tmp_path):
-    y = tmp_path / "i.yaml"
-    y.write_text("橋梁: {橋梁名: X}\n部材:\n  - {部材区分: 支承部, 健全性案: IV, 判定理由: 破断, 措置方針案: 通行止め検討}\n",
-                 encoding="utf-8")
+    y = _write(tmp_path, "橋梁: {橋梁名: X}\n健全性の診断の区分（案）: IV\n区分の理由（案）: 支承破断\n措置の方針（案）: 通行止め検討\n")
     insp = bridge.load(y)
     assert "緊急措置段階" in insp.warnings[0]
 
