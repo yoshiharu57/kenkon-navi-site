@@ -81,7 +81,7 @@ IIS などのリバースプロキシで HTTPS 化してもよい。その場合
 
 ## バックアップ
 
-`D:\kenkon-data`（業務フォルダ・利用者・操作記録）をバックアップする。例：毎日 NAS に30世代。
+`D:\kenkon-data`（業務フォルダ・利用者・操作記録）をバックアップする。例：毎日 NAS に30世代。サーバーのログ（`logs\`）は動作中に書き込まれているため対象外とする（操作記録 `audit.log` は対象）。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File deploy\windows\backup.ps1 -DataDir D:\kenkon-data -Dest \\NAS\backup\kenkon -Keep 30

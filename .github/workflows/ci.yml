@@ -95,17 +95,17 @@ jobs:
         run: |
           .\deploy\windows\backup.ps1 -DataDir $env:KENKON_CI_DATA -Dest $env:KENKON_CI_BACKUP -Keep 3
           $zip = Get-ChildItem $env:KENKON_CI_BACKUP -Filter "kenkon-data_*.zip"
-          if (-not $zip) { throw "バックアップのZIPがありません" }
+          if (-not $zip) { throw "backup zip not found" }
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $names = [System.IO.Compression.ZipFile]::OpenRead($zip[0].FullName).Entries.FullName
-          if (-not ($names -match "users.json")) { throw "バックアップに users.json がありません" }
-          Write-Host "バックアップ OK：$($zip[0].Name)（$($names.Count) 件）"
+          if (-not ($names -match "users.json")) { throw "users.json missing in backup" }
+          Write-Host "backup OK: $($zip[0].Name) ($($names.Count) entries)"
 
       - name: uninstall.ps1
         shell: powershell
         run: |
           .\deploy\windows\uninstall.ps1
-          if (Get-ScheduledTask -TaskName KenkonNavi -ErrorAction SilentlyContinue) { throw "タスクが残っています" }
-          if (Get-NetFirewallRule -DisplayName KenkonNavi -ErrorAction SilentlyContinue) { throw "ファイアウォールの規則が残っています" }
-          if (-not (Test-Path "$env:KENKON_CI_DATA\users.json")) { throw "データフォルダが消えています" }
-          Write-Host "解除 OK（データフォルダは残っている）"
+          if (Get-ScheduledTask -TaskName KenkonNavi -ErrorAction SilentlyContinue) { throw "scheduled task still exists" }
+          if (Get-NetFirewallRule -DisplayName KenkonNavi -ErrorAction SilentlyContinue) { throw "firewall rule still exists" }
+          if (-not (Test-Path "$env:KENKON_CI_DATA\users.json")) { throw "data folder was removed" }
+          Write-Host "uninstall OK (data folder kept)"

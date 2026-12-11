@@ -10,6 +10,8 @@ if (-not (Test-Path "$DataDir\users.json")) { throw "データフォルダが見
 # バックアップには発注者資料・パスワードの照合用データが入る。保存先は管理者だけが読めるフォルダにすること
 New-Item -ItemType Directory -Force -Path $Dest | Out-Null
 $zip = Join-Path $Dest ("kenkon-data_" + (Get-Date -Format "yyyyMMdd_HHmm") + ".zip")
-Compress-Archive -Path "$DataDir\*" -DestinationPath $zip
+# logs\ は動作中のサーバーが書き込み中でZIPにできないことがあるため除く（ログはバックアップ対象外）
+$items = Get-ChildItem -LiteralPath $DataDir -Force | Where-Object { $_.Name -ne "logs" }
+Compress-Archive -LiteralPath $items.FullName -DestinationPath $zip
 Get-ChildItem $Dest -Filter "kenkon-data_*.zip" | Sort-Object Name -Descending | Select-Object -Skip $Keep | Remove-Item
 Write-Host "バックアップしました：$zip"
