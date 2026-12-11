@@ -48,7 +48,8 @@ if (-not (Test-Path "$DataDir\users.json")) {
 } else { Write-Host "  利用者は登録済みのため省略します" }
 
 Write-Host "4/5 自動起動タスク「KenkonNavi」を登録します"
-$taskArgs = "-m kenkon serve --host 0.0.0.0 --port $Port --data-dir `"$DataDir`" --log-file `"$DataDir\logs\server.log`""
+# -X utf8：コンソールのないタスクでも日本語の出力で止まらないようにする
+$taskArgs = "-X utf8 -m kenkon serve --host 0.0.0.0 --port $Port --data-dir `"$DataDir`" --log-file `"$DataDir\logs\server.log`""
 if ($Cert -and $Key) { $taskArgs += " --cert `"$Cert`" --key `"$Key`"" }
 $action = New-ScheduledTaskAction -Execute $Py -Argument $taskArgs -WorkingDirectory $Repo
 $trigger = New-ScheduledTaskTrigger -AtStartup

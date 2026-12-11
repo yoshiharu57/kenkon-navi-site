@@ -1,0 +1,136 @@
+"""動いている社内サーバーに、ブラウザと同じ操作をして確かめる（CI の Windows での導入テスト用）。
+
+    python tests/e2e/server_smoke.py --url http://127.0.0.1:8080 --user admin
+    （パスワードは環境変数 KENKON_SMOKE_PASSWORD で渡す）
+
+確かめること：ログイン、業務の登録（橋梁点検・設計）、ファイルのアップロード、
+点検調書と国交省様式（写真の貼り付けを含む）、数量計算書、Word 化、整合チェック、ダウンロード（1件・ZIP）。
+テスト用の業務を作るので、本番のサーバーでは使わない。
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import os
+import re
+import sys
+import time
+import zipfile
+from pathlib import Path
+from urllib.parse import unquote
+
+import httpx
+
+ROOT = Path(__file__).resolve().parents[2]
+SAMPLE = ROOT / "samples" / "bridge"
+
+
+def step(msg: str) -> None:
+    print(f"- {msg}", flush=True)
+
+
+def csrf(c: httpx.Client, url: str = "/") -> str:
+    r = c.get(url)
+    r.raise_for_status()
+    return re.search(r'name="csrf" value="([0-9a-f]+)"', r.text).group(1)
+
+
+def message(r: httpx.Response) -> str:
+    """操作の結果（リダイレクト先の msg= / err=）を取り出す。"""
+    loc = unquote(r.headers.get("location", ""))
+    if "err=" in loc:
+        raise AssertionError(f"エラーになりました: {loc}")
+    return loc
+
+
+def new_project(c: httpx.Client, number: str, name: str, kind: str) -> str:
+    r = c.post("/projects", data={"csrf": csrf(c), "number": number, "name": name, "kind": kind})
+    assert r.status_code == 303, r.text[:300]
+    folder = unquote(r.headers["location"]).rsplit("/p/", 1)[-1].split("?")[0]
+    step(f"業務を登録: {folder}")
+    return folder
+
+
+def upload(c: httpx.Client, folder: str, area: str, paths: list[Path]) -> None:
+    files = [("files", (p.name, p.read_bytes())) for p in paths]
+    r = c.post(f"/p/{folder}/upload", data={"csrf": csrf(c, f"/p/{folder}"), "area": area}, files=files)
+    message(r)
+
+
+def run(c: httpx.Client, folder: str, action: str, **data) -> str:
+    r = c.post(f"/p/{folder}/run/{action}", data={"csrf": csrf(c, f"/p/{folder}"), **data})
+    msg = message(r)
+    step(f"{action}: {msg.split('msg=')[-1][:120]}")
+    return msg
+
+
+def download(c: httpx.Client, folder: str, rel: str) -> bytes:
+    r = c.get(f"/p/{folder}/file", params={"path": rel})
+    assert r.status_code == 200 and r.content[:2] == b"PK", f"{rel}: {r.status_code}"
+    return r.content
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--url", default="http://127.0.0.1:8080")
+    ap.add_argument("--user", default="admin")
+    ap.add_argument("--wait", type=int, default=90, help="サーバーの起動を待つ秒数")
+    a = ap.parse_args()
+    pw = os.environ.get("KENKON_SMOKE_PASSWORD")
+    if not pw:
+        print("環境変数 KENKON_SMOKE_PASSWORD にパスワードを入れてください", file=sys.stderr)
+        return 2
+
+    with httpx.Client(base_url=a.url, follow_redirects=False, timeout=60) as c:
+        for _ in range(a.wait // 3):
+            try:
+                if c.get("/healthz").status_code == 200:
+                    break
+            except httpx.HTTPError:
+                pass
+            time.sleep(3)
+        r = c.get("/healthz")
+        assert r.status_code == 200, r.text
+        step(f"healthz: {r.text.strip()}")
+
+        r = c.post("/login", data={"username": a.user, "password": pw})
+        assert r.status_code == 303 and r.headers["location"] == "/", f"ログインできません: {r.status_code}"
+        step("ログイン")
+
+        # 橋梁点検：点検調書と国交省様式（写真の貼り付けを含む）
+        b = new_project(c, "CI-001", "サンプル橋点検", "橋梁点検")
+        upload(c, b, "bridge", [SAMPLE / "bridge" / "inspection.yaml"])
+        upload(c, b, "photos", sorted((SAMPLE / "photos").glob("*.jpg")))
+        assert "国交省" in run(c, b, "bridge")
+        data = download(c, b, "output/点検記録様式_サンプル橋.xlsx")
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            drawings = [n for n in z.namelist() if n.startswith("xl/drawings/kenkon_drawing")]
+            media = [n for n in z.namelist() if n.startswith("xl/media/kenkon_")]
+        assert drawings and len(media) == 6, (drawings, media)
+        step(f"国交省様式：写真 {len(media)} 枚")
+        download(c, b, "output/点検調書_サンプル橋.xlsx")
+        run(c, b, "check")
+        download(c, b, "output/照査チェックリスト.xlsx")
+
+        # 設計：数量計算書（ひな形の数量計算データ）と Word 化
+        d = new_project(c, "CI-002", "町道サンプル線道路設計", "設計")
+        run(c, d, "quantity")
+        draft = ROOT / "tests" / "e2e" / "_下書き.md"
+        draft.write_text("# 業務計画書\n\n本業務は {{業務名}} である。\n", encoding="utf-8")
+        try:
+            upload(c, d, "drafts", [draft])
+        finally:
+            draft.unlink()
+        run(c, d, "docx", path="drafts/_下書き.md", title="業務計画書")
+        download(c, d, "output/業務計画書.docx")
+
+        r = c.get(f"/p/{b}/zip")
+        assert r.status_code == 200 and r.content[:2] == b"PK"
+        step(f"ZIP ダウンロード: {len(r.content) // 1024} KB")
+    print("すべて OK")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

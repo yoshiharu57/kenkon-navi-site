@@ -1,0 +1,110 @@
+name: テスト
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: テスト（${{ matrix.os }} / Python ${{ matrix.python }}）
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, python: "3.11" }
+          - { os: ubuntu-latest, python: "3.13" }
+          - { os: windows-latest, python: "3.11" }
+          - { os: windows-latest, python: "3.13" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pytest -q
+
+  windows-install:
+    # 本番と同じ手順（install.ps1 → 自動起動タスク → ブラウザ操作の確認 → バックアップ → 解除）を Windows で通す
+    name: Windows への導入（install.ps1）と動作確認
+    runs-on: windows-latest
+    needs: tests
+    env:
+      KENKON_CI_DATA: C:\建コンナビ-data       # 日本語を含むパスでも動くことを確かめる
+      KENKON_CI_BACKUP: C:\kenkon-backup
+      KENKON_SMOKE_PASSWORD: ci-only-password-1  # CI 専用の使い捨て
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: PowerShell スクリプトの構文と静的解析
+        shell: pwsh
+        run: |
+          $bad = $false
+          foreach ($f in Get-ChildItem deploy\windows\*.ps1) {
+            $errs = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errs) | Out-Null
+            if ($errs) { $errs | Format-List; $bad = $true }
+          }
+          if ($bad) { exit 1 }
+          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+          $r = Invoke-ScriptAnalyzer -Path deploy\windows -Severity Error
+          $r | Format-Table -AutoSize
+          if ($r) { exit 1 }
+          Invoke-ScriptAnalyzer -Path deploy\windows -Severity Warning | Format-Table -AutoSize
+
+      - name: 最初の管理者を登録（install.ps1 のパスワード入力を省くため）
+        shell: pwsh
+        run: |
+          python -m pip install -r requirements.txt
+          $env:KENKON_DATA_DIR = $env:KENKON_CI_DATA
+          python -c "import os; from kenkon.web import store; store.add_user('admin', 'admin', os.environ['KENKON_SMOKE_PASSWORD'], admin=True)"
+
+      - name: install.ps1（Windows PowerShell 5.1）
+        shell: powershell
+        run: .\deploy\windows\install.ps1 -DataDir $env:KENKON_CI_DATA -Port 8080 -Python (Get-Command python).Source
+
+      - name: ブラウザと同じ操作で動作確認
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+        run: python tests/e2e/server_smoke.py --url http://127.0.0.1:8080
+
+      - name: サーバーのログ（失敗したとき）
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-ScheduledTask -TaskName KenkonNavi -ErrorAction SilentlyContinue | Get-ScheduledTaskInfo | Format-List
+          Get-Content "$env:KENKON_CI_DATA\logs\server.log" -Tail 200 -ErrorAction SilentlyContinue
+
+      - name: backup.ps1
+        shell: powershell
+        run: |
+          .\deploy\windows\backup.ps1 -DataDir $env:KENKON_CI_DATA -Dest $env:KENKON_CI_BACKUP -Keep 3
+          $zip = Get-ChildItem $env:KENKON_CI_BACKUP -Filter "kenkon-data_*.zip"
+          if (-not $zip) { throw "バックアップのZIPがありません" }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $names = [System.IO.Compression.ZipFile]::OpenRead($zip[0].FullName).Entries.FullName
+          if (-not ($names -match "users.json")) { throw "バックアップに users.json がありません" }
+          Write-Host "バックアップ OK：$($zip[0].Name)（$($names.Count) 件）"
+
+      - name: uninstall.ps1
+        shell: powershell
+        run: |
+          .\deploy\windows\uninstall.ps1
+          if (Get-ScheduledTask -TaskName KenkonNavi -ErrorAction SilentlyContinue) { throw "タスクが残っています" }
+          if (Get-NetFirewallRule -DisplayName KenkonNavi -ErrorAction SilentlyContinue) { throw "ファイアウォールの規則が残っています" }
+          if (-not (Test-Path "$env:KENKON_CI_DATA\users.json")) { throw "データフォルダが消えています" }
+          Write-Host "解除 OK（データフォルダは残っている）"
