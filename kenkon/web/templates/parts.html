@@ -17,9 +17,9 @@
       - {測点: No.0, 追加距離: 0,  掘削: 12.50, 盛土: 0.80}
       - {測点: No.1, 追加距離: 20, 掘削: 14.30, 盛土: 0.00}
       - {測点: No.2, 追加距離: 40, 掘削: 10.85, 盛土: 1.20}</pre>
-<p class="note">盛土も同じ断面表を使う場合は、工種をもう1つ作り「断面積列: 盛土」とする。部品の式は照査技術者の確認を受けて登録している。</p>
+<p class="note">盛土も同じ断面表を使う場合は、工種をもう1つ作り「断面積列: 盛土」とする。部品の式を追加・変更するときは、照査技術者の確認を受ける。</p>
 <table class="list">
-<thead><tr><th>区分</th><th>部品</th><th>式</th><th>値（記号）</th><th>単位</th><th>用途</th></tr></thead>
-<tbody>{% for p in parts %}<tr><td>{{ p.group }}</td><td><b>{{ p.name }}</b></td><td><code>{{ p.expr }}</code></td><td>{% for k, v in p.values.items() %}{{ k }}：{{ v }}<br>{% endfor %}</td><td>{{ p.unit }}</td><td>{{ p.use }}</td></tr>{% endfor %}</tbody>
+<thead><tr><th class="nowrap">区分</th><th class="nowrap">部品</th><th>式</th><th>値（記号）</th><th class="nowrap">単位</th><th>用途</th></tr></thead>
+<tbody>{% for p in parts %}<tr><td class="nowrap">{{ p.group }}</td><td class="nowrap"><b>{{ p.name }}</b></td><td><code>{{ p.expr }}</code></td><td>{% for k, v in p.values.items() %}{{ k }}：{{ v }}<br>{% endfor %}</td><td class="nowrap">{{ p.unit }}</td><td>{{ p.use }}</td></tr>{% endfor %}</tbody>
 </table>
 {% endblock %}
