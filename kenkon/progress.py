@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import meeting_items, report
+from . import loans, meeting_items, report
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
 PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
@@ -46,6 +46,7 @@ BUTTONS = {
     "photos": "写真台帳を作る",
     "meetings": "打合せの協議・指示事項の処理一覧を作る",
     "report": "報告書をまとめる",
+    "loans": "貸与資料の管理簿を作る",
     "check": "整合チェック・照査チェックリストを作る",
     "review": "照査報告書を作る",
     "delivery": "成果品をまとめる",
@@ -170,6 +171,18 @@ def steps(project: Path, led) -> list[Step]:
         if ng:
             ed.status, ed.detail = CHECK, f"要修正 {ng}件（電子納品_事前確認.xlsx）"
         s.append(ed)
+    names = loans.ledger_names(led)
+    n_open = loans.open_count(p)
+    if n_open is None:
+        s.append(Step("貸与資料の管理（受領・返却）", TODO if names else NA,
+                      "管理簿がまだありません" if names else "業務台帳に貸与資料がありません", "loans"))
+    else:
+        st = _made(_files(out, loans.OUT_NAME), _files(p / "drafts", loans.LIST_NAME) + [p / "ledger.json"],
+                   "貸与資料の管理（受領・返却）", "loans")
+        if st.status == DONE and n_open:
+            st.status, st.detail = TODO, f"返却・消去の記録なし {n_open}件（業務完了時に返却・消去・破棄。第1130条）"
+        s.append(st)
+
     zips = _files(out, "成果品_*.zip")
     if zips:
         s.append(_made(zips, _files(out, "*.docx") + _files(out, "*.xlsx") + _files(p / "delivery", "*"), "成果品のまとめ（ZIP）", "delivery"))
@@ -234,6 +247,13 @@ def deadlines(project: Path, led, today: date | None = None) -> list[Deadline]:
                 items.append(Deadline(f"打合せ（{m.name}）", m.day, (m.day - today).days, note="業務工程表の予定"))
         except (ValueError, OSError):
             pass  # 工程データの誤りは「業務工程表を作る」で知らせる
+
+    n_open = loans.open_count(p)
+    if end and (n_open or (n_open is None and loans.ledger_names(led))):
+        items.append(Deadline("貸与資料の返却・消去（業務完了時）", end, (end - today).days,
+                              note=f"記録なし {n_open}件" if n_open else "管理簿がまだありません"))
+    elif end and n_open == 0:
+        items.append(Deadline("貸与資料の返却・消去（業務完了時）", end, (end - today).days, True, "すべて記録済み"))
 
     if end:
         zips = _files(out, "成果品_*.zip")

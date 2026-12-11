@@ -176,6 +176,13 @@ def main() -> int:
             for f in ch:
                 f.unlink()
         assert "2章" in run(c, d, "report")
+        r = c.post(f"/p/{d}/ledger", data={
+            "csrf": csrf(c, f"/p/{d}/ledger"), "業務番号": "CI-002", "業務名": "町道サンプル線道路設計", "業務区分": "設計",
+            "着手": "2026-06-01", "完了": "2027-02-26", "業務内容": "道路詳細設計, 0.8, km", "打合せ回数": "3",
+            "打合せ時期": "着手時, 中間, 成果品納入時", "貸与資料": "路線測量成果"})
+        assert r.status_code == 303, r.status_code
+        assert "記録なし 1件" in run(c, d, "loans")
+        download(c, d, "output/貸与資料管理簿.xlsx")
         with zipfile.ZipFile(io.BytesIO(download(c, d, "output/報告書.docx"))) as z:
             body = z.read("word/document.xml").decode("utf-8")
         assert "TOC" in body and "町道サンプル線道路設計" in body, "報告書に目次・業務名が入っていません"

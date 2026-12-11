@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from openpyxl import load_workbook
 
-from kenkon import bridge, bridge_mlit, check, meeting_items, delivery, edelivery, env, ledger, photobook, progress, project, quantity, report, review_report, schedule
+from kenkon import bridge, bridge_mlit, check, loans, meeting_items, delivery, edelivery, env, ledger, photobook, progress, project, quantity, report, review_report, schedule
 from kenkon.docx_writer import docx_text, markdown_to_docx, wareki_month
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -395,6 +395,51 @@ def test_report(sample):
     res = report.run(p, title="報告書", final=True)
     assert res.path.name == "報告書.docx" and any("第3章.md: 最初の行" in n for n in res.notes)
     assert not any("飛んで" in n or "下書きがない章" in n for n in res.notes)
+
+
+def test_loans(sample):
+    p = sample("design")  # 貸与資料：路線測量成果
+    shutil.rmtree(p / "output", ignore_errors=True)
+    step = lambda: next(x for x in progress.steps(p, ledger.load(p)) if x.label.startswith("貸与資料"))  # noqa: E731
+    assert step().status == progress.TODO and "管理簿がまだ" in step().detail
+    res = loans.run(p, today=date(2026, 7, 1))
+    assert res.added == 1 and [x.name for x in res.loans] == ["路線測量成果"] and len(res.open_loans) == 1
+    assert any("受領日が空欄" in n for n in res.notes)
+    path = p / "drafts" / loans.LIST_NAME
+    # 技術者が受領・返却を書く。台帳に増えた資料は末尾に足し、書いた記録は残す
+    x = loans.read_list(path)[0]
+    x.received, x.form, x.place = "2026-06-02", "電子", "社内サーバー（業務フォルダ）"
+    loans.write_list(path, [x])
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    data["貸与資料"].append("既設道路台帳図")
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    res = loans.run(p, today=date(2027, 3, 1))  # 履行期限（2027-02-26）を過ぎた
+    assert res.added == 1 and res.loans[0].place == "社内サーバー（業務フォルダ）" and res.loans[1].name == "既設道路台帳図"
+    assert any("履行期限" in n and "2件" in n for n in res.notes)
+    ws = load_workbook(res.path)["貸与資料管理簿"]
+    assert ws["C5"].value == "令和8年6月2日" and ws["B6"].value == "既設道路台帳図" and ws["A2"].value.startswith("【下書き】")
+    dl = {d.label: d for d in progress.deadlines(p, ledger.load(p), today=date(2027, 2, 20))}
+    assert dl["貸与資料の返却・消去（業務完了時）"].text == "あと6日" and not dl["貸与資料の返却・消去（業務完了時）"].done
+    # 返却・消去を記録する
+    a, b = loans.read_list(path)
+    a.returned, a.method, a.checker = "2027-02-25", "返却", "建設 太郎"
+    b.received, b.form, b.returned, b.method = "2026-06-02", "紙", "2026-05-01", "破棄"
+    loans.write_list(path, [a, b])
+    res = loans.run(p, draft=False, today=date(2027, 3, 1))
+    assert not res.open_loans and not any("履行期限" in n for n in res.notes)
+    assert any("電子データは返却のほか" in n for n in res.notes)
+    assert any("既設道路台帳図: 返却等の日が受領日より前" in n for n in res.notes)
+    assert any("既設道路台帳図: 返却・消去を確かめた人" in n for n in res.notes)
+    assert step().status == progress.DONE
+    dl = {d.label: d for d in progress.deadlines(p, ledger.load(p), today=date(2027, 2, 20))}
+    assert dl["貸与資料の返却・消去（業務完了時）"].done
+    # 貸与資料のない業務
+    data["貸与資料"] = []
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    path.unlink()
+    with pytest.raises(loans.LoansError):
+        loans.run(p)
+    assert step().status == progress.NA
 
 
 def test_edelivery(sample):

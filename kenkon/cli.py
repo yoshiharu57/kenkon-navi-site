@@ -9,7 +9,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import bridge, check, meeting_items, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_report, schedule
+from . import bridge, check, loans, meeting_items, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -161,6 +161,16 @@ def cmd_report(a):
     res = report.run(_project(a.project), title=a.title, final=a.final)
     print(f"報告書を出力しました: {res.path}（{len(res.chapters)}章：" + "、".join(f"第{c.no}章" for c in res.chapters) + "）"
           + ("" if a.final else "（下書き表示つき）"))
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
+def cmd_loans(a):
+    res = loans.run(_project(a.project), draft=not a.final)
+    print(f"貸与資料管理簿を出力しました: {res.path}（{len(res.loans)}件、返却・消去の記録なし {len(res.open_loans)}件）"
+          + ("" if a.final else "（下書き表示つき）"))
+    if res.added:
+        print(f"  管理簿（drafts/{loans.LIST_NAME}）に業務台帳の貸与資料 {res.added}件を追加しました。受領日・形態・保管場所を書いてください")
     for w in res.notes:
         print(f"  確認: {w}")
 
@@ -338,6 +348,11 @@ def main(argv=None):
     s.add_argument("--title", help="書名（省略時は業務台帳の成果品の「…報告書」、なければ「報告書」）")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ。[要確認] が残っていると外せない）")
     s.set_defaults(func=cmd_report)
+
+    s = sub.add_parser("loans", help="貸与資料の管理簿（受領から返却・消去まで。共通仕様書 第1130条）を作る")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_loans)
 
     s = sub.add_parser("meetings", help="打合せ記録簿の下書きから協議・指示事項の処理一覧（Excel）を作る")
     s.add_argument("project")

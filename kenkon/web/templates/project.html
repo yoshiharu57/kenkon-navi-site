@@ -36,13 +36,14 @@
       ('env', '確認種リスト・重要種照合を作る（Excel）', ['環境調査']),
       ('report', '報告書をまとめる（章の下書きを順に、目次つきWord）', ['設計','橋梁点検','環境調査']),
       ('photos', '写真台帳を作る（Excel、A4に3枚）', ['設計','橋梁点検','環境調査']),
+      ('loans', '貸与資料の管理簿を作る（Excel）', ['設計','橋梁点検','環境調査']),
       ('meetings', '打合せの協議・指示事項の処理一覧を作る（Excel）', ['設計','橋梁点検','環境調査']),
       ('check', '整合チェック・照査チェックリストを作る', ['設計','橋梁点検','環境調査']),
       ('review', '照査報告書を作る（Word）', ['設計','橋梁点検','環境調査']),
       ('delivery', '成果品をまとめる（提出前の確認とZIP）', ['設計','橋梁点検','環境調査']),
       ('edelivery', '電子納品の事前確認（栃木県ガイドライン第11版）', ['設計','橋梁点検','環境調査'])] %}
     {% if led.get('業務区分') in kinds %}
-    <form method="post" action="/p/{{ folder | urlencode }}/run/{{ act }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ label }}</button>{% if act in ('schedule', 'quantity', 'photos', 'meetings') %}<label class="check"><input type="checkbox" name="final" value="1"> 技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'report' %}<input name="title" placeholder="書名（空欄は台帳の成果品から）" size="22"><label class="check"><input type="checkbox" name="final" value="1"> 技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'review' %}<input name="stage" placeholder="段階（例: 2。空欄は全段階）" size="22"><label class="check"><input type="checkbox" name="final" value="1"> 照査技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'bridge' %}<label class="check"><input type="checkbox" name="final" value="1"> 技術者が診断を確定した（国交省様式の「下書き」表示を外す）</label>{% endif %}</form>
+    <form method="post" action="/p/{{ folder | urlencode }}/run/{{ act }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ label }}</button>{% if act in ('schedule', 'quantity', 'photos', 'meetings', 'loans') %}<label class="check"><input type="checkbox" name="final" value="1"> 技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'report' %}<input name="title" placeholder="書名（空欄は台帳の成果品から）" size="22"><label class="check"><input type="checkbox" name="final" value="1"> 技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'review' %}<input name="stage" placeholder="段階（例: 2。空欄は全段階）" size="22"><label class="check"><input type="checkbox" name="final" value="1"> 照査技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'bridge' %}<label class="check"><input type="checkbox" name="final" value="1"> 技術者が診断を確定した（国交省様式の「下書き」表示を外す）</label>{% endif %}</form>
     {% endif %}
   {% endfor %}
   </div>
@@ -51,6 +52,7 @@
   <p class="note">照査チェックリストは、照査技術者が記入したものを「照査」にアップロードする。整合チェックを作り直しても、記入した照査結果・指摘事項・対応・所見は引き継がれる（項目がなくなった記入は「前回の記入」シートに残る）。照査報告書はその記入を集計して作る。段階を入れると節目ごとの照査報告書になる。</p>
   <p class="note">業務工程表は工程データ（schedule/工程表.yaml）から作る。初めて押すと業務台帳の業務内容・打合せからひな形ができるので、「編集」で作業の開始・終了と打合せの日を入れて、もう一度押す。業務計画書の下書きに 〔業務工程表〕 と書くと、Wordにするときに月単位の工程表が入る。</p>
   <p class="note">報告書は、章ごとの下書き（drafts/報告書_第1章.md、報告書_第2章_現地踏査.md のような名前）を章の番号順につなぎ、表紙・目次・ページ番号をつけて Word にする。本文は下書きのまま使う。各章の下書きは「# 」の見出し（章の題名）から書き始める。目次は Word で開いて更新すると表示される。章の抜け（drafts/報告書_章立て.md と比べる）や [要確認] の残りは確認事項に出る。[要確認] が残っていると下書き表示は外せない。</p>
+  <p class="note">貸与資料の管理簿は、業務台帳の貸与資料から一覧（drafts/貸与資料管理簿.csv）を作る。受領日・形態（紙／電子）・保管場所と、業務完了時の返却等の日・方法（返却／消去／破棄）・確認者を「編集」で書く（日付は YYYY-MM-DD。管理簿では和暦で表示）。返却・消去の記録がない資料は、進み具合と期限（履行期限まで）に出る（共通仕様書 第1130条）。</p>
   <p class="note">協議・指示事項の処理一覧は、打合せ記録簿の下書き（drafts/ のファイル名に「打合せ」を含む .md）の「## 内容」の表から事項を拾い、一覧（drafts/協議事項一覧.csv）に足していく。対応状況（未／対応中／済／対象外）と対応内容・反映先は、一覧の「編集」で技術者が書く。未・対応中が残っていると、進み具合と照査チェックリストに出る。</p>
   <p class="note">写真台帳は「写真」の画像を写真一覧（photos/写真台帳.csv）の順に並べる。一覧がなければ作り、新しい写真は末尾に足す。撮影日は写真の撮影情報から読む。説明・撮影場所は一覧の「編集」で書いてから、もう一度作る。</p>
   <p class="note">数量計算データ（quantities/*.yaml）では、式の代わりに<a href="/parts">数量計算の部品</a>（平均断面法・台形柱・長方形面積など）が使える。</p>
