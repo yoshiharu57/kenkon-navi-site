@@ -87,8 +87,18 @@ def cmd_check(a):
     print(f"照査チェック結果を出力しました: {out}（台帳 {len(issues)}件、書類 {len(findings)}件）")
 
 
+def _use_data_dir(a):
+    import os
+    if getattr(a, "data_dir", None):
+        os.environ["KENKON_DATA_DIR"] = a.data_dir
+
+
 def cmd_serve(a):
+    import os
     import uvicorn
+    _use_data_dir(a)
+    if a.cert:
+        os.environ["KENKON_HTTPS"] = "1"  # ログインのクッキーをHTTPSだけで送る
     from .web import store
     print(f"建コンナビ サーバー: http://{a.host}:{a.port}/  データ: {store.data_dir()}")
     if not store.load_users():
@@ -99,6 +109,7 @@ def cmd_serve(a):
 
 def cmd_adduser(a):
     import getpass
+    _use_data_dir(a)
     from .web import store
     pw = getpass.getpass("パスワード（10文字以上）: ")
     if pw != getpass.getpass("もう一度: "):
@@ -155,12 +166,14 @@ def main(argv=None):
     s.add_argument("--port", type=int, default=8080)
     s.add_argument("--cert", help="HTTPSの証明書ファイル（PEM）")
     s.add_argument("--key", help="HTTPSの秘密鍵ファイル（PEM）")
+    s.add_argument("--data-dir", help="データの保存先（省略時は環境変数 KENKON_DATA_DIR、なければ server-data/）")
     s.set_defaults(func=cmd_serve)
 
     s = sub.add_parser("adduser", help="ブラウザ画面の利用者を登録する")
     s.add_argument("username", help="ログイン名（半角英数字）")
     s.add_argument("--display", help="表示名（例：建設 太郎）")
     s.add_argument("--admin", action="store_true", help="管理者にする")
+    s.add_argument("--data-dir", help="データの保存先（serve と同じものを指定する）")
     s.set_defaults(func=cmd_adduser)
 
     a = ap.parse_args(argv)

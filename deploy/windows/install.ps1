@@ -35,12 +35,12 @@ $env:KENKON_DATA_DIR = $DataDir
 
 Write-Host "3/5 最初の管理者「$Admin」を登録します"
 if (-not (Test-Path "$DataDir\users.json")) {
-  & .\.venv\Scripts\python.exe -m kenkon adduser $Admin --admin --display "管理者"
+  & .\.venv\Scripts\python.exe -m kenkon adduser $Admin --admin --display "管理者" --data-dir "$DataDir"
 } else { Write-Host "  利用者は登録済みのため省略します" }
 
 Write-Host "4/5 自動起動タスク「KenkonNavi」を登録します"
-$taskArgs = "-m kenkon serve --host 0.0.0.0 --port $Port"
-if ($Cert -and $Key) { $taskArgs += " --cert `"$Cert`" --key `"$Key`""; [Environment]::SetEnvironmentVariable("KENKON_HTTPS", "1", "Machine") }
+$taskArgs = "-m kenkon serve --host 0.0.0.0 --port $Port --data-dir `"$DataDir`""
+if ($Cert -and $Key) { $taskArgs += " --cert `"$Cert`" --key `"$Key`"" }
 $action = New-ScheduledTaskAction -Execute "$Repo\.venv\Scripts\python.exe" -Argument $taskArgs -WorkingDirectory $Repo
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $settings = New-ScheduledTaskSettingsSet -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero)
@@ -54,5 +54,10 @@ New-NetFirewallRule -DisplayName "KenkonNavi" -Direction Inbound -Protocol TCP -
 
 $scheme = if ($Cert -and $Key) { "https" } else { "http" }
 Write-Host ""
+Start-Sleep -Seconds 5
+if (-not ($Cert -and $Key)) {
+  try { $null = Invoke-WebRequest -UseBasicParsing "http://localhost:$Port/healthz" -TimeoutSec 10; Write-Host "動作確認：OK（サーバーが応答しました）" }
+  catch { Write-Host "動作確認：応答がありません。タスク スケジューラで KenkonNavi の状態を確認してください" -ForegroundColor Yellow }
+}
 Write-Host "完了しました。社内のパソコンのブラウザで $scheme://$(hostname):$Port/ を開いてください。"
 Write-Host "データの保存先：$DataDir（バックアップ対象にしてください）"

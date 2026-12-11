@@ -42,8 +42,7 @@ powershell -ExecutionPolicy Bypass -File deploy\windows\install.ps1 -DataDir D:\
 サーバー上で登録することもできる。
 
 ```powershell
-$env:KENKON_DATA_DIR = "D:\kenkon-data"
-.\.venv\Scripts\python.exe -m kenkon adduser yamada --display "山田 一郎"
+.\.venv\Scripts\python.exe -m kenkon adduser yamada --display "山田 一郎" --data-dir D:\kenkon-data
 ```
 
 ## 光AI（燈株式会社「光/Hikari」）で下書きを作る
@@ -81,7 +80,7 @@ IIS などのリバースプロキシで HTTPS 化してもよい。その場合
 `D:\kenkon-data`（業務フォルダ・利用者・操作記録）をバックアップする。例：毎日 NAS に30世代。
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File deploy\windows\backup.ps1 -Dest \\NAS\backup\kenkon -Keep 30
+powershell -ExecutionPolicy Bypass -File deploy\windows\backup.ps1 -DataDir D:\kenkon-data -Dest \\NAS\backup\kenkon -Keep 30
 ```
 
 ## 更新・停止
