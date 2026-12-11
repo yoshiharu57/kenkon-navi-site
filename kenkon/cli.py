@@ -1,0 +1,140 @@
+"""コマンドライン: python -m kenkon <コマンド> ...
+
+Claude Code（専門AI担当）からも、人が直接でも使える。
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from . import bridge, check, env, ledger, pdftext, project, quantity
+from .docx_writer import markdown_to_docx
+
+
+def _project(path: str) -> Path:
+    p = Path(path)
+    if not (p / ledger.LEDGER_FILE).exists():
+        sys.exit(f"業務フォルダではありません（ledger.json がない）: {p}")
+    return p
+
+
+def cmd_new(a):
+    target = project.create(a.number, a.name, a.type)
+    print(f"業務フォルダを作成しました: {target}")
+    print("次に、設計書・特記仕様書などを input/ に入れてください。")
+
+
+def cmd_extract(a):
+    p = _project(a.project)
+    results = pdftext.extract_dir(p / "input", p / "input" / "_text")
+    if not results:
+        print("input/ にPDFがありません。")
+    for dest, empty in results:
+        msg = f"  文字が取れないページ: {empty}（スキャン画像の可能性。目視で確認）" if empty else ""
+        print(f"抽出: {dest}{msg}")
+
+
+def cmd_ledger(a):
+    led = ledger.load(_project(a.project))
+    if not led.issues:
+        print("業務台帳: 指摘なし")
+    for i in led.issues:
+        print(i)
+    if any(i.level == "エラー" for i in led.issues):
+        sys.exit(1)
+
+
+def cmd_docx(a):
+    p = _project(a.project)
+    src = Path(a.markdown)
+    if not src.is_absolute():
+        src = p / src
+    led = ledger.load(p)
+    title = a.title or src.stem
+    out = p / "output" / f"{title}.docx"
+    markdown_to_docx(src.read_text(encoding="utf-8"), out, ledger=led, title=title, draft=not a.final)
+    print(f"Wordを出力しました: {out}" + ("" if a.final else "（下書き表示つき）"))
+
+
+def cmd_quantity(a):
+    p = _project(a.project)
+    outs = quantity.run(p, draft=not a.final)
+    if not outs:
+        print("quantities/ に計算データ（*.yaml）がありません。")
+    for o in outs:
+        print(f"数量計算書を出力しました: {o}")
+
+
+def cmd_bridge(a):
+    out, insp = bridge.run(_project(a.project))
+    print(f"点検調書（下書き）を出力しました: {out}")
+    for w in insp.warnings:
+        print(f"  確認: {w}")
+
+
+def cmd_env(a):
+    out, n_species, n_important, has_rl = env.run(_project(a.project), Path(a.redlist) if a.redlist else None)
+    print(f"確認種リストを出力しました: {out}（{n_species}種、重要種 {n_important}種）")
+    if not has_rl:
+        print("  注意: 重要種リスト（standards/environment/redlist.csv）が未登録のため、照合していません。")
+
+
+def cmd_check(a):
+    out, issues, findings = check.run(_project(a.project))
+    print(f"照査チェック結果を出力しました: {out}（台帳 {len(issues)}件、書類 {len(findings)}件）")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="kenkon", description="建設コンサルタント業務のAI補助ツール")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("new", help="業務フォルダを作る")
+    s.add_argument("number", help="業務番号")
+    s.add_argument("name", help="業務名")
+    s.add_argument("--type", required=True, choices=ledger.BUSINESS_TYPES, help="業務区分")
+    s.set_defaults(func=cmd_new)
+
+    s = sub.add_parser("extract", help="input/ のPDFからテキストを取り出す")
+    s.add_argument("project")
+    s.set_defaults(func=cmd_extract)
+
+    s = sub.add_parser("ledger", help="業務台帳を検証する")
+    s.add_argument("project")
+    s.set_defaults(func=cmd_ledger)
+
+    s = sub.add_parser("docx", help="Markdownの下書きをWordにする")
+    s.add_argument("project")
+    s.add_argument("markdown", help="drafts/ 内のMarkdownファイル")
+    s.add_argument("--title", help="書類名（表紙と出力ファイル名）")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_docx)
+
+    s = sub.add_parser("quantity", help="数量計算書を作る")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_quantity)
+
+    s = sub.add_parser("bridge", help="橋梁点検調書（下書き）を作る")
+    s.add_argument("project")
+    s.set_defaults(func=cmd_bridge)
+
+    s = sub.add_parser("env", help="確認種リスト・重要種一覧を作る")
+    s.add_argument("project")
+    s.add_argument("--redlist", help="重要種リストCSV（省略時は standards/environment/redlist.csv）")
+    s.set_defaults(func=cmd_env)
+
+    s = sub.add_parser("check", help="業務台帳と書類の整合をチェックする")
+    s.add_argument("project")
+    s.set_defaults(func=cmd_check)
+
+    a = ap.parse_args(argv)
+    try:
+        a.func(a)
+    except (ValueError, FileNotFoundError, FileExistsError) as e:
+        sys.exit(f"エラー: {e}")
+
+
+if __name__ == "__main__":
+    main()

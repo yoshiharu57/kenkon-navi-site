@@ -1,0 +1,10 @@
+[project]
+name = "kenkon"
+version = "0.1.0"
+description = "建設コンサルタント業務（設計・橋梁点検・環境調査）のAI補助ツール"
+requires-python = ">=3.11"
+dependencies = ["openpyxl>=3.1", "python-docx>=1.1", "pypdf>=4.0", "PyYAML>=6.0"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

@@ -1,0 +1,95 @@
+# 建コンナビ：建設コンサルタント業務AI補助システム（フェーズ1）
+
+設計業務・橋梁点検・環境調査の書類づくりを、AI（Claude Code）で補助する仕組みです。
+**AIが下書きを作り、技術者が判断して仕上げる**ことを基本にしています。
+
+- 基準：栃木県 業務委託共通仕様書（`standards/tochigi/`）
+- 橋梁点検：国土交通省 道路橋定期点検要領（`standards/bridge/`）
+
+## できること
+
+| 業務 | AIの担当 | ツールの出力 |
+|---|---|---|
+| 共通 | 設計書・特記仕様書から**業務台帳**を作る | 台帳の検証結果 |
+| 設計 | 業務計画書、現地踏査報告書、報告書の下書き | Word（下書き表示つき） |
+| 設計 | 図面から寸法を読み取り、数量計算データを作る | **数量計算書**（Excel：総括表・明細、計算式・代入式・根拠図面つき） |
+| 照査 | 整合チェック、照査チェックリストの下書き | 照査チェック結果（台帳との不一致、記載漏れ、用語・単位の表記ゆれ） |
+| 橋梁点検 | 損傷の整理、所見・判定理由・措置方針の案 | **点検調書（下書き）**（Excel：諸元・健全性、部材別の判定、損傷記録、確認事項） |
+| 環境調査 | 調査計画、確認種の整理 | **確認種リスト**（Excel：確認種、季節別集計、重要種一覧） |
+
+## AIに任せない3つのこと
+
+1. **数値はプログラムで計算する**：数量はAIが暗算せず、`kenkon` が10進数で計算します。計算過程はExcelに残ります。
+2. **技術的な判断は技術者が行う**：健全性の診断（I〜IV）の確定、設計条件の決定、照査の合否は技術者が行います。AIの出力には「下書き」と表示されます。
+3. **発注者の資料を外に出さない**：業務フォルダ（`projects/`）はGitに入りません。
+
+## はじめ方
+
+### 準備（1回だけ）
+
+1. Claude Code をインストールする
+2. このリポジトリを取得し、フォルダで `pip install -r requirements.txt` を実行する
+3. `standards/company/company.json` に会社名を入れる
+4. 基準の原本PDFを各フォルダの `原本/` に置き、要点ファイルの `[要確認]`（版・年月など）を埋める
+5. 環境調査を行う場合は、最新の重要種リストから `standards/environment/redlist.csv` を作る
+
+### 業務の進め方
+
+Claude Code を起動し、ふだんの言葉で依頼します。
+
+```
+新規業務を登録して。業務番号 R8-123、○○線道路詳細設計業務委託、設計業務です。
+→ projects/ に業務フォルダができる。特記仕様書などを input/ に入れる
+
+特記仕様書から業務台帳を作って
+業務計画書を作って
+踏査メモと写真から現地踏査報告書を作って
+図面No.12〜14から掘削の数量計算をして
+照査前のチェックをして
+サンプル橋の点検調書を作って
+```
+
+よく使う手順は、スラッシュコマンドでも呼び出せます：`/new-project`、`/plan`、`/bridge-report`、`/check`
+
+### コマンドで直接使う場合
+
+```bash
+python -m kenkon new R8-123 ○○線道路詳細設計業務委託 --type 設計   # 業務フォルダを作る
+python -m kenkon extract projects/<業務フォルダ>                      # PDFからテキストを取り出す
+python -m kenkon ledger  projects/<業務フォルダ>                      # 業務台帳を検証
+python -m kenkon docx    projects/<業務フォルダ> drafts/業務計画書.md --title 業務計画書
+python -m kenkon quantity projects/<業務フォルダ>                     # 数量計算書
+python -m kenkon bridge  projects/<業務フォルダ>                      # 点検調書（下書き）
+python -m kenkon env     projects/<業務フォルダ>                      # 確認種リスト
+python -m kenkon check   projects/<業務フォルダ>                      # 整合チェック
+```
+
+`samples/` に架空の業務（設計・橋梁点検・環境調査）があるので、試しに動かせます。
+
+```bash
+python -m kenkon quantity samples/design
+python -m kenkon bridge samples/bridge
+python -m kenkon env samples/env --redlist samples/env/redlist_sample.csv
+```
+
+## フォルダ構成
+
+```
+CLAUDE.md                 会社全体のルール（レベル1）
+standards/
+  company/                会社名、用語統一表（terms.csv）、文例集
+  tochigi/                栃木県 業務委託共通仕様書の要点（レベル2）
+  design/ bridge/ environment/   業種別の要点（レベル3）
+.claude/agents/           専門AI担当（8名）
+.claude/skills/           よく使う手順（スラッシュコマンド）
+templates/project/        業務フォルダのひな形
+kenkon/                   ツール本体（Python）
+samples/                  架空の業務サンプル
+tests/                    テスト（python -m pytest）
+projects/                 実際の業務フォルダ（Gitの管理対象外）
+```
+
+## 今後の予定
+
+- フェーズ2：数量計算の部品（土工・擁壁・舗装など）、照査チェックリストの充実、発注者指定様式への対応
+- フェーズ3：ブラウザからアップロードするだけで使える社内向け画面
