@@ -31,7 +31,7 @@
 2. このリポジトリを取得し、フォルダで `pip install -r requirements.txt` を実行する
 3. `standards/company/company.json` に会社名を入れる
 4. 基準の原本PDFは `standards/*/原本/` に同梱済み。改定があれば差し替え、要点ファイル（`*.md`）も更新する。県管理橋で県独自の点検要領を使う場合は `standards/bridge/原本/` に追加する
-5. 環境調査を行う場合は、最新の重要種リストから `standards/environment/redlist.csv` を作る
+5. 重要種リスト `standards/environment/redlist.csv` は栃木県版レッドリスト（第4次／2023年版）から作成済み（1562件、出典は `redlist_出典.md`）。県が改訂したら、県のサイトの Excel を `standards/environment/原本/` に置き、`python -m kenkon redlist <フォルダ>` で作り直す
 
 ### 業務の進め方
 
@@ -61,7 +61,8 @@ python -m kenkon docx    projects/<業務フォルダ> drafts/業務計画書.md
 python -m kenkon quantity projects/<業務フォルダ>                     # 数量計算書
 python -m kenkon parts                                              # 数量計算の部品（よく使う式）の一覧
 python -m kenkon bridge  projects/<業務フォルダ> [--final]            # 点検調書（下書き）と国交省の点検記録様式1〜3
-python -m kenkon env     projects/<業務フォルダ>                      # 確認種リスト
+python -m kenkon env     projects/<業務フォルダ>                      # 確認種リストと重要種の照合（栃木県版レッドリスト2023）
+python -m kenkon redlist <レッドリストのExcelのフォルダ>               # 重要種リスト（redlist.csv）を作り直す
 python -m kenkon form    projects/<業務フォルダ> [差し込み定義] [--draft drafts/打合せ記録簿.md]  # 発注者の様式（Excel）に差し込む
 python -m kenkon check   projects/<業務フォルダ>                      # 整合チェックと照査チェックリスト（Excel）
 ```
@@ -71,7 +72,7 @@ python -m kenkon check   projects/<業務フォルダ>                      # �
 ```bash
 python -m kenkon quantity samples/design
 python -m kenkon bridge samples/bridge
-python -m kenkon env samples/env --redlist samples/env/redlist_sample.csv
+python -m kenkon env samples/env
 ```
 
 ## フォルダ構成

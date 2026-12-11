@@ -346,10 +346,48 @@ def test_normalize_name():
 def test_env_sample(sample):
     p = sample("env")
     out, n_species, n_important, has_rl = env.run(p, p / "redlist_sample.csv")
-    assert (n_species, n_important, has_rl) == (3, 1, True)
+    assert (n_species, n_important, has_rl) == (4, 1, True)
     wb = load_workbook(out)
     names = [r[2] for r in wb["確認種リスト"].iter_rows(min_row=2, values_only=True)]
     assert names.count("オイカワ") == 1 and "カワムツ" in names
+    # 標準の重要種リスト（栃木県版レッドリスト2023）ではホトケドジョウが重要種
+    out, n_species, n_important, has_rl = env.run(p)
+    assert (n_important, has_rl) == (1, True)
+    rows = list(load_workbook(out)["重要種一覧"].iter_rows(values_only=True))
+    hit = next(r for r in rows if r[2] == "ホトケドジョウ")
+    assert hit[4] == "絶滅危惧ⅠB類" and hit[5] == "絶滅危惧Ⅱ類"
+    assert any(str(r[0]).startswith("照合に使ったリスト") for r in rows)
+
+
+def test_redlist_import(tmp_path):
+    from openpyxl import Workbook
+    from kenkon import redlist
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "魚類"
+    ws.append(["魚類"])
+    ws.append(["№", "科和名", "種和名", "学名", "栃木県カテゴリー", None, "環境省\n2020", "旧", None])
+    ws.append([None, None, None, None, 2023, "選定理由", None, 2011, 2018])
+    ws.append([1, "ドジョウ", "ホトケドジョウ", "Lefua echigonia", "Ⅱ類", "3", "ⅠB類", "Ⅱ類", "Ⅱ類"])
+    ws.append([2, "ヤツメウナギ", "スナヤツメ種群\n\u3000スナヤツメ北方種", "Lethenteron sp.\n\u3000Lethenteron sp. N", "Ⅱ類", "3", "Ⅱ類", "", ""])
+    ws.append([3, "トゲウオ", "イトヨ\n（福島県以南の太平洋系淡水型イトヨ）", "G. a.", "Ⅰ類", "3", "個体群", "", ""])
+    ws.append([4, "コイ", "サンプルブナ", "Sample", "要注目", "3", "－", "", ""])
+    ws.append(["※注記"])
+    src = tmp_path / "魚類.xlsx"
+    wb.save(src)
+    out = tmp_path / "redlist.csv"
+    # 手で書いた「その他」は取り込み直しても残る
+    out.write_text("和名,学名,環境省RL,栃木県RDB,その他\nホトケドジョウ,,,,天然記念物（例）\n", encoding="utf-8")
+    path, n, notes = redlist.run(src, out)
+    rl = env.load_redlist(path)
+    assert n == 6 and set(rl) == {"ホトケドジョウ", "スナヤツメ種群", "スナヤツメ北方種", "スナヤツメ", "イトヨ", "サンプルブナ"}
+    assert rl["ホトケドジョウ"]["環境省RL"] == "絶滅危惧ⅠB類" and rl["ホトケドジョウ"]["その他"] == "天然記念物（例）"
+    assert rl["スナヤツメ北方種"]["学名"] == "Lethenteron sp. N" and "種群" in rl["スナヤツメ北方種"]["備考"]
+    assert rl["イトヨ"]["環境省RL"] == "絶滅のおそれのある地域個体群" and "福島県以南" in rl["イトヨ"]["備考"]
+    assert rl["サンプルブナ"]["環境省RL"] == "" and rl["サンプルブナ"]["栃木県RDB"] == "要注目"
+    assert (tmp_path / "redlist_出典.md").exists()
+    with pytest.raises(redlist.RedlistError):
+        redlist.run(tmp_path / "none", out)
 
 
 # ---- Word出力と照査チェック ----
@@ -467,7 +505,7 @@ def test_checklist_env(sample):
     p = sample("env")
     check.run(p)
     _, rows = _checklist(p)
-    assert rows["重要種の照合"][5].startswith("指摘あり")  # 標準の重要種リストは未登録
+    assert rows["重要種の照合"][5] == "指摘なし" and "栃木県版レッドリスト" in rows["重要種の照合"][6]
     assert rows["調査の実施時期"][5] == "参考" and "春季" in rows["調査の実施時期"][6]
     assert "赤黄チェック" not in rows
 

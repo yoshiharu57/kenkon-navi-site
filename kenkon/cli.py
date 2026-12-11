@@ -9,7 +9,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import bridge, check, env, ledger, forms, pdftext, project, quantity, quantity_parts
+from . import bridge, check, env, ledger, forms, pdftext, project, quantity, quantity_parts, redlist
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -90,6 +90,13 @@ def cmd_env(a):
     print(f"確認種リストを出力しました: {out}（{n_species}種、重要種 {n_important}種）")
     if not has_rl:
         print("  注意: 重要種リスト（standards/environment/redlist.csv）が未登録のため、照合していません。")
+
+
+def cmd_redlist(a):
+    out, n, notes = redlist.run(Path(a.source), Path(a.out) if a.out else redlist.REDLIST_FILE)
+    print(f"重要種リストを作成しました: {out}（{n}種）。出典は {out.with_name(redlist.SOURCE_FILE.name)}")
+    for w in notes:
+        print(f"  確認: {w}")
 
 
 def cmd_form(a):
@@ -202,6 +209,11 @@ def main(argv=None):
     s.add_argument("--final", action="store_true",
                    help="国交省様式の下書き表示を外す（健全性の診断の区分を技術者が確定した後、技術者の指示があるときだけ）")
     s.set_defaults(func=cmd_bridge)
+
+    s = sub.add_parser("redlist", help="公表されたレッドリストの Excel から重要種リスト（redlist.csv）を作る")
+    s.add_argument("source", help="栃木県版レッドリスト（2023年版）の Excel、またはそれを入れたフォルダ")
+    s.add_argument("--out", help="出力先（省略時は standards/environment/redlist.csv）")
+    s.set_defaults(func=cmd_redlist)
 
     s = sub.add_parser("env", help="確認種リスト・重要種一覧を作る")
     s.add_argument("project")

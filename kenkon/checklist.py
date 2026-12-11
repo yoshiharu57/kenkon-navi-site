@@ -336,7 +336,15 @@ def _redlist(c: _Context) -> Auto:
     if not rl:
         return Auto(NG, ["重要種リスト（standards/environment/redlist.csv）が未登録のため、照合していません。管理者に登録を依頼してください"])
     unsure = [k for k, r in rl.items() if any("要確認" in str(v) for v in r.values())]
-    return Auto(NG, [f"[要確認] が残っている種: {'、'.join(unsure[:20])}"]) if unsure else Auto(OK, [f"登録 {len(rl)}種"])
+    if unsure:
+        return Auto(NG, [f"[要確認] が残っている種: {'、'.join(unsure[:20])}"])
+    msg = [f"登録 {len(rl)}種"]
+    src = env_mod.REDLIST_FILE.with_name("redlist_出典.md")
+    if src.exists():
+        made = next((ln.strip("- ") for ln in src.read_text(encoding="utf-8").splitlines() if ln.startswith("- 作成日")), "")
+        msg.append(f"出典：栃木県版レッドリスト（第4次／2023年版）。{made}。環境省RLは栃木県版の掲載種のみのため、"
+                   "特記仕様書で指定された他のリストとの照合は別に確認する")
+    return Auto(OK, msg)
 
 
 def _draft_mark(c: _Context) -> Auto:

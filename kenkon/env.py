@@ -4,8 +4,8 @@
 - 地点別・季節別の確認種リストと集計表を作る
 - 重要種リスト（環境省レッドリスト、レッドデータブックとちぎ 等）と照合する
 
-重要種リストのデータは同梱しない。最新の公表資料から standards/environment/redlist.csv を
-作成して使う（形式は同フォルダの README を参照）。重要種の確認位置は社外に出さないこと。
+重要種リストは、栃木県版レッドリスト（2023年版）の Excel から `python -m kenkon redlist` で
+standards/environment/redlist.csv を作る（kenkon/redlist.py）。重要種の確認位置は社外に出さないこと。
 """
 
 from __future__ import annotations
@@ -22,8 +22,13 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 ROOT = Path(__file__).resolve().parent.parent
 REDLIST_FILE = ROOT / "standards" / "environment" / "redlist.csv"
 ALIAS_FILE = ROOT / "standards" / "environment" / "species_alias.csv"
+REDLIST_NOTE = ("照合に使ったリスト：standards/environment/redlist.csv（出典は redlist_出典.md）。"
+                "環境省RLの区分は栃木県版レッドリストの掲載種についてのみ。重要種の選定基準は特記仕様書に従い、技術者が確認する。")
 
 OBS_COLUMNS = ("調査時期", "地点", "分類群", "和名", "学名", "個体数", "備考")
+# 重要種リストの列のうち、区分ではない列（照合の判定と重要種一覧の区分列から除く）
+REDLIST_INFO = ("和名", "学名", "分類群", "科和名")
+_NOT_CATEGORY = REDLIST_INFO + ("備考",)
 
 
 def to_katakana(text: str) -> str:
@@ -110,7 +115,7 @@ def summarize(records: list[Record], redlist: dict[str, dict]):
     important = []
     for (group, name), s in species.items():
         rl = redlist.get(name)
-        if rl and any((rl.get(k) or "").strip() for k in rl if k not in ("和名", "学名")):
+        if rl and any((rl.get(k) or "").strip() for k in rl if k not in _NOT_CATEGORY):
             important.append((group, name, s, rl))
     counts = defaultdict(lambda: defaultdict(int))
     for (group, _), s in species.items():
@@ -163,13 +168,16 @@ def write_excel(records, notes, redlist, out_path: str | Path) -> Path:
     ws3 = wb.create_sheet("重要種一覧")
     ws3["A1"] = "※重要種の確認位置は取扱注意。社外への提出範囲は発注者の指示に従うこと。"
     ws3["A1"].font = Font(name="游ゴシック", bold=True, color="C00000")
-    extra = [k for k in (next(iter(redlist.values())).keys() if redlist else []) if k not in ("和名", "学名")]
+    extra = [k for k in (next(iter(redlist.values())).keys() if redlist else []) if k not in REDLIST_INFO]
     _hdr(ws3, 2, ["No.", "分類群", "和名", "学名", *extra, "確認時期"])
     for i, (group, name, s, rl) in enumerate(sorted(important, key=lambda x: (x[0], x[1])), 1):
         _put(ws3, i + 2, [i, group, name, s["学名"] or rl.get("学名", ""), *[rl.get(k, "") for k in extra],
                           "、".join(se for se in seasons if se in s["時期"])])
     if not redlist:
         ws3["A4"] = "重要種リスト（standards/environment/redlist.csv）が未登録のため、照合していません。"
+    else:
+        r = ws3.max_row + 2
+        ws3.cell(row=r, column=1, value=REDLIST_NOTE)
         ws3["A4"].font = Font(name="游ゴシック", bold=True, color="C00000")
 
     ws4 = wb.create_sheet("整理の記録")
