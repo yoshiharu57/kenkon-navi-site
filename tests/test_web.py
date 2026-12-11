@@ -1,0 +1,327 @@
+"""社内サーバー（ブラウザ画面）のテスト。"""
+
+import json
+import re
+
+import pytest
+
+pytest.importorskip("fastapi")
+from fastapi.testclient import TestClient  # noqa: E402
+from openpyxl import load_workbook  # noqa: E402
+
+
+@pytest.fixture()
+def web(tmp_path, monkeypatch):
+    monkeypatch.setenv("KENKON_DATA_DIR", str(tmp_path / "data"))
+    from kenkon.web import store
+    from kenkon.web.app import app
+    store._failures.clear()
+    store.add_user("admin", "管理 者", "admin-password-1", admin=True)
+    store.add_user("taro", "建設 太郎", "taro-password-1")
+    store.add_user("hanako", "照査 花子", "hanako-password-1")
+    return store, app
+
+
+def _login(app, user, pw):
+    c = TestClient(app)
+    r = c.post("/login", data={"username": user, "password": pw}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    return c
+
+
+def _csrf(c, url="/"):
+    return re.search(r'name="csrf" value="([0-9a-f]+)"', c.get(url).text).group(1)
+
+
+def test_login_required_and_wrong_password(web):
+    store, app = web
+    c = TestClient(app)
+    assert c.get("/", follow_redirects=False).headers["location"] == "/login"
+    r = c.post("/login", data={"username": "taro", "password": "wrong-password"}, follow_redirects=False)
+    assert "msg=" in r.headers["location"]
+    assert store.read_audit(1)[0]["操作"] == "ログイン失敗"
+
+
+def test_login_lockout(web):
+    store, app = web
+    c = TestClient(app)
+    for _ in range(store.LOCK_FAILURES):
+        c.post("/login", data={"username": "taro", "password": "wrong-password"}, follow_redirects=False)
+    # 正しいパスワードでも、しばらくはログインできない
+    r = c.post("/login", data={"username": "taro", "password": "taro-password-1"}, follow_redirects=False)
+    assert r.headers["location"].startswith("/login") and "level=err" in r.headers["location"]
+    assert store.read_audit(1)[0]["操作"] == "ログイン拒否（連続失敗）"
+    store._failures.clear()
+    _login(app, "taro", "taro-password-1")
+    # 中継（リバースプロキシ）経由の 127.0.0.1 は端末としては数えない（全員が締め出されないように）
+    for _ in range(store.LOCK_FAILURES):
+        store.login_failed("someone", "127.0.0.1")
+    assert store.login_locked("someone", "127.0.0.1") and not store.login_locked("taro", "127.0.0.1")
+
+
+def test_password_change_ends_other_sessions(web):
+    store, app = web
+    pc1 = _login(app, "taro", "taro-password-1")
+    pc2 = _login(app, "taro", "taro-password-1")
+    r = pc1.post("/account", data={"csrf": _csrf(pc1), "current": "taro-password-1", "new": "taro-password-2",
+                                   "new2": "taro-password-2"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/?")
+    assert pc1.get("/", follow_redirects=False).status_code == 200      # 変えた端末はそのまま使える
+    assert pc2.get("/", follow_redirects=False).headers["location"] == "/login"  # 他の端末は無効
+    # 管理者がパスワードを再設定したときも、本人のログインは無効になる
+    admin = _login(app, "admin", "admin-password-1")
+    admin.post("/admin/users/taro", data={"csrf": _csrf(admin, "/admin/users"), "password": "taro-password-3"})
+    assert pc1.get("/", follow_redirects=False).headers["location"] == "/login"
+
+
+def test_project_flow_and_member_access(web, tmp_path, monkeypatch):
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    # CSRFトークンなしは拒否
+    r = taro.post("/projects", data={"number": "R8-001", "name": "町道テスト線設計", "kind": "設計"})
+    assert r.status_code == 403
+    r = taro.post("/projects", data={"csrf": csrf, "number": "R8-001", "name": "町道テスト線設計", "kind": "設計"},
+                  follow_redirects=False)
+    assert r.status_code == 303
+    folder = "R8-001_町道テスト線設計"
+    page = taro.get(f"/p/{folder}")
+    assert page.status_code == 200 and "数量計算書を作る" in page.text
+
+    # 担当者でない人は開けない・一覧にも出ない
+    hanako = _login(app, "hanako", "hanako-password-1")
+    assert hanako.get(f"/p/{folder}").status_code == 403
+    assert "町道テスト線設計" not in hanako.get("/").text
+    # 管理者は開ける
+    admin = _login(app, "admin", "admin-password-1")
+    assert admin.get(f"/p/{folder}").status_code == 200
+
+    # 数量計算（テンプレートの sample.yaml）→ 成果のダウンロード
+    r = taro.post(f"/p/{folder}/run/quantity", data={"csrf": csrf}, follow_redirects=False)
+    assert "%E6%95%B0%E9%87%8F" in r.headers["location"]  # 「数量」
+    outs = list((store.projects_dir() / folder / "output").glob("*.xlsx"))
+    assert outs
+    r = taro.get(f"/p/{folder}/file", params={"path": f"output/{outs[0].name}"})
+    assert r.status_code == 200 and r.content[:2] == b"PK"
+
+    # 台帳の保存と検証
+    r = taro.post(f"/p/{folder}/ledger", data={
+        "csrf": csrf, "業務番号": "R8-001", "業務名": "町道テスト線設計", "発注者": "架空土木事務所", "業務区分": "設計",
+        "着手": "2026-06-01", "完了": "2027-02-26", "業務内容": "道路詳細設計, 0.8, km, 2車線",
+        "主任技術者": "建設 太郎", "照査技術者": "照査 花子", "担当技術者": "照査 花子、担当 一郎"}, follow_redirects=False)
+    assert "level=err" in r.headers["location"]  # 照査技術者が担当技術者を兼ねている
+    import json
+    d = json.loads((store.projects_dir() / folder / "ledger.json").read_text(encoding="utf-8"))
+    assert d["業務内容"][0] == {"項目": "道路詳細設計", "数量": 0.8, "単位": "km", "備考": "2車線"}
+
+    # 下書きをアップロードしてWordへ
+    r = taro.post(f"/p/{folder}/upload", data={"csrf": csrf, "area": "drafts"},
+                  files={"files": ("業務計画書.md", "# 業務計画書\n\n## 1 業務概要\n本文である。\n".encode())},
+                  follow_redirects=False)
+    assert r.status_code == 303
+    taro.post(f"/p/{folder}/run/docx", data={"csrf": csrf, "path": "drafts/業務計画書.md", "title": "業務計画書"})
+    assert (store.projects_dir() / folder / "output" / "業務計画書.docx").exists()
+
+    # 大きすぎるファイルで上書きしようとしても、元のファイルは残る
+    import kenkon.web.app as webapp
+    monkeypatch.setattr(webapp, "MAX_UPLOAD", 10)
+    r = taro.post(f"/p/{folder}/upload", data={"csrf": csrf, "area": "drafts"},
+                  files={"files": ("業務計画書.md", b"x" * 100)}, follow_redirects=False)
+    assert r.status_code == 403
+    plan = store.projects_dir() / folder / "drafts" / "業務計画書.md"
+    assert plan.read_text(encoding="utf-8").startswith("# 業務計画書")
+    assert not [f for f in plan.parent.iterdir() if f.name.startswith(".upload-")]
+    monkeypatch.setattr(webapp, "MAX_REQUEST", 50)
+    r = taro.post(f"/p/{folder}/upload", data={"csrf": csrf, "area": "drafts"},
+                  files={"files": ("a.md", b"x" * 100)}, follow_redirects=False)
+    assert r.status_code == 413
+    monkeypatch.setattr(webapp, "MAX_UPLOAD", 200 * 1024 * 1024)
+    monkeypatch.setattr(webapp, "MAX_REQUEST", 1024 * 1024 * 1024)
+
+    # ZIP一括ダウンロード（.members.json は含めない）
+    import io
+    import zipfile
+    z = zipfile.ZipFile(io.BytesIO(taro.get(f"/p/{folder}/zip").content))
+    names = z.namelist()
+    assert f"{folder}/ledger.json" in names and not any(".members" in n for n in names)
+
+    acts = [r["操作"] for r in store.read_audit(100, folder)]
+    assert "一括ダウンロード" in acts and "閲覧拒否" in acts
+
+
+def test_path_traversal_and_edit_limits(web):
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-002", "name": "点検", "kind": "橋梁点検"})
+    folder = "R8-002_点検"
+    for bad in ("../users.json", "../../secret.key", ".members.json"):
+        assert taro.get(f"/p/{folder}/file", params={"path": bad}).status_code == 403
+    # 発注者資料（input）は画面で書き換えない
+    r = taro.post(f"/p/{folder}/edit", data={"csrf": csrf, "path": "input/a.md", "text": "x"})
+    assert r.status_code == 403
+    r = taro.post(f"/p/{folder}/upload", data={"csrf": csrf, "area": "input"},
+                  files={"files": ("../evil.txt", b"x")}, follow_redirects=False)
+    assert r.status_code == 303
+    assert (store.projects_dir() / folder / "input" / "evil.txt").exists()
+    assert not (store.projects_dir() / "evil.txt").exists()
+    assert taro.get("/p/..%2F..%2Fx").status_code in (403, 404)
+    # 点検調書と国交省様式（ひな形のまま：区分は未確定なので --final 相当は断る）
+    assert "%E5%9B%BD%E4%BA%A4%E7%9C%81" in taro.post(f"/p/{folder}/run/bridge", data={"csrf": csrf},
+                                                      follow_redirects=False).headers["location"]  # 「国交省」
+    out = store.projects_dir() / folder / "output"
+    assert (out / "点検記録様式_[橋梁名].xlsx").exists() or list(out.glob("点検記録様式_*.xlsx"))
+    r = taro.post(f"/p/{folder}/run/bridge", data={"csrf": csrf, "final": "1"}, follow_redirects=False)
+    assert "%E7%A2%BA%E5%AE%9A" in r.headers["location"]  # 「確定」していないエラー
+
+
+def test_photobook_from_browser(web):
+    from io import BytesIO
+
+    from PIL import Image
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-003", "name": "写真", "kind": "設計"})
+    folder = "R8-003_写真"
+    buf = BytesIO()
+    Image.new("RGB", (400, 300), "white").save(buf, "JPEG")
+    taro.post(f"/p/{folder}/upload", data={"csrf": csrf, "area": "photos"}, files={"files": ("S001.jpg", buf.getvalue())})
+    r = taro.post(f"/p/{folder}/run/photos", data={"csrf": csrf}, follow_redirects=False)
+    assert r.status_code == 303 and "error" not in r.headers["location"]
+    p = store.projects_dir() / folder
+    assert (p / "output" / "写真台帳.xlsx").exists()
+    # 写真一覧は画面で編集できる
+    r = taro.post(f"/p/{folder}/edit", data={"csrf": csrf, "path": "photos/写真台帳.csv",
+                                             "text": "写真番号,ファイル,撮影日,撮影場所,説明,備考\n1,S001.jpg,2026-11-02,No.10付近,起点部の現況,\n"},
+                  follow_redirects=False)
+    assert r.status_code == 303
+    taro.post(f"/p/{folder}/run/photos", data={"csrf": csrf})
+    ws = load_workbook(p / "output" / "写真台帳.xlsx")["写真台帳"]
+    assert ws["D5"].value == "起点部の現況" and ws["D2"].value == "令和8年11月2日"
+    # 業務の画面に進み具合が出る
+    page = taro.get(f"/p/{folder}").text
+    assert "進み具合" in page and "写真台帳.xlsx" in page and "→ 「業務工程表を作る」" in page
+    # 契約日を入れると業務一覧に業務計画書の提出期限が出る
+    r = taro.post(f"/p/{folder}/ledger", data={"csrf": csrf, "業務番号": "R8-003", "業務名": "写真", "業務区分": "設計",
+                                               "契約日": "2026-06-01", "着手": "2026-06-02", "完了": "2027-03-15"},
+                  follow_redirects=False)
+    assert r.status_code == 303
+    assert json.loads((p / "ledger.json").read_text(encoding="utf-8"))["契約日"] == "2026-06-01"
+    home = taro.get("/").text
+    assert "業務計画書の提出" in home and "2026-06-15" in home and "済 1／" in home
+
+
+def test_admin_only_pages_and_disable_user(web):
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    assert taro.get("/admin/users").status_code == 403
+    admin = _login(app, "admin", "admin-password-1")
+    csrf = _csrf(admin, "/admin/users")
+    admin.post("/admin/users/taro", data={"csrf": csrf, "active": "0"})
+    assert taro.get("/", follow_redirects=False).status_code == 303  # 無効化でログイン切れ
+    assert store.authenticate("taro", "taro-password-1") is None
+
+
+def test_session_tamper(web):
+    store, app = web
+    token = store.make_session("taro")
+    assert store.read_session(token) == "taro"
+    import base64
+    raw = base64.urlsafe_b64decode(token).decode().replace("taro", "admin", 1)
+    assert store.read_session(base64.urlsafe_b64encode(raw.encode()).decode()) is None
+
+
+def test_hikari_prompt_mask_and_paste_back(web):
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-003", "name": "町道ひかり線設計", "kind": "設計"})
+    folder = "R8-003_町道ひかり線設計"
+    taro.post(f"/p/{folder}/ledger", data={
+        "csrf": csrf, "業務番号": "R8-003", "業務名": "町道ひかり線設計", "発注者": "栃木県架空土木事務所", "業務区分": "設計",
+        "業務箇所": "架空市本町地内", "着手": "2026-06-01", "完了": "2027-02-26", "業務内容": "道路詳細設計, 0.8, km",
+        "主任技術者": "建設 太郎", "照査技術者": "照査 花子", "担当技術者": "担当 一郎"})
+    taro.post(f"/p/{folder}/upload", data={"csrf": csrf, "area": "drafts"},
+              files={"files": ("踏査メモ.md", "町道ひかり線の起点付近は架空市本町地内で、建設 太郎が確認した。".encode())})
+
+    r = taro.get(f"/p/{folder}/hikari", params={"doc": "plan", "attach": "drafts/踏査メモ.md", "mask": "1"})
+    assert r.status_code == 200
+    import html
+    prompt = html.unescape(re.search(r'<textarea id="prompt"[^>]*>(.*?)</textarea>', r.text, re.S).group(1))
+    for secret in ("町道ひかり線設計", "栃木県架空土木事務所", "架空市本町地内", "建設 太郎", "照査 花子"):
+        assert secret not in prompt
+    assert "〔業務名〕" in prompt and "〔発注者〕" in prompt and "第1112条" in prompt
+    assert "栃木県業務委託共通仕様書" in prompt  # 規則の文は伏せ字にしない
+    assert "| 道路詳細設計 | 0.8 | km |" in prompt
+
+    # 伏せ字なし
+    r = taro.get(f"/p/{folder}/hikari", params={"doc": "plan", "mask": "0"})
+    assert "栃木県架空土木事務所" in html.unescape(r.text)
+    # 他業種の書類・業務外のファイルは添付できない
+    r = taro.get(f"/p/{folder}/hikari", params={"doc": "summary"})
+    assert r.status_code == 200 and "コントロールポイント" in r.text and "設計業務成果概要書.md" in r.text
+    assert taro.get(f"/p/{folder}/hikari", params={"doc": "nope"}).status_code == 403
+    assert taro.get(f"/p/{folder}/hikari", params={"attach": "../users.json"}).status_code == 403
+
+    # 回答を貼り戻す（コードブロックの囲みを外し、伏せ字を戻す）
+    answer = "```markdown\n# 業務計画書\n\n| 項目 | 内容 |\n|---|---|\n| 業務名 | 〔業務名〕 |\n| 発注者 | 〔発注者〕 |\n\n主任技術者は〔主任技術者〕とする。\n```"
+    r = taro.post(f"/p/{folder}/hikari/save", data={"csrf": csrf, "name": "業務計画書", "text": answer}, follow_redirects=False)
+    assert r.status_code == 303
+    saved = (store.projects_dir() / folder / "drafts" / "業務計画書.md").read_text(encoding="utf-8")
+    assert saved.startswith("# 業務計画書") and "```" not in saved
+    assert "| 業務名 | 町道ひかり線設計 |" in saved and "建設 太郎とする" in saved
+    # 上書きは確認つき
+    r = taro.post(f"/p/{folder}/hikari/save", data={"csrf": csrf, "name": "業務計画書", "text": "x"}, follow_redirects=False)
+    assert "level=err" in r.headers["location"]
+
+    # 業務固有の照査項目（YAML）を貼り戻すと、照査チェックリストに入る
+    r = taro.get(f"/p/{folder}/hikari", params={"doc": "checklist", "mask": "1"})
+    assert 'value="照査項目_追加.yaml"' in r.text and "YAML だけを出力する" in r.text
+    answer = "```yaml\n- 段階: 2 基本条件\n  項目: 〔発注者〕指定の排水計算\n  確認内容: 降雨強度式が特記どおりか\n  根拠: 特記仕様書 p.3\n```"
+    r = taro.post(f"/p/{folder}/hikari/save", data={"csrf": csrf, "name": "照査項目_追加.yaml", "text": answer},
+                  follow_redirects=False)
+    assert r.status_code == 303
+    assert taro.post(f"/p/{folder}/run/check", data={"csrf": csrf}, follow_redirects=False).status_code == 303
+    from openpyxl import load_workbook
+    ws = load_workbook(store.projects_dir() / folder / "output" / "照査チェックリスト.xlsx")["照査チェックリスト"]
+    items = [row[2] for row in ws.iter_rows(min_row=9, values_only=True) if row[0]]
+    assert any(i and i.endswith("指定の排水計算（業務固有）") and "〔" not in i for i in items)
+
+    # 発注者の様式（栃木県 打合せ簿）に差し込む
+    page = taro.get(f"/p/{folder}").text
+    assert "標準:standards/tochigi/様式/打合せ簿.yaml" in page
+    meeting = "# 打合せ記録簿\n\n打合年月日：令和8年6月12日\n打合場所：〔発注者〕会議室\n\n## 内容\n協議した。\n"
+    taro.post(f"/p/{folder}/hikari/save", data={"csrf": csrf, "name": "打合せ記録簿_第1回", "text": meeting}, follow_redirects=False)
+    form_key = "標準:standards/tochigi/様式/打合せ簿.yaml"
+    r = taro.post(f"/p/{folder}/run/form", data={"csrf": csrf, "form": form_key, "path": "drafts/打合せ記録簿_第1回.md"},
+                  follow_redirects=False)
+    assert "level=ok" in r.headers["location"]
+    ws = load_workbook(store.projects_dir() / folder / "output" / "打合せ簿_打合せ記録簿_第1回.xlsx")["工事打合簿"]
+    assert ws["D14"].value == "令和8年6月12日" and ws["F16"].value == "町道ひかり線設計" and ws["C21"].value == "協議した。"
+    for bad in ({"form": form_key, "path": "ledger.json"}, {"form": "標準:../../etc/x.yaml", "path": ""}):
+        r = taro.post(f"/p/{folder}/run/form", data={"csrf": csrf, **bad}, follow_redirects=False)
+        assert "level=err" in r.headers["location"]
+
+    # 基準の要点は配布できるが、それ以外は不可
+    assert taro.get("/standards/file", params={"path": "standards/tochigi/common-spec.md"}).status_code == 200
+    assert taro.get("/standards/file", params={"path": "CLAUDE.md"}).status_code == 403
+
+    # 数量計算の部品の一覧
+    r = taro.get("/parts")
+    assert r.status_code == 200 and "平均断面法" in r.text and "(A1 + A2) / 2 * L" in r.text
+
+
+def test_hikari_tokens_in_docx_and_check(tmp_path):
+    from kenkon import check, hikari, ledger, project
+    p = project.create("R8-9", "テスト業務", "設計", base=tmp_path)
+    d = ledger.load(p).data
+    d.update({"業務名": "テスト業務委託", "発注者": "架空土木事務所", "業務番号": "R8-9"})
+    import json
+    (p / "ledger.json").write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    (p / "drafts" / "a.md").write_text("業務名：〔業務名〕\n発注者：〔発注者〕\n", encoding="utf-8")
+    _, _, findings = check.run(p)
+    assert not [f for f in findings if f.kind == "台帳との不一致"]
+    assert hikari.fill_tokens("〔業務名〕", d) == "テスト業務委託"
+    # 1文字の値は伏せ字にしない（誤置換を防ぐ）
+    assert hikari.mask("県の業務", {"発注者": "県"}) == "県の業務"

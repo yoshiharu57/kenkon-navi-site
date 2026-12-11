@@ -1,0 +1,121 @@
+# 建コンナビ：建設コンサルタント業務AI補助システム（フェーズ1）
+
+設計業務・橋梁点検・環境調査の書類づくりを、AI（Claude Code）で補助する仕組みです。
+**AIが下書きを作り、技術者が判断して仕上げる**ことを基本にしています。
+
+- 基準：栃木県業務委託共通仕様書（令和2(2020)年度版、令和3年4月一部改訂）（`standards/tochigi/`、原本PDF・打合せ簿様式を同梱）
+- 橋梁点検：道路橋定期点検要領（技術的助言の解説・運用標準）令和6年3月 国土交通省道路局（`standards/bridge/`、原本PDFと国交省の点検記録様式 Excel を同梱）
+
+## できること
+
+| 業務 | AIの担当 | ツールの出力 |
+|---|---|---|
+| 共通 | 設計書・特記仕様書から**業務台帳**を作る | 台帳の検証結果 |
+| 設計 | 業務計画書、現地踏査報告書、報告書の下書き | Word（下書き表示つき） |
+| 設計 | 図面から寸法を読み取り、数量計算データを作る | **数量計算書**（Excel：総括表・明細、計算式・代入式・根拠図面つき）、**数量集計表**（業務全体を工種別・区間別に合計） |
+| 照査 | 整合チェック、照査チェックリストの下書き | 照査チェック結果（台帳との不一致、記載漏れ、用語・単位の表記ゆれ） |
+| 橋梁点検 | 状態の記録の整理、技術的な評価（A/B/C）・特定事象・区分・措置方針の案 | **点検調書（下書き）**（Excel：要領の様式1〜3に準じた構成＋確認事項）、**国交省の点検記録様式1〜3**（道路橋データベース登録用 Excel に差し込み。区分・評価は技術者の確定値だけ） |
+| 環境調査 | 調査計画、確認種の整理 | **確認種リスト**（Excel：確認種、季節別集計、重要種一覧） |
+
+## AIに任せない3つのこと
+
+1. **数値はプログラムで計算する**：数量はAIが暗算せず、`kenkon` が10進数で計算します。計算過程はExcelに残ります。
+2. **技術的な判断は技術者が行う**：健全性の診断（I〜IV）の確定、設計条件の決定、照査の合否は技術者が行います。AIの出力には「下書き」と表示されます。
+3. **発注者の資料を外に出さない**：業務フォルダ（`projects/`）はGitに入りません。
+
+## はじめ方
+
+### 準備（1回だけ）
+
+1. Claude Code をインストールする
+2. このリポジトリを取得し、フォルダで `pip install -r requirements.txt` を実行する
+3. `standards/company/company.json` に会社名を入れる
+4. 基準の原本PDFは `standards/*/原本/` に同梱済み。改定があれば差し替え、要点ファイル（`*.md`）も更新する。県管理橋で県独自の点検要領を使う場合は `standards/bridge/原本/` に追加する
+5. 重要種リスト `standards/environment/redlist.csv` は栃木県版レッドリスト（第4次／2023年版）から作成済み（1562件、出典は `redlist_出典.md`）。県が改訂したら、県のサイトの Excel を `standards/environment/原本/` に置き、`python -m kenkon redlist <フォルダ>` で作り直す
+
+### 業務の進め方
+
+Claude Code を起動し、ふだんの言葉で依頼します。
+
+```
+新規業務を登録して。業務番号 R8-123、○○線道路詳細設計業務委託、設計業務です。
+→ projects/ に業務フォルダができる。特記仕様書などを input/ に入れる
+
+特記仕様書から業務台帳を作って
+業務計画書を作って
+踏査メモと写真から現地踏査報告書を作って
+図面No.12〜14から掘削の数量計算をして
+照査前のチェックをして
+サンプル橋の点検調書を作って
+```
+
+よく使う手順は、スラッシュコマンドでも呼び出せます：`/new-project`、`/plan`、`/bridge-report`、`/check`
+
+### コマンドで直接使う場合
+
+```bash
+python -m kenkon new R8-123 ○○線道路詳細設計業務委託 --type 設計   # 業務フォルダを作る
+python -m kenkon extract projects/<業務フォルダ>                      # PDFからテキストを取り出す
+python -m kenkon ledger  projects/<業務フォルダ>                      # 業務台帳を検証
+python -m kenkon docx    projects/<業務フォルダ> drafts/業務計画書.md --title 業務計画書
+python -m kenkon schedule projects/<業務フォルダ> [--final]           # 業務工程表（schedule/工程表.yaml、旬単位のExcelと計画書用の月単位の表）
+python -m kenkon quantity projects/<業務フォルダ>                     # 数量計算書（ファイルごと）と数量集計表（業務全体）
+python -m kenkon parts                                              # 数量計算の部品（よく使う式）の一覧
+python -m kenkon bridge  projects/<業務フォルダ> [--final]            # 点検調書（下書き）と国交省の点検記録様式1〜3
+python -m kenkon env     projects/<業務フォルダ>                      # 確認種リストと重要種の照合（栃木県版レッドリスト2023）
+python -m kenkon redlist <レッドリストのExcelのフォルダ>               # 重要種リスト（redlist.csv）を作り直す
+python -m kenkon form    projects/<業務フォルダ> [差し込み定義] [--draft drafts/打合せ記録簿.md]  # 発注者の様式（Excel）に差し込む
+python -m kenkon photos  projects/<業務フォルダ> [--final]            # 写真台帳（photos/写真台帳.csv の順、A4縦に3枚）
+python -m kenkon check   projects/<業務フォルダ>                      # 整合チェックと照査チェックリスト（Excel）。review/ の記入済みのものから記入を引き継ぐ
+python -m kenkon delivery projects/<業務フォルダ>                     # 成果品の取りまとめ（下書き・[要確認]の残りを調べ、なければZIP）
+python -m kenkon edelivery projects/<業務フォルダ>                    # 電子納品の事前確認（栃木県 電子納品運用ガイドライン 第11版）
+python -m kenkon report projects/<業務フォルダ>                       # 報告書のとりまとめ（drafts/報告書_第n章*.md を順につなぎ、表紙・目次・ページ番号つきWord）
+python -m kenkon loans projects/<業務フォルダ>                        # 貸与資料管理簿（受領から返却・消去まで。drafts/貸与資料管理簿.csv に記録）
+python -m kenkon meetings projects/<業務フォルダ>                     # 打合せの協議・指示事項の処理一覧（drafts/協議事項一覧.csv に対応状況を書く）
+python -m kenkon status projects/<業務フォルダ>                       # 業務の進み具合（手順ごとの 済／要確認／未、次に使うボタン、期限）
+python -m kenkon review  projects/<業務フォルダ> [--stage 2] [--final] # 照査報告書（記入済みの照査チェックリストを集計、Word）
+```
+
+`samples/` に架空の業務（設計・橋梁点検・環境調査）があるので、試しに動かせます。
+
+```bash
+python -m kenkon quantity samples/design
+python -m kenkon bridge samples/bridge
+python -m kenkon env samples/env
+```
+
+## フォルダ構成
+
+```
+CLAUDE.md                 会社全体のルール（レベル1）
+standards/
+  company/                会社名、用語統一表（terms.csv）、文例集
+  tochigi/                栃木県 業務委託共通仕様書の要点（レベル2）
+  design/ bridge/ environment/   業種別の要点（レベル3）
+.claude/agents/           専門AI担当（8名）
+.claude/skills/           よく使う手順（スラッシュコマンド）
+templates/project/        業務フォルダのひな形
+kenkon/                   ツール本体（Python）
+samples/                  架空の業務サンプル
+tests/                    テスト（python -m pytest）
+projects/                 実際の業務フォルダ（Gitの管理対象外）
+```
+
+## 今後の予定
+
+- フェーズ2：数量計算の部品（土工・擁壁・舗装）… 対応済み（`python -m kenkon parts`、画面の「数量計算の部品」）。照査チェックリスト … 対応済み（`python -m kenkon check` で `output/照査チェックリスト.xlsx`、標準項目は `standards/company/checklist.yaml`）。発注者指定様式 … 対応済み（`python -m kenkon form`。発注者の様式（.xlsx）と差し込み定義（YAML）で、台帳・数量・点検データ・下書きの値をセルに書き込む。栃木県の打合せ簿（様式総－1）の定義を同梱、書き方は `templates/project/form_sample.yaml`）
+- フェーズ3：ブラウザからアップロードするだけで使える社内向け画面 … 対応済み（下記「社内サーバー」）
+
+## 社内サーバー（ブラウザ画面）
+
+会社の Windows Server で動かし、社内LANのブラウザから使える画面を用意している（AIは使わず、計算・様式・チェックだけを行う）。
+導入手順は [deploy/windows/README.md](deploy/windows/README.md) を参照。
+
+```bash
+python -m kenkon adduser admin --admin      # 最初の管理者を登録
+python -m kenkon serve --host 0.0.0.0 --port 8080
+```
+
+業務の画面の「光AIで下書きを作る」で、光AI（社外の生成AIサービス）に貼り付ける指示文を作り、回答を drafts/ に貼り戻せる（伏せ字の自動復元つき）。
+
+データは環境変数 `KENKON_DATA_DIR`（省略時は `server-data/`、Git管理外）に保存する。

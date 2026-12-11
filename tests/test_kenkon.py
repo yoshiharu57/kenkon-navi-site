@@ -1,0 +1,1134 @@
+import json
+import shutil
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from openpyxl import load_workbook
+
+from kenkon import bridge, bridge_mlit, check, loans, meeting_items, delivery, edelivery, env, ledger, photobook, progress, project, quantity, report, review_report, schedule
+from kenkon.docx_writer import docx_text, markdown_to_docx, wareki_month
+
+ROOT = Path(__file__).resolve().parent.parent
+SAMPLES = ROOT / "samples"
+
+
+@pytest.fixture
+def sample(tmp_path):
+    def copy(name):
+        dest = tmp_path / name
+        shutil.copytree(SAMPLES / name, dest)
+        return dest
+    return copy
+
+
+# ---- 業務台帳 ----
+
+def test_sample_ledger_is_valid(sample):
+    led = ledger.load(sample("design"))
+    assert led.issues == []
+    assert led.period == (date(2026, 6, 1), date(2027, 2, 26))
+
+
+def test_ledger_detects_problems():
+    issues = ledger.validate({
+        "業務名": "テスト業務", "業務区分": "測量",
+        "履行期間": {"着手": "2027-03-01", "完了": "2027-01-01"},
+        "体制": {"主任技術者": "山田", "照査技術者": "鈴木", "担当技術者": ["鈴木"] + [f"担当{i}" for i in range(8)]},
+        "業務箇所": "[要確認：場所]",
+    })
+    text = "\n".join(map(str, issues))
+    assert "業務番号" in text and "未入力" in text
+    assert "測量" in text
+    assert "着手日が完了日より後" in text
+    assert "照査技術者を兼ねることはできません" in text
+    assert "8名まで" in text
+    assert "確認待ち" in text
+
+
+# ---- 業務フォルダ ----
+
+def test_create_project(tmp_path):
+    p = project.create("R9-001", "テスト橋梁点検業務", "橋梁点検", base=tmp_path)
+    assert (p / "bridge" / "inspection.yaml").exists()
+    assert (p / "input").is_dir() and (p / "output").is_dir()
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    assert data["業務名"] == "テスト橋梁点検業務" and data["業務区分"] == "橋梁点検"
+    assert "テスト橋梁点検業務" in (p / "CLAUDE.md").read_text(encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        project.create("R9-001", "テスト橋梁点検業務", "橋梁点検", base=tmp_path)
+
+
+# ---- 数量計算 ----
+
+def test_evaluate_is_decimal_and_safe():
+    v = {"A": Decimal("0.1"), "B": Decimal("0.2")}
+    assert quantity.evaluate("A + B", v) == Decimal("0.3")
+    assert quantity.evaluate("max(A, B) * 2", v) == Decimal("0.4")
+    with pytest.raises(quantity.QuantityError):
+        quantity.evaluate("__import__('os')", v)
+    with pytest.raises(quantity.QuantityError, match="値がありません"):
+        quantity.evaluate("A + C", v)
+    with pytest.raises(quantity.QuantityError, match="0で割って"):
+        quantity.evaluate("A / (B - B)", v)
+
+
+def test_round_half_up():
+    assert quantity.round_half_up(Decimal("21.75"), 1) == Decimal("21.8")
+    assert quantity.round_half_up(Decimal("517.5"), 0) == Decimal("518")
+    assert quantity.round_half_up(Decimal("2.345"), 2) == Decimal("2.35")
+
+
+def test_sample_quantities(sample):
+    p = sample("design")
+    title, items = quantity.load(p / "quantities" / "土工.yaml")
+    earth, wall, fill = items
+    assert fill.total == Decimal("20")  # 断面表から 8.00 + 12.00
+    assert [r.name for r in fill.rows] == ["No.0〜No.1", "No.1〜No.2"]
+    assert earth.subtotal == Decimal("517.70")  # 268.00 + 251.50 - 1.80
+    assert earth.total == Decimal("518")
+    assert wall.total == Decimal("21.8")  # 11.25 + 10.50
+    out = quantity.run(p)[0]
+    ws = load_workbook(out)["総括表"]
+    assert ws["F5"].value == 518 and ws["G5"].value == "図面No.12〜14 横断図"
+
+
+def test_quantity_summary(sample, tmp_path):
+    p = sample("design")
+    outs = quantity.run(p)
+    assert outs[-1].name == "数量集計表.xlsx"
+    rows = {r[2]: r for r in load_workbook(outs[-1])["数量集計表"].iter_rows(min_row=5, values_only=True)}
+    assert rows["掘削"][5:8] == (518, None, 518) and rows["表層"][5:8] == (None, 283, 283)
+    # 同じ種別は区間ごとに合計し、区間が書かれていなければ「（区間なし）」、単位・桁の違いは注意に出す
+    q = tmp_path / "q"
+    q.mkdir()
+    (q / "a.yaml").write_text("""工種一覧:
+  - {工種: 土工, 種別: 掘削, 規格: 土砂, 単位: m3, 丸め: 1, 根拠: 図1, 区間: 1工区, 計算: [{式: A, 値: {A: 10.04}}]}
+  - {工種: 土工, 種別: 掘削, 規格: 土砂, 単位: m3, 丸め: 1, 根拠: 図2, 区間: 2工区, 計算: [{式: A, 値: {A: 5.06}}]}
+  - {工種: 土工, 種別: 掘削, 規格: 土砂, 単位: m2, 根拠: 図3, 区間: 1工区, 計算: [{式: A, 値: {A: 1}}]}
+""", encoding="utf-8")
+    (q / "b.yaml").write_text("""工種一覧:
+  - {工種: 土工, 種別: 掘削, 規格: 土砂, 単位: m3, 丸め: 2, 根拠: 図4, 区間: 1工区, 計算: [{式: A, 値: {A: 0.333}}]}
+  - {工種: 舗装工, 種別: 表層, 単位: m2, 根拠: 図5, 計算: [{式: A, 値: {A: 3}}]}
+""", encoding="utf-8")
+    files = [(f.name, quantity.load(f)[1]) for f in sorted(q.glob("*.yaml"))]
+    sections, rows, notes = quantity.summarize(files)
+    assert sections == ["1工区", "2工区", quantity.NO_SECTION]
+    m3 = next(r for r in rows if r["種別"] == "掘削" and r["単位"] == "m3")
+    assert m3["区間"] == {"1工区": Decimal("10.33"), "2工区": Decimal("5.1")} and m3["合計"] == Decimal("15.43")
+    assert m3["桁"] == 2
+    text = "\n".join(notes)
+    assert "単位がそろっていません" in text and "丸めの桁" in text and "区間」が書かれていない" in text
+
+
+def _fill_checklist(path, marks, footer=None):
+    wb = load_workbook(path)
+    ws = wb["照査チェックリスト"]
+    for r in range(9, ws.max_row + 1):
+        item = ws.cell(row=r, column=3).value
+        if item in marks:
+            for c, v in zip((8, 9, 10), marks[item]):
+                ws.cell(row=r, column=c).value = v
+        if footer and ws.cell(row=r, column=1).value in footer:
+            ws.cell(row=r, column=3).value = footer[ws.cell(row=r, column=1).value]
+    return wb
+
+
+def test_checklist_keeps_reviewer_entries(sample):
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)
+    check.run(p)
+    out = p / "output" / "照査チェックリスト.xlsx"
+    wb = _fill_checklist(out, {"現地踏査": ("×", "排水の写真がない", None), "設計条件": ("○", None, None)},
+                         {"照査技術者 所見": "おおむね良好"})
+    ws = wb["照査チェックリスト"]
+    ws.append([None, "9 廃止", "なくなった項目", None, None, None, None, "○", "前回のみ", None])
+    wb.save(out)
+    check.run(p)  # 作り直しても照査技術者の記入は消えない
+    wb = load_workbook(out)
+    ws = wb["照査チェックリスト"]
+    got = {ws.cell(row=r, column=3).value: (ws.cell(row=r, column=8).value, ws.cell(row=r, column=9).value)
+           for r in range(9, ws.max_row + 1)}
+    assert got["現地踏査"] == ("×", "排水の写真がない") and got["設計条件"] == ("○", None)
+    assert any(ws.cell(row=r, column=3).value == "おおむね良好" for r in range(9, ws.max_row + 1))
+    lost = wb["前回の記入"]
+    assert lost["B4"].value == "なくなった項目" and lost["D4"].value == "前回のみ"
+    # review/ に入れた記入済みのものが優先
+    (p / "review").mkdir()
+    _fill_checklist(out, {"現地踏査": ("×", "排水の写真がない", "2026-07-01 写真を追加")}).save(p / "review" / "照査済.xlsx")
+    check.run(p)
+    ws = load_workbook(out)["照査チェックリスト"]
+    assert any(ws.cell(row=r, column=10).value == "2026-07-01 写真を追加" for r in range(9, ws.max_row + 1))
+
+
+def test_review_report(sample):
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)  # 手元で作った出力が残っていても同じ結果にする
+    with pytest.raises(ValueError, match="照査チェックリストがありません"):
+        review_report.run(p)
+    check.run(p)
+    out = p / "output" / "照査チェックリスト.xlsx"
+    _fill_checklist(out, {"現地踏査": ("×", "排水の写真がない", None), "設計条件": ("○", None, None),
+                          "使用する技術基準": ("－", None, None)}).save(out)
+    res = review_report.run(p)
+    assert res.counts["○"] == 1 and res.counts["×"] == 1 and res.counts["－"] == 1
+    assert res.open_items == ["2 基本条件：現地踏査"] and res.counts["未記入"] == len(res.blank_items) > 0
+    text = docx_text(res.path)
+    assert "排水の写真がない" in text and "[要確認：対応]" in text and "[要確認：照査技術者の所見]" in text
+    assert "照査 花子" in text and "下書き" in text
+    res2 = review_report.run(p, stage="2")  # 節目ごとの照査報告書
+    assert res2.path.name == "照査報告書_段階2.docx" and res2.stages == ["2 基本条件"]
+    assert res2.counts == {"○": 1, "×": 1, "－": 1, "未記入": 0}
+    with pytest.raises(ValueError, match="下書き表示を外せません"):
+        review_report.run(p, stage="2", final=True)
+    with pytest.raises(ValueError, match="段階「9」"):
+        review_report.run(p, stage="9")
+
+
+def test_delivery(sample):
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)
+    quantity.run(p)  # 下書き表示つき
+    res = delivery.run(p)  # 1回目はひな形を作るだけ（ZIPは作らない）
+    assert res.created and res.zip_path is None
+    raw = (p / delivery.FILE).read_text(encoding="utf-8")
+    assert "名称: 照査報告書" in raw and "output/数量集計表.xlsx" in raw
+    res = delivery.run(p)
+    text = "\n".join(res.problems)
+    assert res.zip_path is None and "数量計算書：output/数量計算書_土工.xlsx: 「下書き」の表示" in text and "照査報告書" not in raw.split("名称: 照査報告書")[0]
+    assert "報告書：ファイルが指定されていません" in text
+    # 技術者の確認後（下書き表示なし）。[要確認] が残っている Word、業務フォルダの外・input/ は指摘する
+    quantity.run(p, draft=False)
+    markdown_to_docx("# 報告書\n\n本文。\n", p / "output" / "報告書.docx", draft=False)
+    markdown_to_docx("# 照査報告書\n\n所見：[要確認：照査技術者の所見]\n", p / "output" / "照査報告書.docx", draft=False)
+    (p / "delivery" / "図面.pdf").write_bytes(b"%PDF-1.4 sample")
+    (p / delivery.FILE).write_text("""成果品:
+  - {名称: 報告書, 部数: 2, ファイル: [output/報告書.docx]}
+  - {名称: 設計図, ファイル: [delivery/図面.pdf, ../ledger.json, input/x.pdf]}
+  - {名称: 数量計算書, ファイル: [output/数量計算書_土工.xlsx, output/数量集計表.xlsx]}
+  - {名称: 照査報告書, ファイル: [output/照査報告書.docx]}
+""", encoding="utf-8")
+    text = "\n".join(delivery.run(p).problems)
+    assert "../ledger.json: 使えない場所" in text and "input/x.pdf: 使えない場所" in text
+    assert "照査報告書.docx: [要確認] が 1件" in text and "下書き" not in text
+    (p / delivery.FILE).write_text("""成果品:
+  - {名称: 報告書, 部数: 2, ファイル: [output/報告書.docx]}
+  - {名称: 設計図, ファイル: [delivery/図面.pdf]}
+  - {名称: 数量計算書, ファイル: [output/数量計算書_土工.xlsx, output/数量集計表.xlsx]}
+""", encoding="utf-8")
+    res = delivery.run(p)
+    assert res.problems == [] and res.zip_path.name == "成果品_R8-サンプル-001.zip"
+    import zipfile
+    names = zipfile.ZipFile(res.zip_path).namelist()
+    assert names == ["01_報告書/報告書.docx", "02_設計図/図面.pdf", "03_数量計算書/数量計算書_土工.xlsx", "03_数量計算書/数量集計表.xlsx"]
+    ws = load_workbook(res.list_path).active
+    assert ws["A2"].value.startswith("ZIP：成果品_") and ws["E5"].value == "OK"
+    # 指摘が出たら古い ZIP は消す
+    quantity.run(p)
+    assert delivery.run(p).zip_path is None and not res.zip_path.exists()
+
+
+def test_progress(sample):
+    import os
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)
+
+    def status(label):
+        return next(s for s in progress.steps(p, ledger.load(p)) if s.label.startswith(label))
+
+    assert status("業務台帳").status == progress.DONE
+    assert status("業務計画書").status == progress.CHECK  # 下書きはあるが Word がない
+    assert status("写真台帳").status == progress.NA
+    assert status("数量計算書").status == progress.TODO and status("数量計算書").button == "数量計算書を作る"
+    quantity.run(p)
+    assert status("数量計算書").status == progress.DONE
+    assert status("整合チェック").status == progress.TODO
+    # 成果より新しい元データは「要確認」
+    (p / "output").mkdir(exist_ok=True)
+    out = p / "output" / "業務工程表.xlsx"
+    out.write_bytes(b"x")
+    os.utime(out, (1_000_000_000, 1_000_000_000))
+    assert status("業務工程表").status == progress.CHECK
+    os.utime(out, None)
+    assert status("業務工程表").status == progress.DONE
+    # 照査技術者の記入が「照査」に入れば済
+    (p / "review").mkdir(exist_ok=True)
+    (p / "output" / "照査チェックリスト.xlsx").write_bytes(b"x")
+    assert status("整合チェック").status == progress.CHECK
+    (p / "review" / "照査チェックリスト_記入.xlsx").write_bytes(b"x")
+    assert status("整合チェック").status == progress.DONE
+    assert status("照査報告書").status == progress.TODO
+    edelivery.run(p)  # ひな形のままなので要修正が残る
+    assert status("電子納品").status == progress.CHECK and "要修正" in status("電子納品").detail
+    # 台帳のエラーは「要確認」
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    data["業務名"] = ""
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    assert status("業務台帳").status == progress.CHECK
+    # 業務区分ごとの手順
+    b = sample("bridge")
+    labels = [s.label for s in progress.steps(b, ledger.load(b))]
+    assert "点検調書・国交省の点検記録様式" in labels and "数量計算書・数量集計表" not in labels
+
+
+def test_deadlines(sample):
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)
+    led = ledger.load(p)  # 着手 2026-06-01、完了 2027-02-26、工程表に打合せ3回
+    got = {d.label.split("（")[0]: d for d in progress.deadlines(p, led, today=date(2026, 6, 10))}
+    plan = got["業務計画書の提出"]
+    assert plan.day == date(2026, 6, 15) and plan.left == 5 and plan.level == "warn" and "着手日から" in plan.note
+    assert got["履行期限"].left == (date(2027, 2, 26) - date(2026, 6, 10)).days and got["履行期限"].level == ""
+    assert got["打合せ"].day >= date(2026, 6, 10)
+    assert progress.next_deadline(progress.deadlines(p, led, today=date(2026, 6, 10))).label == "照査（1 実施体制・計画）"
+    assert progress.next_deadline(progress.deadlines(p, led, today=date(2026, 6, 13))).label.startswith("業務計画書")
+    # 契約日があればそこから数える。過ぎれば赤
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    data["契約日"] = "2026-05-28"
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    led = ledger.load(p)
+    assert led.issues == []
+    plan = progress.deadlines(p, led, today=date(2026, 6, 13))[0]
+    assert plan.day == date(2026, 6, 11) and plan.text == "2日過ぎています" and plan.level == "err" and plan.note == ""
+    # Word を作れば済（提出したかは技術者が確かめる）
+    (p / "output").mkdir()
+    (p / "output" / "業務計画書.docx").write_bytes(b"x")
+    plan = progress.deadlines(p, ledger.load(p), today=date(2026, 6, 13))[0]
+    assert plan.done and plan.level == "ok" and "技術者" in plan.note
+    # 契約日の誤り
+    data["契約日"] = "2026/05/28"
+    assert any(i.item == "契約日" and i.level == "エラー" for i in ledger.validate(data))
+    data["契約日"] = "2026-06-05"
+    assert any(i.item == "契約日" and i.level == "警告" for i in ledger.validate(data))
+
+
+MINUTES = """# 打合せ記録簿
+発議年月日：令和8年6月3日
+打合年月日：令和8年6月3日
+打合場所：○○土木事務所
+
+## 内容
+
+| No. | 区分 | 協議・指示事項 | 回答 |
+|---|---|---|---|
+| 1 | 指示 | 起点側の取付位置は現道に合わせること | 承知しました。平面図に反映します |
+| 2 | 協議 | 舗装構成は既設と同じでよいか | [要確認] |
+
+次回までに縦断計画案を作成する。
+"""
+
+
+def test_meeting_items(sample):
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)
+    with pytest.raises(meeting_items.MeetingItemsError):
+        meeting_items.run(p)
+    (p / "drafts" / "打合せ記録簿_第1回.md").write_text(MINUTES, encoding="utf-8")
+    res = meeting_items.run(p)
+    assert res.added == 2 and len(res.open_items) == 2 and res.notes == []
+    it = res.items[0]
+    assert (it.meeting, it.no, it.day, it.kind) == ("打合せ記録簿_第1回", "1", "令和8年6月3日", "指示")
+    assert it.answer.startswith("承知しました")
+    ws = load_workbook(res.path)["協議事項処理一覧"]
+    assert ws["A2"].value.startswith("【下書き】全2件：未 2件") and ws["E5"].value.startswith("起点側") and ws["G5"].value == "未"
+    # 技術者が対応状況を書く。作り直しても書き換えない
+    path = p / "drafts" / meeting_items.LIST_NAME
+    items = meeting_items.read_list(path)
+    items[0].state, items[0].action = "済", "平面図（第2回打合せで確認）"
+    items[1].state = "済"   # 対応内容が空欄 → 確認事項
+    meeting_items.write_list(path, items)
+    status = lambda: next(x for x in progress.steps(p, ledger.load(p)) if x.label == "協議・指示事項の処理")  # noqa: E731
+    res = meeting_items.run(p, draft=False)
+    assert res.added == 0 and not res.open_items and any("対応内容・反映先が空欄" in n for n in res.notes)
+    assert meeting_items.read_list(path)[0].action == "平面図（第2回打合せで確認）"
+    assert load_workbook(res.path)["協議事項処理一覧"]["A2"].value.startswith("全2件")
+    assert status().status == progress.DONE
+    # 2回目の打合せの事項は末尾に足す。下書きから消えた事項は残して知らせる
+    (p / "drafts" / "打合せ記録簿_第2回.md").write_text(
+        MINUTES.replace("令和8年6月3日", "令和8年7月8日").replace("| 2 | 協議 | 舗装構成は既設と同じでよいか | [要確認] |\n", ""),
+        encoding="utf-8")
+    (p / "drafts" / "打合せ記録簿_第1回.md").write_text(MINUTES.replace("| 2 | 協議 | 舗装構成は既設と同じでよいか | [要確認] |\n", ""),
+                                                   encoding="utf-8")
+    res = meeting_items.run(p)
+    assert res.added == 1 and res.items[-1].meeting == "打合せ記録簿_第2回" and len(res.open_items) == 1
+    assert any("第1回 No.2: 打合せ記録簿の下書きにありません" in n for n in res.notes)
+    assert status().status == progress.CHECK and "未処理（未・対応中）1件" in status().detail
+    # 照査チェックリストの「打合せ記録」にも未処理が出る
+    from kenkon import checklist
+    ctx = checklist._Context(p, ledger.load(p), [(str(f), f.read_text(encoding="utf-8")) for f in meeting_items.minutes(p)], [])
+    auto = checklist._meetings(ctx)
+    assert auto.status == checklist.NG and any("未処理（未・対応中）1件" in d for d in auto.details)
+    # 表の見出しがない下書き
+    (p / "drafts" / "打合せメモ.md").write_text("# 打合せメモ\n\n## 内容\n\n口頭で確認した。\n", encoding="utf-8")
+    assert any("協議・指示事項の表" in n for n in meeting_items.run(p).notes)
+
+
+def test_report(sample):
+    import zipfile
+    p = sample("env")  # 成果品に「調査報告書」
+    shutil.rmtree(p / "output", ignore_errors=True)
+    with pytest.raises(report.ReportError):
+        report.run(p)
+    d = p / "drafts"
+    d.mkdir(exist_ok=True)
+    (d / "報告書_章立て.md").write_text("# 章立て\n- 第1章 業務概要\n- 第2章 調査結果\n- 第3章 考察\n", encoding="utf-8")
+    (d / "報告書_第2章_調査結果.md").write_text("# 第2章 調査結果\n\n## 2.1 確認種\n\n確認種は [要確認：種数] 種である。\n", encoding="utf-8")
+    (d / "報告書_第１章.md").write_text("# 第1章 業務概要\n\n本業務は 〔業務名〕 である。\n", encoding="utf-8")
+    res = report.run(p)
+    assert res.path.name == "調査報告書.docx" and [c.no for c in res.chapters] == [1, 2] and res.pending == 1
+    assert any("第3章" in n for n in res.notes) and any("[要確認] が 1件" in n for n in res.notes)
+    text = docx_text(res.path)
+    assert text.index("第1章 業務概要") < text.index("第2章 調査結果")
+    assert ledger.load(p).get("業務名") in text and "〔業務名〕" not in text
+    with zipfile.ZipFile(res.path) as z:
+        xml = z.read("word/document.xml").decode("utf-8")
+        footer = "".join(z.read(n).decode("utf-8") for n in z.namelist() if n.startswith("word/footer"))
+        settings = z.read("word/settings.xml").decode("utf-8")
+    assert 'TOC \\o "1-3"' in xml and 'w:val="Heading1"' in xml and "PAGE" in footer and "updateFields" in settings
+    with pytest.raises(report.ReportError):
+        report.run(p, final=True)  # [要確認] が残っている
+    st = next(x for x in progress.steps(p, ledger.load(p)) if x.label == "調査報告書（Word）")
+    assert st.status == progress.CHECK and "[要確認] が 1件" in st.detail
+    # 直して確定。見出しのない章は知らせる
+    (d / "報告書_第2章_調査結果.md").write_text("# 第2章 調査結果\n\n確認種は 52種である。\n", encoding="utf-8")
+    (d / "報告書_第3章.md").write_text("考察を書く。\n", encoding="utf-8")
+    res = report.run(p, title="報告書", final=True)
+    assert res.path.name == "報告書.docx" and any("第3章.md: 最初の行" in n for n in res.notes)
+    assert not any("飛んで" in n or "下書きがない章" in n for n in res.notes)
+
+
+def test_loans(sample):
+    p = sample("design")  # 貸与資料：路線測量成果
+    shutil.rmtree(p / "output", ignore_errors=True)
+    step = lambda: next(x for x in progress.steps(p, ledger.load(p)) if x.label.startswith("貸与資料"))  # noqa: E731
+    assert step().status == progress.TODO and "管理簿がまだ" in step().detail
+    res = loans.run(p, today=date(2026, 7, 1))
+    assert res.added == 1 and [x.name for x in res.loans] == ["路線測量成果"] and len(res.open_loans) == 1
+    assert any("受領日が空欄" in n for n in res.notes)
+    path = p / "drafts" / loans.LIST_NAME
+    # 技術者が受領・返却を書く。台帳に増えた資料は末尾に足し、書いた記録は残す
+    x = loans.read_list(path)[0]
+    x.received, x.form, x.place = "2026-06-02", "電子", "社内サーバー（業務フォルダ）"
+    loans.write_list(path, [x])
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    data["貸与資料"].append("既設道路台帳図")
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    res = loans.run(p, today=date(2027, 3, 1))  # 履行期限（2027-02-26）を過ぎた
+    assert res.added == 1 and res.loans[0].place == "社内サーバー（業務フォルダ）" and res.loans[1].name == "既設道路台帳図"
+    assert any("履行期限" in n and "2件" in n for n in res.notes)
+    ws = load_workbook(res.path)["貸与資料管理簿"]
+    assert ws["C5"].value == "令和8年6月2日" and ws["B6"].value == "既設道路台帳図" and ws["A2"].value.startswith("【下書き】")
+    dl = {d.label: d for d in progress.deadlines(p, ledger.load(p), today=date(2027, 2, 20))}
+    assert dl["貸与資料の返却・消去（業務完了時）"].text == "あと6日" and not dl["貸与資料の返却・消去（業務完了時）"].done
+    # 返却・消去を記録する
+    a, b = loans.read_list(path)
+    a.returned, a.method, a.checker = "2027-02-25", "返却", "建設 太郎"
+    b.received, b.form, b.returned, b.method = "2026-06-02", "紙", "2026-05-01", "破棄"
+    loans.write_list(path, [a, b])
+    res = loans.run(p, draft=False, today=date(2027, 3, 1))
+    assert not res.open_loans and not any("履行期限" in n for n in res.notes)
+    assert any("電子データは返却のほか" in n for n in res.notes)
+    assert any("既設道路台帳図: 返却等の日が受領日より前" in n for n in res.notes)
+    assert any("既設道路台帳図: 返却・消去を確かめた人" in n for n in res.notes)
+    assert step().status == progress.DONE
+    dl = {d.label: d for d in progress.deadlines(p, ledger.load(p), today=date(2027, 2, 20))}
+    assert dl["貸与資料の返却・消去（業務完了時）"].done
+    # 貸与資料のない業務
+    data["貸与資料"] = []
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    path.unlink()
+    with pytest.raises(loans.LoansError):
+        loans.run(p)
+    assert step().status == progress.NA
+
+
+def test_review_plan(sample):
+    from kenkon import checklist, review_plan
+    p = sample("design")
+    led = ledger.load(p)
+    md = review_plan.markdown(p, led)
+    assert md.startswith("照査技術者：照査 花子")
+    assert "| 1 実施体制・計画 | 令和8年6月12日 |" in md and "| 4 成果品 | 令和9年2月10日 |" in md
+    assert "業務計画書の記載事項" in md and "赤黄チェック" in md and "第1108条" in md
+    # Word にするとき 〔照査計画〕 と 〔業務工程表〕 を差し込む
+    text = review_plan.expand_all("## 照査計画\n\n〔照査計画〕\n\n## 業務工程\n\n〔業務工程表〕\n", p)
+    assert "〔" not in text and "| 照査 |" in text and "●：照査" in text
+    # 工程データに照査の日がなければ [要確認]
+    y = p / "schedule" / "工程表.yaml"
+    y.write_text(y.read_text(encoding="utf-8").split("照査:")[0], encoding="utf-8")
+    assert "[要確認：照査の時期]" in review_plan.markdown(p, ledger.load(p))
+    # 工程データのひな形には照査の段階が入る（照査技術者がいる業務）
+    y.unlink()
+    schedule.run(p)
+    raw = y.read_text(encoding="utf-8")
+    assert "照査:" in raw and "{名称: 2 基本条件, 日: }" in raw
+    assert checklist.stages(p, ledger.load(p)) == ["1 実施体制・計画", "2 基本条件", "3 細部条件", "4 成果品"]
+    # 照査技術者がいない業務
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    data["体制"]["照査技術者"] = ""
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    assert review_plan.markdown(p, ledger.load(p)).startswith("[要確認：照査技術者の配置")
+
+
+def test_summary_check(sample):
+    from kenkon import checklist, hikari
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)
+    ctx = lambda: checklist._Context(p, ledger.load(p), [(str(f.relative_to(p)), f.read_text(encoding="utf-8"))  # noqa: E731
+                                                          for f in (p / "drafts").glob("*.md")], [])
+    assert checklist._summary(ctx()).status == checklist.NG
+    body = "# 設計業務成果概要書\n\n## 1 業務概要\n\n" + "".join(
+        f"## {i} {w}\n\n内容。\n\n" for i, w in enumerate(checklist.SUMMARY_ITEMS, 2))
+    (p / "drafts" / "設計業務成果概要書.md").write_text(body.replace("美観\n\n内容。", "美観\n\n[要確認：記載の要否]"),
+                                                     encoding="utf-8")
+    auto = checklist._summary(ctx())
+    assert auto.status == checklist.NG and auto.details == ["[要確認] が 1件 残っています"]
+    (p / "drafts" / "設計業務成果概要書.md").write_text(body.replace("## 8 耐久性\n\n内容。\n\n", ""), encoding="utf-8")
+    assert checklist._summary(ctx()).details == ["見出しが見つかりません: 耐久性"]
+    (p / "drafts" / "設計業務成果概要書.md").write_text(body, encoding="utf-8")
+    assert checklist._summary(ctx()).status == checklist.OK
+    # Word にしても見出しを読める
+    from kenkon.docx_writer import markdown_to_docx
+    out = markdown_to_docx(body, p / "output" / "設計業務成果概要書.docx")
+    (p / "drafts" / "設計業務成果概要書.md").unlink()
+    c = checklist._Context(p, ledger.load(p), [("output/設計業務成果概要書.docx", docx_text(out))], [])
+    assert checklist._summary(c).status == checklist.OK
+    # 光AIの指示文に見出しが入っている
+    assert all(w in hikari.DOCS["summary"]["body"]["*"] for w in checklist.SUMMARY_ITEMS)
+    # 進み具合
+    st = next(x for x in progress.steps(p, ledger.load(p)) if x.label == "設計業務成果概要書")
+    assert st.status == progress.DONE
+
+
+def test_edelivery(sample):
+    p = sample("design")
+    res = edelivery.run(p)  # ひな形は業務台帳・会社情報から
+    assert res.created
+    raw = (p / edelivery.FILE).read_text(encoding="utf-8")
+    assert '業務名称: "町道サンプル線道路詳細設計業務委託"' in raw and '受注者名: "株式会社ダイミック"' in raw
+    errs = {(f.area, f.target) for f in res.errors}
+    assert ("業務管理項目", "設計書コード") in errs and ("REPORT", "報告書") in errs and ("DRAWING", "図面") in errs
+    d = p / "delivery"
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4")
+    (d / "報告書.docx").write_bytes(b"x")
+    for n in ("001D0PLZ-平面図.SFC", "002D0PL1.SFC", "平面図.SFC", "003D0CS2-横断図.dxf", "004D0LSZ-縦断図.sfc"):
+        (d / n).write_bytes(b"x")
+    raw = raw.replace('設計書コード: ""', '設計書コード: "205-010013"').replace('住所: ""', '住所: "架空市架空その1"')
+    raw = raw.replace('対象水系路線名: ""', '対象水系路線名: "町道 サンプル線"').replace('業務名称: "町道', '業務名称: "旧町道')
+    raw = raw.replace("報告書: []", "報告書: [delivery/報告書.pdf]").replace("オリジナル: []", "オリジナル: [delivery/報告書.docx]")
+    raw = raw.replace("図面: []", "図面: [delivery/001D0PLZ-平面図.SFC, delivery/002D0PL1.SFC, delivery/平面図.SFC, "
+                                  "delivery/003D0CS2-横断図.dxf, delivery/004D0LSZ-縦断図.sfc, ../ledger.json]")
+    (p / edelivery.FILE).write_text(raw, encoding="utf-8")
+    res = edelivery.run(p)
+    got = {(f.target, f.status): f.message for f in res.findings}
+    assert "半角数字9桁" in got[("設計書コード", "要修正")]
+    assert "業務台帳と違います" in got[("業務名称", "要確認")]
+    assert got[("delivery/001D0PLZ-平面図.SFC", "OK")] == "ファイル名の規則に合っています"
+    assert "改定履歴が「1」" in got[("delivery/002D0PL1.SFC", "要確認")] and "ユーザ定義領域" in got[("delivery/002D0PL1.SFC", "要確認")]
+    assert "規則に合いません" in got[("delivery/平面図.SFC", "要修正")]
+    assert "認められない" in got[("delivery/003D0CS2-横断図.dxf", "要修正")]
+    assert "規則に合いません" in got[("delivery/004D0LSZ-縦断図.sfc", "要修正")]  # 拡張子は大文字
+    assert "業務フォルダの外" in got[("../ledger.json", "要修正")]
+    assert ("delivery/報告書.pdf", "OK") in got and not any(f.target == "住所" for f in res.errors)
+    ws = load_workbook(res.path).active
+    assert ws["D5"].value == "要修正"  # 要修正を先頭に並べる
+    # 写真帳として整理するときは JPEG と画素数を見る
+    (p / edelivery.FILE).write_text(raw.replace("写真の提出: 報告書に貼付け", "写真の提出: 写真帳"), encoding="utf-8")
+    from PIL import Image
+    (p / "photos").mkdir(exist_ok=True)
+    Image.new("RGB", (640, 480)).save(p / "photos" / "小さい.jpg")
+    res = edelivery.run(p)
+    assert any(f.area == "PHOTO" and "31万画素" in f.message for f in res.findings)
+
+
+def test_schedule(sample):
+    p = sample("design")
+    res = schedule.run(p)
+    assert not res.created and res.notes == []
+    md = res.md.read_text(encoding="utf-8")
+    assert "| 道路詳細設計 |  | ■ | ■ | ■ | ■ | ■ |  |  |  |" in md and "| 打合せ | ◆ |  |  |  | ◆ |  |  |  | ◆ |" in md
+    ws = load_workbook(res.xlsx).active
+    assert ws["E4"].value == "令和8年6月" and ws["Z4"].value == "令和9年1月" and ws["E5"].value == "上"
+    assert ws["E6"].fill.fgColor.rgb.endswith("14305A") and ws["G6"].fill.fgColor.rgb in (None, "00000000")
+    assert ws["E13"].value == "◆" and ws["AE13"].value == "◆"  # 6月上旬・2月下旬
+    # 下書きの 〔業務工程表〕 は Word にするとき表に置き換わる
+    text = schedule.expand("## 3 業務工程\n\n〔業務工程表〕\n", p)
+    assert "| 照査 |" in text and schedule.TOKEN not in text
+
+
+def test_schedule_template_and_checks(sample):
+    p = sample("bridge")
+    res = schedule.run(p)  # ひな形は業務台帳から。日付は空欄（推測で埋めない）
+    assert res.created
+    raw = (p / schedule.FILE).read_text(encoding="utf-8")
+    assert "計画準備" in raw and "成果品納入" in raw
+    assert any("開始・終了が未記入" in n for n in res.notes)
+    assert "[要確認]" in res.md.read_text(encoding="utf-8")
+    led = ledger.load(p).data
+    begin = led["履行期間"]["着手"]
+    (p / schedule.FILE).write_text(f"""作業:
+  - {{名称: 点検, 開始: 2000-01-01, 終了: {begin}}}
+打合せ:
+  - {{名称: 着手時, 日: {begin}}}
+""", encoding="utf-8")
+    notes = schedule.run(p).notes
+    assert any("履行期間" in n and "外" in n for n in notes)
+    (p / schedule.FILE).write_text("作業:\n  - {名称: 逆, 開始: 2026-07-01, 終了: 2026-06-01}\n", encoding="utf-8")
+    with pytest.raises(schedule.ScheduleError, match="終了が開始より前"):
+        schedule.run(p)
+
+
+def test_photobook(sample):
+    p = sample("bridge")
+    (p / "photos" / photobook.LIST_NAME).unlink()
+    # 撮影情報（Exif）の撮影日を読む
+    from PIL import Image
+    exif = Image.Exif()
+    exif[306] = "2026:10:15 10:20:00"
+    (p / "photos" / "sub").mkdir()
+    Image.new("RGB", (640, 480), "gray").save(p / "photos" / "sub" / "Z900.jpg", exif=exif)
+    res = photobook.run(p)
+    assert res.photos == 7 and res.added[0] == "P000.jpg" and "sub/Z900.jpg" in res.added
+    rows = {r.file: r for r in photobook.read_list(p / "photos" / photobook.LIST_NAME)}
+    assert rows["sub/Z900.jpg"].date == "2026-10-15" and rows["sub/Z900.jpg"].number == "7"
+    # 橋梁点検では点検データの部材番号・変状を説明の初期値にする（記録の転記のみ）
+    assert rows["P001.jpg"].place == "第1径間" and rows["P001.jpg"].text.startswith("Mg0101 主桁 腐食")
+    assert rows["P000.jpg"].text.endswith("全景")
+    assert [n for n in res.notes if "説明が空" in n] == ["写真7：説明が空です（sub/Z900.jpg）"]
+    assert len([n for n in res.notes if "撮影日が空" in n]) == 6
+    wb = load_workbook(res.path)
+    ws = wb["写真台帳"]
+    assert len(ws._images) == 7 and ws["D1"].value == "写真1" and ws["D2"].value == "[要確認：撮影日]"
+    assert ws["D18"].value == "写真2" and ws["D103"].value == "写真7" and ws["D104"].value == "令和8年10月15日"
+    assert [b.id for b in ws.row_breaks.brk] == [51, 102]  # 3枚ごとに改ページ
+    assert "下書き" in ws.oddHeader.right.text
+    # 一覧の既存の行は書き換えず、手で直した説明・順序を使う。Shift_JIS の CSV も読む
+    path = p / "photos" / photobook.LIST_NAME
+    lines = path.read_text(encoding="utf-8-sig").splitlines()
+    lines[1] = "1,P000.jpg,2026-10-15,起点側,全景（手で直した説明）,"
+    lines.append("8,../ledger.json,,,外のファイル,")
+    path.write_bytes("\n".join(lines).encode("cp932"))
+    res = photobook.run(p, draft=False)
+    assert res.added == []
+    ws = load_workbook(res.path)["写真台帳"]
+    assert ws["D3"].value == "起点側" and ws["D5"].value == "全景（手で直した説明）"
+    assert ws.oddHeader.right.text in (None, "") and any("photos/ の外" in n for n in res.notes)
+    assert len(ws._images) == 7
+
+
+def test_photobook_without_photos(sample):
+    with pytest.raises(ValueError, match="写真"):
+        photobook.run(sample("design"))
+
+
+def test_quantity_parts(sample):
+    title, items = quantity.load(sample("design") / "quantities" / "舗装工.yaml")
+    surface, base = items
+    assert surface.subtotal == Decimal("282.50") and surface.total == Decimal("283")
+    assert surface.rows[1].expr == "(B1 + B2) ÷ 2 × L" and surface.rows[1].note == "台形面積"
+    assert base.total == Decimal("34.2")
+
+
+def _q(tmp_path, body):
+    y = tmp_path / "q.yaml"
+    y.write_text("工種一覧:\n  - 工種: 土工\n    種別: 掘削\n    単位: m3\n    根拠: 図面No.1\n" + body, encoding="utf-8")
+    return y
+
+
+@pytest.mark.parametrize("body, msg", [
+    ("    計算: [{部品: 平均断面, 値: {A1: 1}}]\n", "部品「平均断面」はありません"),
+    ("    計算: [{部品: 平均断面法, 値: {A1: 1, A2: 2}}]\n", "必要な値がありません: L"),
+    ("    計算: [{部品: 平均断面法, 値: {A1: 1, A2: 2, L: 3, X: 4}}]\n", "使わない値があります: X"),
+    ("    計算: [{部品: 延長, 式: L, 値: {L: 1}}]\n", "片方だけ"),
+    ("    断面表: [{測点: No.0, 追加距離: 0, 掘削: 1}, {測点: No.1, 追加距離: 20, 掘削: 2}]\n", "断面積列"),
+    ("    断面積列: 掘削\n    断面表: [{測点: No.0, 追加距離: 0, 掘削: 1}]\n", "2つ以上"),
+    ("    断面積列: 掘削\n    断面表: [{測点: No.0, 追加距離: 20, 掘削: 1}, {測点: No.1, 追加距離: 20, 掘削: 2}]\n", "増えていません"),
+    ("    断面積列: 掘削\n    断面表: [{測点: No.0, 追加距離: 0, 掘削: 1}, {測点: No.1, 追加距離: 20}]\n", "「掘削」がありません"),
+])
+def test_quantity_parts_errors(tmp_path, body, msg):
+    with pytest.raises(quantity.QuantityError, match=msg):
+        quantity.load(_q(tmp_path, body))
+
+
+def test_section_table_with_deduction(tmp_path):
+    y = _q(tmp_path, "    丸め: 2\n    断面積列: 掘削\n    断面表:\n"
+                     "      - {測点: No.0, 追加距離: 0, 掘削: 10}\n      - {測点: No.0+15, 追加距離: 15, 掘削: 20}\n"
+                     "    計算: [{名称: 既設, 部品: 直方体, 値: {B: 1, H: 1, L: 2}, 控除: true}]\n")
+    item = quantity.load(y)[1][0]
+    assert [r.rounded for r in item.rows] == [Decimal("225.00"), Decimal("-2.00")]
+    assert item.total == Decimal("223.00")
+
+
+def test_quantity_requires_basis(tmp_path):
+    y = tmp_path / "q.yaml"
+    y.write_text("工種一覧:\n  - {工種: 土工, 種別: 掘削, 単位: m3, 計算: [{式: '1'}]}\n", encoding="utf-8")
+    with pytest.raises(quantity.QuantityError, match="根拠"):
+        quantity.load(y)
+
+
+# ---- 橋梁点検（道路橋定期点検要領 令和6年3月） ----
+
+def test_bridge_sample(sample):
+    out, insp = bridge.run(sample("bridge"))
+    assert insp.soundness_draft == "III"
+    ref = insp.bridge_evaluation_draft()
+    assert ref == {"活荷重": "B", "地震": "B", "豪雨・出水": "A", "その他": None}
+    text = "\n".join(insp.warnings)
+    assert "前回から進行しています" in text
+    assert "写真が紐付いていません" in text
+    assert "技術者が記入" in text
+    wb = load_workbook(out)
+    assert {"様式1", "様式2", "様式3", "確認事項"} <= set(wb.sheetnames)
+    # 区分の確定欄は技術者が記入するまで空欄
+    rows = list(wb["様式1"].iter_rows(values_only=True))
+    final = next(r for r in rows if r[0] == "確定（技術者記入）")
+    assert final[1] in (None, "")
+    events = {r[0]: r[1] for r in wb["様式3"].iter_rows(values_only=True) if r[0] in bridge.SPECIFIC_EVENTS}
+    assert events["防食機能の低下"] == "有"
+
+
+def _write(tmp_path, text):
+    y = tmp_path / "i.yaml"
+    y.write_text(text, encoding="utf-8")
+    return y
+
+
+def test_bridge_rejects_bad_values(tmp_path):
+    y = _write(tmp_path, "橋梁: {橋梁名: X}\n構成要素:\n  - {構成要素: 上部構造, 技術的な評価（案）: {活荷重: D}}\n")
+    with pytest.raises(bridge.BridgeError, match="A / B / C"):
+        bridge.load(y)
+    y = _write(tmp_path, "橋梁: {橋梁名: X}\n構成要素:\n  - {構成要素: 主桁}\n")
+    with pytest.raises(bridge.BridgeError, match="構成要素は"):
+        bridge.load(y)
+    assert bridge.normalize_soundness("Ⅲ") == "III"
+    assert bridge.normalize_eval("Ｂ") == "B"
+    with pytest.raises(bridge.BridgeError):
+        bridge.normalize_soundness("V")
+
+
+def test_bridge_consistency_warnings(tmp_path):
+    y = _write(tmp_path, """橋梁: {橋梁名: X}
+構成要素:
+  - 構成要素: 上部構造
+    技術的な評価（案）: {活荷重: C}
+    評価の根拠（案）: 主桁の破断
+    状態の記録: [{部材番号: Mg01, 写真: [P1.jpg]}]
+  - 構成要素: その他（伸縮装置）
+    技術的な評価（案）: {地震: B}
+    評価の根拠（案）: x
+    状態の記録: [{部材番号: Ej01, 写真: [P2.jpg]}]
+健全性の診断の区分（案）: II
+区分の理由（案）: x
+""")
+    text = "\n".join(bridge.load(y).warnings)
+    assert "C（上部構造）がありますが、区分（案）が II" in text
+    assert "伸縮装置は「活荷重」" in text
+    assert "構成要素「下部構造」の記録がありません" in text
+    assert "特定事象「疲労」の有無が未記入" in text
+
+
+def test_bridge_iv_warns_first(tmp_path):
+    y = _write(tmp_path, "橋梁: {橋梁名: X}\n健全性の診断の区分（案）: IV\n区分の理由（案）: 支承破断\n措置の方針（案）: 通行止め検討\n")
+    insp = bridge.load(y)
+    assert "緊急措置段階" in insp.warnings[0]
+
+
+def _mlit_cells(path, sheet, refs):
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ws = load_workbook(path)[sheet]
+    return {r: ws[r].value for r in refs}
+
+
+def test_bridge_mlit_draft_has_no_ai_judgement(sample):
+    """国交省様式：AIの案（区分 III・評価 B など）は差し込まず、諸元・写真番号・特定事象だけを入れる。"""
+    import zipfile
+    p = sample("bridge")
+    out, insp = bridge.run(p)
+    m = insp.mlit
+    assert m.path.name == "点検記録様式_サンプル橋.xlsx" and not m.final
+    s1 = _mlit_cells(m.path, "様式-1", ["A6", "S14", "O14", "AA15", "AJ15", "AR15", "Y18", "A14", "H24", "S24", "N25", "Y25"])
+    assert s1["A6"] == "サンプル橋" and s1["S14"] == 24.5 and s1["O14"] == 1978
+    assert s1["AA15"].startswith("121-") and s1["AJ15"] == "11-重力式橋台" and s1["AR15"] == "0-直接基礎"
+    assert s1["Y18"] == "令和8年10月15日"
+    assert s1["A14"] is None and s1["H24"] is None and s1["S24"] is None   # 未確定は空欄
+    assert s1["N25"] == "1,2,3" and s1["Y25"] == "1,2"
+    s2 = _mlit_cells(m.path, "様式-2", ["G7", "D8", "M8", "K24", "C25", "J6"])
+    assert s2["G7"] == "上部構造" and s2["D8"] == "1-活荷重" and s2["M8"] is None and s2["K24"] == "Mg0101"
+    assert "腐食" in s2["C25"]
+    s3 = _mlit_cells(m.path, "様式-3", ["W10", "W14", "W12", "AA10", "AI14", "K21"])
+    assert s3["W10"] == "有" and s3["W14"] == "有" and s3["W12"] == "－"   # 様式の「－」は上書きしない
+    assert s3["AA10"] == "－" and "近接目視" in s3["AI14"] and "【上部構造】" in s3["K21"]
+    assert "未確定" in m.warnings[0]
+    # 様式の保護・プルダウン・画像はそのまま、印刷ヘッダーに下書き表示
+    with zipfile.ZipFile(m.path) as z, zipfile.ZipFile(bridge_mlit.TEMPLATE) as t:
+        assert set(t.namelist()) <= set(z.namelist())
+        x = z.read("xl/worksheets/sheet2.xml").decode()
+        assert "<sheetProtection" in x and "【下書き】" in x
+        assert x.count("<x14:dataValidation ") == t.read("xl/worksheets/sheet2.xml").decode().count("<x14:dataValidation ")
+    wb = load_workbook(out)
+    assert "国交省様式への差し込み" in wb.sheetnames
+    photos = [r for r in wb["国交省様式への差し込み"].iter_rows(values_only=True) if r[1] == "写真01"]
+    assert photos and photos[0][2] == "P001.jpg" and photos[0][6] == "貼付済"
+    assert m.pictures == 6   # 全景写真＋状況写真5枚
+
+
+def test_bridge_mlit_pictures(sample):
+    """写真を様式の枠に貼る：オブジェクト名・JPEG・回転の補正・見つからない写真・photos/ の外は読まない。"""
+    import re
+    import zipfile
+    from PIL import Image
+    p = sample("bridge")
+    # 縦向きに撮った写真（回転情報 6 = 90度）を入れる
+    im = Image.new("RGB", (400, 300), (200, 0, 0))
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    im.save(p / "photos" / "P010.jpg", "JPEG", exif=exif)
+    (p / "photos" / "P020.jpg").unlink()
+    y = p / "bridge" / "inspection.yaml"
+    y.write_text(y.read_text(encoding="utf-8").replace("P030.jpg", "../ledger.json"), encoding="utf-8")
+    _, insp = bridge.run(p)
+    m = insp.mlit
+    assert m.pictures == 4
+    text = "\n".join(m.warnings)
+    assert "P020.jpg" in text and "../ledger.json" in text
+    with zipfile.ZipFile(m.path) as z:
+        ct = z.read("[Content_Types].xml").decode()
+        assert 'Extension="jpeg"' in ct and "kenkon_drawing" in ct
+        d2 = z.read("xl/drawings/kenkon_drawing2.xml").decode()
+        names = re.findall(r'name="([^"]+)"', d2)
+        assert names == ["写真01", "写真02", "写真03"]
+        assert "kenkon_drawing2.xml" in z.read("xl/worksheets/_rels/sheet3.xml.rels").decode()
+        s3 = z.read("xl/worksheets/sheet3.xml").decode()
+        assert '<drawing r:id="rIdKenkon2"/><extLst>' in s3 or s3.endswith('<drawing r:id="rIdKenkon2"/></worksheet>')
+        assert re.findall(r'name="([^"]+)"', z.read("xl/drawings/kenkon_drawing1.xml").decode()) == ["全景写真"]
+        # 回転が直って縦長（300x400）になっている
+        third = [n for n in z.namelist() if n.startswith("xl/media/kenkon_2_03")][0]
+        from io import BytesIO
+        assert Image.open(BytesIO(z.read(third))).size == (300, 400)
+    s2 = _mlit_cells(m.path, "様式-2", ["C10", "R10", "C29"])
+    assert s2["C10"] is None and s2["R10"] is None and s2["C29"] is None
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        assert load_workbook(m.path)  # Excel として開ける
+
+
+def test_bridge_mlit_uses_engineer_values(sample):
+    import yaml
+    p = sample("bridge")
+    y = p / "bridge" / "inspection.yaml"
+    d = yaml.safe_load(y.read_text(encoding="utf-8"))
+    with pytest.raises(bridge.BridgeError, match="区分が確定していない"):
+        bridge.run(p, final=True)
+    d["診断（技術者記入）"] = {"技術的な評価": {"橋（全体として）": "活荷重B 地震B 豪雨・出水A", "上部構造": "活荷重B 地震Ｂ 豪雨･出水A",
+                                              "その他（伸縮装置）": {"活荷重": "B", "地震": "－"}},
+                             "健全性の診断の区分": "III", "確定者": "技術 太郎", "確定日": "2026-11-01"}
+    y.write_text(yaml.safe_dump(d, allow_unicode=True), encoding="utf-8")
+    _, insp = bridge.run(p, final=True)
+    s1 = _mlit_cells(insp.mlit.path, "様式-1", ["A14", "H22", "S24", "AD24", "H32", "S32", "H26"])
+    assert s1 == {"A14": "Ⅲ", "H22": "B", "S24": "B", "AD24": "A", "H32": "B", "S32": "－", "H26": None}
+    assert _mlit_cells(insp.mlit.path, "様式-2", ["M8"])["M8"] == "B"
+    import zipfile
+    with zipfile.ZipFile(insp.mlit.path) as z:
+        assert "【下書き】" not in z.read("xl/worksheets/sheet2.xml").decode()
+    assert any("未記入の構成要素" in w and "下部構造" in w for w in insp.mlit.warnings)
+
+
+def test_bridge_mlit_helpers():
+    assert bridge_mlit.parse_confirmed_eval("活荷重B 地震:C 豪雨・出水 A その他－") == \
+        {"活荷重": "B", "地震": "C", "豪雨・出水": "A", "その他": "－"}
+    with pytest.raises(bridge.BridgeError):
+        bridge_mlit.parse_confirmed_eval("よい")
+    with pytest.raises(bridge.BridgeError):
+        bridge_mlit.parse_confirmed_eval({"活荷重": "D"})
+    types = bridge_mlit.structure_types()
+    assert bridge_mlit.match_type(121, types["上部構造形式"]).startswith("121-")
+    assert bridge_mlit.match_type("重力式橋台", types["下部構造形式"]) == "11-重力式橋台"
+    assert bridge_mlit.match_type("なにか", types["下部構造形式"]) is None
+
+
+def test_bridge_mlit_photo_limit(tmp_path):
+    recs = "\n".join(f"      - {{部材番号: M{i}, 想定する状況: [活荷重], 写真: [P{i}.jpg]}}" for i in range(22))
+    (tmp_path / "bridge").mkdir()
+    (tmp_path / "bridge" / "inspection.yaml").write_text(
+        f"橋梁: {{橋梁名: X}}\n構成要素:\n  - 構成要素: 上部構造\n    状態の記録:\n{recs}\n", encoding="utf-8")
+    _, insp = bridge.run(tmp_path)
+    assert len(insp.mlit.photos) == 22
+    assert any("20 枚まで" in w for w in insp.mlit.warnings)
+    s2 = _mlit_cells(insp.mlit.path, "様式-2", ["Z195", "K24"])
+    assert s2 == {"Z195": "M19", "K24": "M0"}
+
+
+# ---- 環境調査 ----
+
+def test_normalize_name():
+    assert env.normalize_name("おいかわ") == "オイカワ"
+    assert env.normalize_name("カワ ムツ") == "カワムツ"
+    assert env.normalize_name("ｵｲｶﾜ") == "オイカワ"
+    assert env.normalize_name("ヤマメ", {"ヤマメ": "サクラマス"}) == "サクラマス"
+
+
+def test_env_sample(sample):
+    p = sample("env")
+    out, n_species, n_important, has_rl = env.run(p, p / "redlist_sample.csv")
+    assert (n_species, n_important, has_rl) == (4, 1, True)
+    wb = load_workbook(out)
+    names = [r[2] for r in wb["確認種リスト"].iter_rows(min_row=2, values_only=True)]
+    assert names.count("オイカワ") == 1 and "カワムツ" in names
+    # 標準の重要種リスト（栃木県版レッドリスト2023）ではホトケドジョウが重要種
+    out, n_species, n_important, has_rl = env.run(p)
+    assert (n_important, has_rl) == (1, True)
+    rows = list(load_workbook(out)["重要種一覧"].iter_rows(values_only=True))
+    hit = next(r for r in rows if r[2] == "ホトケドジョウ")
+    assert hit[4] == "絶滅危惧ⅠB類" and hit[5] == "絶滅危惧Ⅱ類"
+    assert any(str(r[0]).startswith("照合に使ったリスト") for r in rows)
+
+
+def test_redlist_import(tmp_path):
+    from openpyxl import Workbook
+    from kenkon import redlist
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "魚類"
+    ws.append(["魚類"])
+    ws.append(["№", "科和名", "種和名", "学名", "栃木県カテゴリー", None, "環境省\n2020", "旧", None])
+    ws.append([None, None, None, None, 2023, "選定理由", None, 2011, 2018])
+    ws.append([1, "ドジョウ", "ホトケドジョウ", "Lefua echigonia", "Ⅱ類", "3", "ⅠB類", "Ⅱ類", "Ⅱ類"])
+    ws.append([2, "ヤツメウナギ", "スナヤツメ種群\n\u3000スナヤツメ北方種", "Lethenteron sp.\n\u3000Lethenteron sp. N", "Ⅱ類", "3", "Ⅱ類", "", ""])
+    ws.append([3, "トゲウオ", "イトヨ\n（福島県以南の太平洋系淡水型イトヨ）", "G. a.", "Ⅰ類", "3", "個体群", "", ""])
+    ws.append([4, "コイ", "サンプルブナ", "Sample", "要注目", "3", "－", "", ""])
+    ws.append(["※注記"])
+    src = tmp_path / "魚類.xlsx"
+    wb.save(src)
+    out = tmp_path / "redlist.csv"
+    # 手で書いた「その他」は取り込み直しても残る
+    out.write_text("和名,学名,環境省RL,栃木県RDB,その他\nホトケドジョウ,,,,天然記念物（例）\n", encoding="utf-8")
+    path, n, notes = redlist.run(src, out)
+    rl = env.load_redlist(path)
+    assert n == 6 and set(rl) == {"ホトケドジョウ", "スナヤツメ種群", "スナヤツメ北方種", "スナヤツメ", "イトヨ", "サンプルブナ"}
+    assert rl["ホトケドジョウ"]["環境省RL"] == "絶滅危惧ⅠB類" and rl["ホトケドジョウ"]["その他"] == "天然記念物（例）"
+    assert rl["スナヤツメ北方種"]["学名"] == "Lethenteron sp. N" and "種群" in rl["スナヤツメ北方種"]["備考"]
+    assert rl["イトヨ"]["環境省RL"] == "絶滅のおそれのある地域個体群" and "福島県以南" in rl["イトヨ"]["備考"]
+    assert rl["サンプルブナ"]["環境省RL"] == "" and rl["サンプルブナ"]["栃木県RDB"] == "要注目"
+    assert (tmp_path / "redlist_出典.md").exists()
+    with pytest.raises(redlist.RedlistError):
+        redlist.run(tmp_path / "none", out)
+
+
+# ---- Word出力と照査チェック ----
+
+def test_markdown_to_docx(tmp_path, sample):
+    led = ledger.load(sample("design"))
+    md = "# 見出し\n\n本文の**太字**です。\n\n- 箇条書き\n\n| 項目 | 内容 |\n|---|---|\n| 業務名 | テスト |\n"
+    out = markdown_to_docx(md, tmp_path / "t.docx", ledger=led, title="業務計画書")
+    text = docx_text(out)
+    assert "業務計画書" in text and "本文の太字です。" in text and "・箇条書き" in text
+    assert "業務名 | テスト" in text
+    assert wareki_month(date(2026, 12, 1)) == "令和8年12月"
+    assert wareki_month(date(2019, 5, 1)) == "令和元年5月"
+
+
+def test_find_dates():
+    assert check.find_dates("令和8年6月1日〜令和元年5月1日") == [date(2026, 6, 1), date(2019, 5, 1)]
+    assert check.find_dates("着手 2026-06-01") == [date(2026, 6, 1)]
+
+
+def test_check_finds_mismatches(sample):
+    p = sample("design")
+    (p / "drafts" / "誤り.md").write_text(
+        "業務名：町道サンプル線道路設計業務\n"
+        "履行期間：令和8年6月1日〜令和9年3月31日\n"
+        "道路詳細設計 1.0km を行う。\n"
+        "打ち合わせは3回行う。\n"
+        "掘削 518 m3、盛土 20 m³\n",
+        encoding="utf-8")
+    _, issues, findings = check.run(p)
+    msgs = [f.message for f in findings if f.file == "drafts/誤り.md"]
+    joined = "\n".join(msgs)
+    assert "業務名が業務台帳と異なります" in joined
+    assert "履行期間" in joined and "2027-03-31" in joined
+    assert "「道路詳細設計」の数量が業務台帳と異なります" in joined
+    assert "「打ち合わせ」→「打合せ」" in joined
+    assert "混在" in joined
+    # 正しいサンプルの計画書には不一致の指摘が出ない
+    ok = [f for f in findings if f.file == "drafts/業務計画書.md" and f.kind == "台帳との不一致"]
+    assert ok == []
+
+
+# ---- 照査チェックリスト ----
+
+def _checklist(p):
+    ws = load_workbook(p / "output" / "照査チェックリスト.xlsx")["照査チェックリスト"]
+    rows = {}
+    for row in ws.iter_rows(min_row=9, values_only=True):
+        if row[0] is None:
+            break
+        rows[row[2]] = row
+    return ws, rows
+
+
+def test_checklist_design(sample):
+    p = sample("design")
+    check.run(p)
+    ws, rows = _checklist(p)
+    assert "照査 花子" in [c.value for c in ws[3] + ws[4] + ws[5] + ws[6]]
+    assert rows["業務計画書の記載事項"][5].startswith("指摘あり")
+    assert "業務組織計画" in rows["業務計画書の記載事項"][6]
+    assert rows["数量計算の根拠"][5] == "指摘なし"
+    assert rows["未確定の箇所"][5] == "指摘あり（1件）"
+    assert rows["赤黄チェック"][5] == "（目視で確認）"
+    assert rows["赤黄チェック"][7] in (None, "")  # 照査結果は照査技術者が記入する
+    assert "点検調書 様式1〜3" not in rows  # 橋梁点検の項目は出ない
+    assert ws.data_validations.dataValidation[0].formula1 == '"○,×,－"'
+
+
+def test_checklist_quantity_in_documents(sample):
+    p = sample("design")
+    (p / "drafts" / "報告書.md").write_text("掘削は 500 m3 とする。\n盛土 20 m3\n", encoding="utf-8")
+    check.run(p)
+    _, rows = _checklist(p)
+    row = rows["報告書と数量計算書の数量"]
+    assert row[5] == "指摘あり（1件）" and "数量計算書 土工.yaml: 518m3" in row[6]
+    (p / "drafts" / "報告書.md").write_text("掘削は 518 m3 とする。\n", encoding="utf-8")
+    check.run(p)
+    assert _checklist(p)[1]["報告書と数量計算書の数量"][5] == "指摘なし"
+
+
+def test_checklist_extra_items_and_bad_key(sample):
+    p = sample("design")
+    extra = p / "drafts" / "照査項目_追加.yaml"
+    extra.write_text("- {段階: 3 細部条件, 項目: 排水計算, 確認内容: 特記仕様書の降雨強度式を使っているか, 根拠: 特記仕様書 p.3}\n"
+                     "- {段階: 3 細部条件, 区分: [橋梁点検], 項目: 対象外, 確認内容: x}\n", encoding="utf-8")
+    check.run(p)
+    _, rows = _checklist(p)
+    assert "排水計算（業務固有）" in rows and "対象外" not in rows
+    extra.write_text("- {段階: 1, 項目: x, 確認内容: y, 自動: 存在しない}\n", encoding="utf-8")
+    from kenkon import checklist
+    with pytest.raises(checklist.ChecklistError, match="存在しない"):
+        check.run(p)
+    extra.write_text("- 段階: 1\n  項目: x\n 確認内容: y\n", encoding="utf-8")
+    with pytest.raises(checklist.ChecklistError, match="書き方に誤り"):
+        check.run(p)
+
+
+def test_checklist_bridge_final_by_engineer(sample):
+    p = sample("bridge")
+    check.run(p)
+    _, rows = _checklist(p)
+    assert rows["診断の確定"][5] == "指摘あり（1件）"
+    assert rows["前回点検との比較"][5].startswith("指摘あり")
+    y = p / "bridge" / "inspection.yaml"
+    text = y.read_text(encoding="utf-8").replace("健全性の診断の区分: null", "健全性の診断の区分: III")
+    text = text.replace('確定者: ""', "確定者: 点検 太郎").replace('確定日: ""', "確定日: 2026-11-30")
+    y.write_text(text, encoding="utf-8")
+    check.run(p)
+    _, rows = _checklist(p)
+    assert rows["診断の確定"][5] == "指摘なし" and "点検 太郎" in rows["診断の確定"][6]
+
+
+def test_checklist_env(sample):
+    p = sample("env")
+    check.run(p)
+    _, rows = _checklist(p)
+    assert rows["重要種の照合"][5] == "指摘なし" and "栃木県版レッドリスト" in rows["重要種の照合"][6]
+    assert rows["調査の実施時期"][5] == "参考" and "春季" in rows["調査の実施時期"][6]
+    assert "赤黄チェック" not in rows
+
+
+# ---- 発注者指定の様式への差し込み ----
+
+TOCHIGI_FORM = Path(__file__).resolve().parent.parent / "standards" / "tochigi" / "様式" / "打合せ簿.yaml"
+
+MEETING = """# 打合せ記録簿
+
+発議年月日：令和8年6月10日
+発議事項：協議
+打合年月日：令和8年6月12日
+打合場所：〔発注者〕会議室
+出席者（発注者）：監督 一郎
+出席者（受注者）：〔主任技術者〕
+路線・河川名：[要確認]
+
+## 内容
+
+| No. | 協議事項 | 回答 |
+|---|---|---|
+| 1 | 擁壁の基礎形式 | 直接基礎で検討します。 |
+
+## 要確認事項
+- なし
+"""
+
+
+def test_form_tochigi_meeting(sample):
+    from kenkon import forms
+    p = sample("design")
+    (p / "drafts" / "打合せ記録簿_第1回.md").write_text(MEETING, encoding="utf-8")
+    res = forms.fill(p, TOCHIGI_FORM, p / "drafts" / "打合せ記録簿_第1回.md")
+    assert res.out.name == "打合せ簿_打合せ記録簿_第1回.xlsx"
+    wb = load_workbook(res.out)
+    ws = wb["工事打合簿"]
+    assert ws["F16"].value == "町道サンプル線道路詳細設計業務委託" and ws["D16"].value == "R8-サンプル-001"
+    assert ws["D18"].value == "　自　令和8年6月1日" and ws["D19"].value == "　至　令和9年2月26日"
+    assert "■ 請負者" in ws["D11"].value and "□ 発注者" in ws["D11"].value
+    assert "■ 協議" in ws["D13"].value and "□ 指示" in ws["D13"].value
+    assert ws["F14"].value == "架空県架空土木事務所会議室"  # 伏せ字は台帳の値に戻す
+    assert ws["J15"].value == "主任 太郎"
+    assert ws["C21"].value == "No.　協議事項　回答"
+    assert ws["A22"].value.startswith("1　擁壁の基礎形式")  # 結合セルは左上に書く
+    assert ws["A23"].value is None  # 「要確認事項」の見出しの後は入れない
+    assert ws.oddHeader.center.text.startswith("【下書き】") and "差し込みの記録" in wb.sheetnames
+    assert any("D17" in w and "未確定" in w for w in res.warnings)
+    res = forms.fill(p, TOCHIGI_FORM, p / "drafts" / "打合せ記録簿_第1回.md", final=True)
+    wb = load_workbook(res.out)
+    assert "差し込みの記録" not in wb.sheetnames and not wb["工事打合簿"].oddHeader.center.text
+
+
+def test_form_project_definition(sample, tmp_path):
+    from openpyxl import Workbook
+    from kenkon import forms
+    p = sample("design")
+    (p / "forms").mkdir()
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "総括"
+    ws.merge_cells("B2:D2")
+    ws["A5"] = "□ 当初　□ 変更"
+    wb.save(p / "forms" / "数量総括.xlsx")
+    (p / "forms" / "数量総括.yaml").write_text(
+        "名称: 数量総括（発注者様式）\n様式: 数量総括.xlsx\nシート: 総括\n区分: [設計]\n"
+        "差し込み:\n  C2: {台帳: 業務名}\n  B3: {数量: 掘削}\n  C3: {数量: 土工.yaml/盛土, 単位: true}\n"
+        "  B4: {台帳: 履行期間.着手, 和暦: false}\n  A5: {チェック: [当初]}\n  B6: {数量: 表層}\n"
+        "  B7: {下書き本文: 内容, 範囲: B7:B8}\n", encoding="utf-8")
+    keys = [k for k, d, e in forms.available(p, "設計")]
+    assert "業務:forms/数量総括.yaml" in keys
+    md = p / "drafts" / "m.md"
+    md.write_text("## 内容\n1行目\n2行目\n3行目\n", encoding="utf-8")
+    res = forms.fill(p, forms.resolve(p, "業務:forms/数量総括.yaml"), md)
+    ws = load_workbook(res.out)["総括"]
+    assert ws["B2"].value == "町道サンプル線道路詳細設計業務委託"  # 結合セルの中を指定しても左上に入る
+    assert ws["B3"].value == 518 and ws["C3"].value == "20m3"
+    assert ws["B4"].value == "2026-06-01" and ws["A5"].value == "■ 当初　□ 変更"
+    assert ws["B6"].value == 283
+    assert ws["B7"].value == "1行目" and ws["B8"].value == "2行目"
+    assert any("入りきりません" in w for w in res.warnings)
+    assert forms.available(p, "橋梁点検") and "業務:forms/数量総括.yaml" not in [k for k, d, e in forms.available(p, "橋梁点検")]
+
+
+@pytest.mark.parametrize("body, msg", [
+    ("名称: x\n様式: a.xls\n差し込み: {A1: {値: 1}}\n", "古い形式"),
+    ("名称: x\n様式: a.xlsx\n差し込み: {ZZ: {値: 1}}\n", "セル番地"),
+    ("名称: x\n様式: a.xlsx\n差し込み: {A1: {なにか: 1}}\n", "元のデータ"),
+    ("名称: x\n差し込み: {A1: {値: 1}}\n", "「様式」がありません"),
+    ("名称: x\n様式: a.xlsx\n差し込み: {A1: {値: 1}\n", "書き方に誤り"),
+    ("名称: x\n様式: ../other/input/a.xlsx\n差し込み: {A1: {値: 1}}\n", "同じフォルダ"),
+])
+def test_form_definition_errors(tmp_path, body, msg):
+    from kenkon import forms
+    y = tmp_path / "f.yaml"
+    y.write_text(body, encoding="utf-8")
+    with pytest.raises(forms.FormError, match=msg):
+        forms.load_def(y)

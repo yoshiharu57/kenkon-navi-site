@@ -1,0 +1,10 @@
+# 発注者の資料・成果品は守秘のためGitに入れない
+/projects/
+
+__pycache__/
+*.pyc
+.pytest_cache/
+~$*
+/samples/*/output/
+/samples/*/input/_text/
+/server-data/

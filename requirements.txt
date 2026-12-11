@@ -1,0 +1,14 @@
+openpyxl>=3.1
+defusedxml>=0.7  # アップロードされたExcelの不正なXMLへの対策（openpyxlが自動で使う）
+python-docx>=1.1
+pypdf>=4.0
+Pillow>=10.0  # 点検写真を国交省様式に貼る（向きの補正・縮小）
+PyYAML>=6.0
+pytest>=8.0
+# 社内サーバー（ブラウザ画面）用
+fastapi
+uvicorn
+jinja2
+python-multipart
+# テスト用
+httpx

@@ -1,0 +1,207 @@
+"""動いている社内サーバーに、ブラウザと同じ操作をして確かめる（CI の Windows での導入テスト用）。
+
+    python tests/e2e/server_smoke.py --url http://127.0.0.1:8080 --user admin
+    （パスワードは環境変数 KENKON_SMOKE_PASSWORD で渡す）
+
+確かめること：ログイン、業務の登録（橋梁点検・設計）、ファイルのアップロード、
+点検調書と国交省様式（写真の貼り付けを含む）、数量計算書、Word 化、整合チェック、ダウンロード（1件・ZIP）。
+テスト用の業務を作るので、本番のサーバーでは使わない。
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import os
+import re
+import sys
+import time
+import zipfile
+from pathlib import Path
+from urllib.parse import unquote
+
+import httpx
+
+ROOT = Path(__file__).resolve().parents[2]
+SAMPLE = ROOT / "samples" / "bridge"
+
+
+def step(msg: str) -> None:
+    print(f"- {msg}", flush=True)
+
+
+def csrf(c: httpx.Client, url: str = "/") -> str:
+    r = c.get(url)
+    r.raise_for_status()
+    return re.search(r'name="csrf" value="([0-9a-f]+)"', r.text).group(1)
+
+
+def message(r: httpx.Response) -> str:
+    """操作の結果（リダイレクト先の msg= / err=）を取り出す。"""
+    loc = unquote(r.headers.get("location", ""))
+    if "err=" in loc:
+        raise AssertionError(f"エラーになりました: {loc}")
+    return loc
+
+
+def new_project(c: httpx.Client, number: str, name: str, kind: str) -> str:
+    r = c.post("/projects", data={"csrf": csrf(c), "number": number, "name": name, "kind": kind})
+    assert r.status_code == 303, r.text[:300]
+    folder = unquote(r.headers["location"]).rsplit("/p/", 1)[-1].split("?")[0]
+    step(f"業務を登録: {folder}")
+    return folder
+
+
+def upload(c: httpx.Client, folder: str, area: str, paths: list[Path]) -> None:
+    files = [("files", (p.name, p.read_bytes())) for p in paths]
+    r = c.post(f"/p/{folder}/upload", data={"csrf": csrf(c, f"/p/{folder}"), "area": area}, files=files)
+    message(r)
+
+
+def run(c: httpx.Client, folder: str, action: str, **data) -> str:
+    r = c.post(f"/p/{folder}/run/{action}", data={"csrf": csrf(c, f"/p/{folder}"), **data})
+    msg = message(r)
+    step(f"{action}: {msg.split('msg=')[-1][:120]}")
+    return msg
+
+
+def download(c: httpx.Client, folder: str, rel: str) -> bytes:
+    r = c.get(f"/p/{folder}/file", params={"path": rel})
+    assert r.status_code == 200 and r.content[:2] == b"PK", f"{rel}: {r.status_code}"
+    return r.content
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--url", default="http://127.0.0.1:8080")
+    ap.add_argument("--user", default="admin")
+    ap.add_argument("--wait", type=int, default=90, help="サーバーの起動を待つ秒数")
+    a = ap.parse_args()
+    pw = os.environ.get("KENKON_SMOKE_PASSWORD")
+    if not pw:
+        print("環境変数 KENKON_SMOKE_PASSWORD にパスワードを入れてください", file=sys.stderr)
+        return 2
+
+    with httpx.Client(base_url=a.url, follow_redirects=False, timeout=60) as c:
+        for _ in range(a.wait // 3):
+            try:
+                if c.get("/healthz").status_code == 200:
+                    break
+            except httpx.HTTPError:
+                pass
+            time.sleep(3)
+        r = c.get("/healthz")
+        assert r.status_code == 200, r.text
+        step(f"healthz: {r.text.strip()}")
+
+        r = c.post("/login", data={"username": a.user, "password": pw})
+        assert r.status_code == 303 and r.headers["location"] == "/", f"ログインできません: {r.status_code}"
+        step("ログイン")
+
+        # 橋梁点検：点検調書と国交省様式（写真の貼り付けを含む）
+        b = new_project(c, "CI-001", "サンプル橋点検", "橋梁点検")
+        upload(c, b, "bridge", [SAMPLE / "bridge" / "inspection.yaml"])
+        upload(c, b, "photos", sorted((SAMPLE / "photos").glob("*.jpg")))
+        assert "国交省" in run(c, b, "bridge")
+        data = download(c, b, "output/点検記録様式_サンプル橋.xlsx")
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            drawings = [n for n in z.namelist() if n.startswith("xl/drawings/kenkon_drawing")]
+            media = [n for n in z.namelist() if n.startswith("xl/media/kenkon_")]
+        assert drawings and len(media) == 6, (drawings, media)
+        step(f"国交省様式：写真 {len(media)} 枚")
+        download(c, b, "output/点検調書_サンプル橋.xlsx")
+        assert "写真台帳.xlsx" in run(c, b, "photos")
+        with zipfile.ZipFile(io.BytesIO(download(c, b, "output/写真台帳.xlsx"))) as z:
+            pics = [n for n in z.namelist() if n.startswith("xl/media/")]
+        assert len(pics) == 6, pics
+        step(f"写真台帳：写真 {len(pics)} 枚")
+        run(c, b, "check")
+        # 照査：照査技術者が記入した照査チェックリストを「照査」に入れ、作り直しても記入が残ること、照査報告書
+        from openpyxl import load_workbook
+        wb = load_workbook(io.BytesIO(download(c, b, "output/照査チェックリスト.xlsx")))
+        ws = wb["照査チェックリスト"]
+        ws["H9"], ws["I9"] = "×", "CIの指摘"
+        filled = ROOT / "tests" / "e2e" / "照査済.xlsx"
+        wb.save(filled)
+        try:
+            upload(c, b, "review", [filled])
+        finally:
+            filled.unlink()
+        run(c, b, "check")
+        ws = load_workbook(io.BytesIO(download(c, b, "output/照査チェックリスト.xlsx")))["照査チェックリスト"]
+        assert ws["I9"].value == "CIの指摘", "照査技術者の記入が引き継がれていません"
+        assert "×1" in run(c, b, "review")
+        with zipfile.ZipFile(io.BytesIO(download(c, b, "output/照査報告書.docx"))) as z:
+            assert "CIの指摘" in z.read("word/document.xml").decode("utf-8")
+        step("照査報告書：記入の引き継ぎと集計")
+        assert "ひな形" in run(c, b, "delivery") and "ZIP は作っていません" in run(c, b, "delivery")  # 下書きが残っている
+        download(c, b, "output/成果品一覧.xlsx")
+
+        # 設計：数量計算書（ひな形の数量計算データ）と Word 化
+        d = new_project(c, "CI-002", "町道サンプル線道路設計", "設計")
+        run(c, d, "quantity")
+        # 業務工程表：台帳の履行期間・業務内容・打合せからひな形を作る
+        r = c.post(f"/p/{d}/ledger", data={
+            "csrf": csrf(c, f"/p/{d}/ledger"), "業務番号": "CI-002", "業務名": "町道サンプル線道路設計", "業務区分": "設計",
+            "着手": "2026-06-01", "完了": "2027-02-26", "業務内容": "道路詳細設計, 0.8, km", "打合せ回数": "3",
+            "打合せ時期": "着手時, 中間, 成果品納入時"})
+        assert r.status_code == 303, r.status_code
+        assert "ひな形" in run(c, d, "schedule")
+        download(c, d, "output/業務工程表.xlsx")
+        draft = ROOT / "tests" / "e2e" / "_下書き.md"
+        draft.write_text("# 業務計画書\n\n本業務は {{業務名}} である。\n\n## 3 業務工程\n\n〔業務工程表〕\n\n### 照査計画\n\n〔照査計画〕\n",
+                         encoding="utf-8")
+        try:
+            upload(c, d, "drafts", [draft])
+        finally:
+            draft.unlink()
+        run(c, d, "docx", path="drafts/_下書き.md", title="業務計画書")
+        with zipfile.ZipFile(io.BytesIO(download(c, d, "output/業務計画書.docx"))) as z:
+            body = z.read("word/document.xml").decode("utf-8")
+        assert "道路詳細設計" in body and "〔業務工程表〕" not in body, "工程表が Word に入っていません"
+        assert "〔照査計画〕" not in body and "照査技術者" in body, "照査計画が Word に入っていません"
+        step("業務計画書：工程表を差し込み")
+        minutes = ROOT / "tests" / "e2e" / "打合せ記録簿_第1回.md"
+        minutes.write_text("# 打合せ記録簿\n打合年月日：令和8年6月3日\n\n## 内容\n\n| No. | 区分 | 協議・指示事項 | 回答 |\n"
+                           "|---|---|---|---|\n| 1 | 指示 | 起点側の取付位置は現道に合わせること | 承知しました |\n", encoding="utf-8")
+        try:
+            upload(c, d, "drafts", [minutes])
+        finally:
+            minutes.unlink()
+        assert "未処理 1件" in run(c, d, "meetings")
+        ch = [ROOT / "tests" / "e2e" / n for n in ("報告書_第1章.md", "報告書_第2章_設計条件.md")]
+        ch[0].write_text("# 第1章 業務概要\n\n本業務は 〔業務名〕 である。\n", encoding="utf-8")
+        ch[1].write_text("# 第2章 設計条件\n\n## 2.1 道路規格\n\n第3種第4級（案）とする。\n", encoding="utf-8")
+        try:
+            upload(c, d, "drafts", ch)
+        finally:
+            for f in ch:
+                f.unlink()
+        assert "2章" in run(c, d, "report")
+        r = c.post(f"/p/{d}/ledger", data={
+            "csrf": csrf(c, f"/p/{d}/ledger"), "業務番号": "CI-002", "業務名": "町道サンプル線道路設計", "業務区分": "設計",
+            "着手": "2026-06-01", "完了": "2027-02-26", "業務内容": "道路詳細設計, 0.8, km", "打合せ回数": "3",
+            "打合せ時期": "着手時, 中間, 成果品納入時", "貸与資料": "路線測量成果"})
+        assert r.status_code == 303, r.status_code
+        assert "記録なし 1件" in run(c, d, "loans")
+        download(c, d, "output/貸与資料管理簿.xlsx")
+        with zipfile.ZipFile(io.BytesIO(download(c, d, "output/報告書.docx"))) as z:
+            body = z.read("word/document.xml").decode("utf-8")
+        assert "TOC" in body and "町道サンプル線道路設計" in body, "報告書に目次・業務名が入っていません"
+        ws = load_workbook(io.BytesIO(download(c, d, "output/協議事項処理一覧.xlsx")))["協議事項処理一覧"]
+        assert ws["E5"].value.startswith("起点側"), ws["E5"].value
+        assert "電子納品_事前確認.xlsx" in run(c, d, "edelivery")
+        download(c, d, "output/電子納品_事前確認.xlsx")
+        page = c.get(f"/p/{d}").text
+        assert "進み具合" in page and "業務工程表.xlsx" in page, "業務の画面に進み具合が出ていません"
+        step("業務の進み具合を表示")
+
+        r = c.get(f"/p/{b}/zip")
+        assert r.status_code == 200 and r.content[:2] == b"PK"
+        step(f"ZIP ダウンロード: {len(r.content) // 1024} KB")
+    print("すべて OK")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

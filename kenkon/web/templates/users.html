@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>利用者管理</h1>
+<table class="list">
+<thead><tr><th>ログイン名</th><th>表示名</th><th>権限</th><th>状態</th><th>パスワード再設定</th><th>有効・無効</th></tr></thead>
+<tbody>
+{% for u, v in users.items() %}
+<tr>
+  <td>{{ u }}</td><td>{{ v.get('表示名') }}</td>
+  <td>{{ '管理者' if v.get('管理者') else '一般' }}</td>
+  <td>{{ '有効' if v.get('有効', True) else '無効' }}</td>
+  <td><form method="post" action="/admin/users/{{ u }}" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input name="password" type="password" minlength="10" placeholder="新しいパスワード" autocomplete="new-password" required>
+    <button>再設定</button></form></td>
+  <td><form method="post" action="/admin/users/{{ u }}" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if v.get('有効', True) %}<input type="hidden" name="active" value="0"><button class="secondary">無効にする</button>
+    {% else %}<input type="hidden" name="active" value="1"><button class="secondary">有効にする</button>{% endif %}
+  </form></td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+<p class="note">退職・異動した人は「無効にする」でログインできなくなります（操作記録を残すため削除はしない）。</p>
+
+<section class="card">
+  <h2>利用者を追加</h2>
+  <form method="post" action="/admin/users" class="grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>ログイン名（半角英数字）<input name="username" required pattern="[A-Za-z0-9._\-]{2,32}"></label>
+    <label>表示名<input name="display" placeholder="例：建設 太郎"></label>
+    <label>初期パスワード（10文字以上）<input name="password" type="password" minlength="10" autocomplete="new-password" required></label>
+    <label class="check"><input type="checkbox" name="admin" value="1"> 管理者にする</label>
+    <button class="span">追加</button>
+  </form>
+</section>
+{% endblock %}

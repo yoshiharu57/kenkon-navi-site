@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>操作記録（新しい順・最大1000件）</h1>
+<table class="list small">
+<thead><tr><th>日時</th><th>利用者</th><th>操作</th><th>業務</th><th>内容</th><th>接続元</th></tr></thead>
+<tbody>
+{% for r in rows %}
+<tr><td>{{ r['日時'] }}</td><td>{{ r['利用者'] }}</td><td>{{ r['操作'] }}</td><td>{{ r['業務'] }}</td><td>{{ r['内容'] }}</td><td>{{ r['接続元'] }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endblock %}

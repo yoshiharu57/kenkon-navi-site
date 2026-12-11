@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>数量計算の部品</h1>
+<p>数量計算データ（quantities/*.yaml）の計算行に、「式」の代わりに「部品」と「値」を書くと、下の式で計算する。数量計算書の「計算式」欄には部品の式、「備考」欄には部品名が表示される。</p>
+<pre class="code">計算:
+  - 名称: No.0〜No.1
+    部品: 平均断面法
+    値: {A1: 12.50, A2: 14.30, L: 20}</pre>
+<p>土工は、横断図の断面積を「断面表」に並べると、区間ごとの平均断面法の行を自動で作る。</p>
+<pre class="code">  - 工種: 土工
+    種別: 掘削
+    単位: m3
+    丸め: 0
+    根拠: 図面No.12〜14 横断図
+    断面積列: 掘削
+    断面表:
+      - {測点: No.0, 追加距離: 0,  掘削: 12.50, 盛土: 0.80}
+      - {測点: No.1, 追加距離: 20, 掘削: 14.30, 盛土: 0.00}
+      - {測点: No.2, 追加距離: 40, 掘削: 10.85, 盛土: 1.20}</pre>
+<p class="note">盛土も同じ断面表を使う場合は、工種をもう1つ作り「断面積列: 盛土」とする。部品の式を追加・変更するときは、照査技術者の確認を受ける。</p>
+<table class="list">
+<thead><tr><th class="nowrap">区分</th><th class="nowrap">部品</th><th>式</th><th>値（記号）</th><th class="nowrap">単位</th><th>用途</th></tr></thead>
+<tbody>{% for p in parts %}<tr><td class="nowrap">{{ p.group }}</td><td class="nowrap"><b>{{ p.name }}</b></td><td><code>{{ p.expr }}</code></td><td>{% for k, v in p.values.items() %}{{ k }}：{{ v }}<br>{% endfor %}</td><td class="nowrap">{{ p.unit }}</td><td>{{ p.use }}</td></tr>{% endfor %}</tbody>
+</table>
+{% endblock %}

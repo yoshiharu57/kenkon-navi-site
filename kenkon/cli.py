@@ -1,0 +1,397 @@
+"""コマンドライン: python -m kenkon <コマンド> ...
+
+Claude Code（専門AI担当）からも、人が直接でも使える。
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from . import bridge, check, loans, meeting_items, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from .docx_writer import markdown_to_docx
+from .hikari import fill_tokens
+
+
+def _project(path: str) -> Path:
+    p = Path(path)
+    if not (p / ledger.LEDGER_FILE).exists():
+        sys.exit(f"業務フォルダではありません（ledger.json がない）: {p}")
+    return p
+
+
+def cmd_new(a):
+    target = project.create(a.number, a.name, a.type)
+    print(f"業務フォルダを作成しました: {target}")
+    print("次に、設計書・特記仕様書などを input/ に入れてください。")
+
+
+def cmd_extract(a):
+    p = _project(a.project)
+    results = pdftext.extract_dir(p / "input", p / "input" / "_text")
+    if not results:
+        print("input/ にPDFがありません。")
+    for dest, empty in results:
+        msg = f"  文字が取れないページ: {empty}（スキャン画像の可能性。目視で確認）" if empty else ""
+        print(f"抽出: {dest}{msg}")
+
+
+def cmd_ledger(a):
+    led = ledger.load(_project(a.project))
+    if not led.issues:
+        print("業務台帳: 指摘なし")
+    for i in led.issues:
+        print(i)
+    if any(i.level == "エラー" for i in led.issues):
+        sys.exit(1)
+
+
+def cmd_status(a):
+    p = _project(a.project)
+    led = ledger.load(p)
+    items = progress.steps(p, led)
+    print(f"{led.get('業務名') or p.name}（{led.get('業務区分') or '業務区分 未入力'}）の進み具合")
+    for s in items:
+        hint = f"　→ {s.button}" if s.status in (progress.CHECK, progress.TODO) and s.button else ""
+        print(f"  [{s.status}] {s.label}：{s.detail}{hint}")
+    print("  " + "／".join(f"{k} {v}" for k, v in progress.summary(items).items()))
+    dl = progress.deadlines(p, led)
+    if dl:
+        print("期限")
+        for d in dl:
+            print(f"  {d.day.isoformat()}　{d.label}：{d.text}" + (f"（{d.note}）" if d.note else ""))
+
+
+def cmd_docx(a):
+    p = _project(a.project)
+    src = Path(a.markdown)
+    if not src.is_absolute():
+        src = p / src
+    led = ledger.load(p)
+    title = a.title or src.stem
+    out = p / "output" / f"{title}.docx"
+    markdown_to_docx(review_plan.expand_all(fill_tokens(src.read_text(encoding="utf-8"), led), p), out, ledger=led, title=title, draft=not a.final)
+    print(f"Wordを出力しました: {out}" + ("" if a.final else "（下書き表示つき）"))
+
+
+def cmd_parts(a):
+    print(quantity_parts.describe())
+
+
+def cmd_quantity(a):
+    p = _project(a.project)
+    outs = quantity.run(p, draft=not a.final)
+    if not outs:
+        print("quantities/ に計算データ（*.yaml）がありません。")
+    for o in outs:
+        print(f"{'数量集計表' if o.name == quantity.SUMMARY_NAME else '数量計算書'}を出力しました: {o}")
+
+
+def cmd_bridge(a):
+    out, insp = bridge.run(_project(a.project), final=a.final)
+    print(f"点検調書（下書き）を出力しました: {out}")
+    for w in insp.warnings:
+        print(f"  確認: {w}")
+    m = insp.mlit
+    print(f"国交省の点検記録様式（様式1〜3）を出力しました{'' if m.final else '（下書き）'}: {m.path}")
+    print(f"  状況写真 {len(m.photos)}枚に写真番号を割り当て、photos/ の写真を {m.pictures}枚 貼りました"
+          "（対応は点検調書の「国交省様式への差し込み」シート）")
+    for w in m.warnings:
+        print(f"  様式の確認: {w}")
+
+
+def cmd_env(a):
+    out, n_species, n_important, has_rl = env.run(_project(a.project), Path(a.redlist) if a.redlist else None)
+    print(f"確認種リストを出力しました: {out}（{n_species}種、重要種 {n_important}種）")
+    if not has_rl:
+        print("  注意: 重要種リスト（standards/environment/redlist.csv）が未登録のため、照合していません。")
+
+
+def cmd_redlist(a):
+    out, n, notes = redlist.run(Path(a.source), Path(a.out) if a.out else redlist.REDLIST_FILE)
+    print(f"重要種リストを作成しました: {out}（{n}種）。出典は {out.with_name(redlist.SOURCE_FILE.name)}")
+    for w in notes:
+        print(f"  確認: {w}")
+
+
+def cmd_edelivery(a):
+    res = edelivery.run(_project(a.project))
+    if res.created:
+        print(f"電子納品の準備のひな形を作りました: {edelivery.FILE.as_posix()}（業務台帳・会社情報から。契約書を見て直す）")
+    print(f"電子納品の事前確認を出力しました: {res.path}（要修正 {len(res.errors)}件）")
+    for f in res.errors:
+        print(f"  要修正: {f.area} {f.target}: {f.message}")
+
+
+def cmd_delivery(a):
+    res = delivery.run(_project(a.project))
+    if res.created:
+        print(f"成果品の構成のひな形を作りました: {delivery.FILE.as_posix()}（業務台帳の成果品から。ファイルは名前で選んだ候補なので確かめて直す）")
+    print(f"成果品一覧を出力しました: {res.list_path}")
+    if res.zip_path:
+        print(f"成果品をまとめました: {res.zip_path}")
+    else:
+        print("ZIP は作っていません（次の指摘を直してから、もう一度実行してください）")
+        for t in res.problems:
+            print(f"  確認: {t}")
+
+
+def cmd_review(a):
+    res = review_report.run(_project(a.project), stage=a.stage, final=a.final)
+    c = res.counts
+    print(f"照査報告書を出力しました: {res.path}（{res.source.name} から。○{c['○']} ×{c['×']} －{c['－']} 未記入{c['未記入']}）"
+          + ("" if a.final else "（下書き表示つき）"))
+    for t in res.open_items:
+        print(f"  確認: 対応が未記入の指摘 {t}")
+    if res.blank_items:
+        print(f"  確認: 照査結果が未記入の項目 {len(res.blank_items)}件")
+
+
+def cmd_schedule(a):
+    res = schedule.run(_project(a.project), draft=not a.final)
+    if res.created:
+        print(f"工程データのひな形を作りました: {schedule.FILE.as_posix()}（業務台帳の業務内容・打合せから。日付は空欄）")
+    print(f"業務工程表を出力しました: {res.xlsx}、{res.md.name}（下書きの {schedule.TOKEN} はWordにするときこの表になる）")
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
+def cmd_report(a):
+    res = report.run(_project(a.project), title=a.title, final=a.final)
+    print(f"報告書を出力しました: {res.path}（{len(res.chapters)}章：" + "、".join(f"第{c.no}章" for c in res.chapters) + "）"
+          + ("" if a.final else "（下書き表示つき）"))
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
+def cmd_loans(a):
+    res = loans.run(_project(a.project), draft=not a.final)
+    print(f"貸与資料管理簿を出力しました: {res.path}（{len(res.loans)}件、返却・消去の記録なし {len(res.open_loans)}件）"
+          + ("" if a.final else "（下書き表示つき）"))
+    if res.added:
+        print(f"  管理簿（drafts/{loans.LIST_NAME}）に業務台帳の貸与資料 {res.added}件を追加しました。受領日・形態・保管場所を書いてください")
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
+def cmd_meetings(a):
+    res = meeting_items.run(_project(a.project), draft=not a.final)
+    print(f"協議・指示事項の処理一覧を出力しました: {res.path}（{len(res.items)}件、未処理 {len(res.open_items)}件）"
+          + ("" if a.final else "（下書き表示つき）"))
+    if res.added:
+        print(f"  一覧（drafts/{meeting_items.LIST_NAME}）に{res.added}件を追加しました。対応状況・対応内容は技術者が書いてください")
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
+def cmd_photos(a):
+    res = photobook.run(_project(a.project), draft=not a.final)
+    print(f"写真台帳を出力しました: {res.path}（{res.photos}枚）" + ("" if a.final else "（下書き表示つき）"))
+    if res.added:
+        print(f"  写真一覧（photos/{photobook.LIST_NAME}）に{len(res.added)}枚を追加しました。説明・撮影場所を確かめてください")
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
+def cmd_form(a):
+    p = _project(a.project)
+    kind = str(ledger.load(p).get("業務区分") or "")
+    defs = forms.available(p, kind)
+    if not a.definition:
+        print("使える様式（差し込み定義）:")
+        for key, d, err in defs:
+            print(f"  {key}　{d.name if d else '（読み込めません: ' + err + '）'}")
+        print("例: python -m kenkon form <業務フォルダ> " + (defs[0][0] if defs else "標準:standards/tochigi/様式/打合せ簿.yaml")
+              + " --draft drafts/打合せ記録簿.md")
+        return
+    path = Path(a.definition)
+    def_path = path if path.suffix == ".yaml" and path.exists() else forms.resolve(p, a.definition)
+    draft = (p / a.draft) if a.draft else None
+    if draft and not draft.is_file():
+        raise FileNotFoundError(f"下書きがありません: {a.draft}")
+    res = forms.fill(p, def_path, draft, final=a.final)
+    print(f"様式に差し込みました: {res.out}（{len(res.records)}箇所）" + ("" if a.final else "（下書き表示つき）"))
+    for w in res.warnings:
+        print(f"  確認: {w}")
+
+
+def cmd_check(a):
+    out, issues, findings = check.run(_project(a.project))
+    print(f"照査チェック結果を出力しました: {out}（台帳 {len(issues)}件、書類 {len(findings)}件）")
+    print(f"照査チェックリストを出力しました: {out.parent / '照査チェックリスト.xlsx'}（照査結果の欄は照査技術者が記入）")
+
+
+def _use_data_dir(a):
+    import os
+    if getattr(a, "data_dir", None):
+        os.environ["KENKON_DATA_DIR"] = a.data_dir
+
+
+def cmd_serve(a):
+    import os
+    import uvicorn
+    _use_data_dir(a)
+    if a.cert:
+        os.environ["KENKON_HTTPS"] = "1"  # ログインのクッキーをHTTPSだけで送る
+    from .web import store
+    print(f"建コンナビ サーバー: http://{a.host}:{a.port}/  データ: {store.data_dir()}")
+    if not store.load_users():
+        print("利用者が未登録です。先に python -m kenkon adduser <ログイン名> --admin を実行してください。")
+    uvicorn.run("kenkon.web.app:app", host=a.host, port=a.port, log_level="info",
+                ssl_certfile=a.cert, ssl_keyfile=a.key, proxy_headers=False,
+                log_config=_log_config(a.log_file) if a.log_file else uvicorn.config.LOGGING_CONFIG)
+
+
+def _log_config(path: str) -> dict:
+    """サーバーのログをファイルに残す（1ファイル5MB、5世代）。自動起動のタスクでは画面に出ないため。"""
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    fmt = {"format": "%(asctime)s %(levelname)s %(name)s %(message)s"}
+    handler = {"class": "logging.handlers.RotatingFileHandler", "filename": path, "maxBytes": 5 * 1024 * 1024,
+               "backupCount": 5, "encoding": "utf-8", "formatter": "plain"}
+    return {"version": 1, "disable_existing_loggers": False, "formatters": {"plain": fmt},
+            "handlers": {"file": handler},
+            "loggers": {n: {"handlers": ["file"], "level": "INFO", "propagate": False}
+                        for n in ("uvicorn", "uvicorn.error", "uvicorn.access")}}
+
+
+def cmd_adduser(a):
+    import getpass
+    _use_data_dir(a)
+    from .web import store
+    pw = getpass.getpass("パスワード（10文字以上）: ")
+    if pw != getpass.getpass("もう一度: "):
+        raise ValueError("パスワードが一致しません")
+    store.add_user(a.username, a.display or a.username, pw, admin=a.admin)
+    print(f"{a.username} を登録しました（{'管理者' if a.admin else '一般'}）。データ: {store.data_dir()}")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="kenkon", description="建設コンサルタント業務のAI補助ツール")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("new", help="業務フォルダを作る")
+    s.add_argument("number", help="業務番号")
+    s.add_argument("name", help="業務名")
+    s.add_argument("--type", required=True, choices=ledger.BUSINESS_TYPES, help="業務区分")
+    s.set_defaults(func=cmd_new)
+
+    s = sub.add_parser("extract", help="input/ のPDFからテキストを取り出す")
+    s.add_argument("project")
+    s.set_defaults(func=cmd_extract)
+
+    s = sub.add_parser("ledger", help="業務台帳を検証する")
+    s.add_argument("project")
+    s.set_defaults(func=cmd_ledger)
+
+    s = sub.add_parser("status", help="業務の進み具合（手順ごとの 済／要確認／未）を表示する")
+    s.add_argument("project")
+    s.set_defaults(func=cmd_status)
+
+    s = sub.add_parser("docx", help="Markdownの下書きをWordにする")
+    s.add_argument("project")
+    s.add_argument("markdown", help="drafts/ 内のMarkdownファイル")
+    s.add_argument("--title", help="書類名（表紙と出力ファイル名）")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_docx)
+
+    s = sub.add_parser("quantity", help="数量計算書を作る")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_quantity)
+
+    s = sub.add_parser("parts", help="数量計算の部品（よく使う計算式）の一覧を表示する")
+    s.set_defaults(func=cmd_parts)
+
+    s = sub.add_parser("bridge", help="橋梁点検調書（下書き）と国交省の点検記録様式（様式1〜3）を作る")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true",
+                   help="国交省様式の下書き表示を外す（健全性の診断の区分を技術者が確定した後、技術者の指示があるときだけ）")
+    s.set_defaults(func=cmd_bridge)
+
+    s = sub.add_parser("redlist", help="公表されたレッドリストの Excel から重要種リスト（redlist.csv）を作る")
+    s.add_argument("source", help="栃木県版レッドリスト（2023年版）の Excel、またはそれを入れたフォルダ")
+    s.add_argument("--out", help="出力先（省略時は standards/environment/redlist.csv）")
+    s.set_defaults(func=cmd_redlist)
+
+    s = sub.add_parser("env", help="確認種リスト・重要種一覧を作る")
+    s.add_argument("project")
+    s.add_argument("--redlist", help="重要種リストCSV（省略時は standards/environment/redlist.csv）")
+    s.set_defaults(func=cmd_env)
+
+    s = sub.add_parser("edelivery", help="電子納品の事前確認（栃木県 電子納品運用ガイドライン 第11版、設計業務等）")
+    s.add_argument("project")
+    s.set_defaults(func=cmd_edelivery)
+
+    s = sub.add_parser("delivery", help="成果品の構成（delivery/成果品.yaml）を確かめ、指摘がなければ成果品のZIPを作る")
+    s.add_argument("project")
+    s.set_defaults(func=cmd_delivery)
+
+    s = sub.add_parser("review", help="照査技術者が記入した照査チェックリストから照査報告書（Word）を作る")
+    s.add_argument("project")
+    s.add_argument("--stage", help="節目ごとの照査報告書にする段階（例: 2）。省略時は全段階（完了時）")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（照査技術者の確認後、未記入がないときだけ）")
+    s.set_defaults(func=cmd_review)
+
+    s = sub.add_parser("schedule", help="工程データ（schedule/工程表.yaml）から業務工程表を作る")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_schedule)
+
+    s = sub.add_parser("photos", help="photos/ の写真と写真一覧から写真台帳（Excel、A4に3枚）を作る")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_photos)
+
+    s = sub.add_parser("report", help="章ごとの下書き（drafts/報告書_第n章*.md）を順につなぎ、目次つきの報告書（Word）にする")
+    s.add_argument("project")
+    s.add_argument("--title", help="書名（省略時は業務台帳の成果品の「…報告書」、なければ「報告書」）")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ。[要確認] が残っていると外せない）")
+    s.set_defaults(func=cmd_report)
+
+    s = sub.add_parser("loans", help="貸与資料の管理簿（受領から返却・消去まで。共通仕様書 第1130条）を作る")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_loans)
+
+    s = sub.add_parser("meetings", help="打合せ記録簿の下書きから協議・指示事項の処理一覧（Excel）を作る")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_meetings)
+
+    s = sub.add_parser("check", help="業務台帳と書類の整合をチェックする")
+    s.add_argument("project")
+    s.set_defaults(func=cmd_check)
+
+    s = sub.add_parser("form", help="発注者指定の様式（Excel）に台帳・数量・下書きの値を差し込む")
+    s.add_argument("project")
+    s.add_argument("definition", nargs="?", help="差し込み定義（省略すると一覧を表示）")
+    s.add_argument("--draft", help="差し込む下書き（drafts/*.md）")
+    s.add_argument("--final", action="store_true", help="下書き表示と記録シートを外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_form)
+
+    s = sub.add_parser("serve", help="社内サーバーとしてブラウザ画面を起動する")
+    s.add_argument("--host", default="127.0.0.1", help="待ち受けるアドレス（社内LANに公開するときは 0.0.0.0）")
+    s.add_argument("--port", type=int, default=8080)
+    s.add_argument("--cert", help="HTTPSの証明書ファイル（PEM）")
+    s.add_argument("--key", help="HTTPSの秘密鍵ファイル（PEM）")
+    s.add_argument("--data-dir", help="データの保存先（省略時は環境変数 KENKON_DATA_DIR、なければ server-data/）")
+    s.add_argument("--log-file", help="ログの保存先（例: D:\\kenkon-data\\logs\\server.log）。省略時は画面に表示")
+    s.set_defaults(func=cmd_serve)
+
+    s = sub.add_parser("adduser", help="ブラウザ画面の利用者を登録する")
+    s.add_argument("username", help="ログイン名（半角英数字）")
+    s.add_argument("--display", help="表示名（例：建設 太郎）")
+    s.add_argument("--admin", action="store_true", help="管理者にする")
+    s.add_argument("--data-dir", help="データの保存先（serve と同じものを指定する）")
+    s.set_defaults(func=cmd_adduser)
+
+    a = ap.parse_args(argv)
+    try:
+        a.func(a)
+    except (ValueError, FileNotFoundError, FileExistsError) as e:
+        sys.exit(f"エラー: {e}")
+
+
+if __name__ == "__main__":
+    main()

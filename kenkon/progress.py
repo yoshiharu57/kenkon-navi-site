@@ -1,0 +1,286 @@
+"""業務の進み具合（業務の画面と python -m kenkon status）。
+
+業務フォルダのファイルから、手順ごとの状態を機械的に調べる。内容の良し悪しは判断しない。
+- 済：成果がある
+- 要確認：成果はあるが、元のデータの方が新しい（作り直しが必要）、照査技術者の記入待ち など
+- 未：まだ作っていない
+- 対象外：資料がないなど、この業務では手順に当たらない
+ページを開くたびに調べるので、ファイルの有無と更新日時だけを見る（重い読み込みはしない）。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, timedelta
+from pathlib import Path
+
+from . import loans, meeting_items, report
+
+DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
+PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
+SOON_DAYS = 7    # この日数以内の期限は「近い」として目立たせる
+
+
+@dataclass
+class Step:
+    label: str
+    status: str
+    detail: str = ""
+    action: str = ""   # 次に使うボタン（BUTTONS のキー）
+
+    @property
+    def button(self) -> str:
+        return BUTTONS.get(self.action, "")
+
+
+# 業務の画面のボタン名（project.html と合わせる）。CLI では python -m kenkon <キー> に当たる
+BUTTONS = {
+    "ledger": "台帳を開く",
+    "extract": "発注者資料（PDF）から文字を取り出す",
+    "docx": "Wordを作る",
+    "form": "様式に差し込む",
+    "schedule": "業務工程表を作る",
+    "quantity": "数量計算書を作る",
+    "bridge": "点検調書と国交省の点検記録様式1〜3を作る",
+    "env": "確認種リスト・重要種照合を作る",
+    "photos": "写真台帳を作る",
+    "meetings": "打合せの協議・指示事項の処理一覧を作る",
+    "report": "報告書をまとめる",
+    "loans": "貸与資料の管理簿を作る",
+    "check": "整合チェック・照査チェックリストを作る",
+    "review": "照査報告書を作る",
+    "delivery": "成果品をまとめる",
+    "edelivery": "電子納品の事前確認",
+}
+
+
+def _files(d: Path, pattern: str) -> list[Path]:
+    return sorted(f for f in d.glob(pattern) if f.is_file() and not f.name.startswith((".", "~$"))) if d.is_dir() else []
+
+
+def _newest(paths: list[Path]) -> float:
+    return max((p.stat().st_mtime for p in paths), default=0.0)
+
+
+def _made(outs: list[Path], sources: list[Path], label: str, action: str, what: str = "") -> Step:
+    """成果 outs と元データ sources の新旧で状態を決める。"""
+    if not outs:
+        return Step(label, TODO, what or "まだ作っていません", action)
+    if sources and _newest(sources) > min(o.stat().st_mtime for o in outs) + 1:
+        return Step(label, CHECK, "元のデータが成果より新しくなっています。作り直してください", action)
+    return Step(label, DONE, "、".join(o.name for o in outs[:3]) + (" ほか" if len(outs) > 3 else ""), action)
+
+
+def _edelivery_ng(path: Path) -> int | None:
+    """電子納品_事前確認.xlsx の「要修正」の件数（結果は D 列、5行目から）。読めなければ None。"""
+    try:
+        from openpyxl import load_workbook
+        wb = load_workbook(path, read_only=True)
+        try:
+            return sum(1 for (v,) in wb.worksheets[0].iter_rows(min_row=5, min_col=4, max_col=4, values_only=True) if v == "要修正")
+        finally:
+            wb.close()
+    except Exception:  # noqa: BLE001 - 進み具合の表示は止めない
+        return None
+
+
+def steps(project: Path, led) -> list[Step]:
+    p = Path(project)
+    out, kind = p / "output", str(led.get("業務区分") or "")
+    errs = [i for i in led.issues if i.level == "エラー"]
+    s: list[Step] = [Step("業務台帳", CHECK if errs else DONE, f"エラー {len(errs)}件" if errs else "エラーなし", "ledger")]
+
+    pdfs = _files(p / "input", "*.pdf")
+    if not pdfs:
+        s.append(Step("発注者資料の文字の取り出し", NA, "input/ に PDF がありません", "extract"))
+    else:
+        s.append(_made(_files(p / "input" / "_text", "*"), pdfs, "発注者資料の文字の取り出し", "extract"))
+
+    plan_md = _files(p / "drafts", "*計画書*.md")
+    plan_doc = _files(out, "*計画書*.docx")
+    if plan_doc:
+        s.append(_made(plan_doc, plan_md, "業務計画書（Word）", "docx"))
+    else:
+        s.append(Step("業務計画書（Word）", CHECK if plan_md else TODO,
+                      "下書きはあるが Word にしていません" if plan_md else "契約締結後14日以内に提出（共通仕様書 第1112条）", "docx"))
+
+    sched = _files(p / "schedule", "*.yaml")
+    s.append(_made(_files(out, "業務工程表.xlsx"), sched, "業務工程表", "schedule"))
+
+    meetings = _files(p / "drafts", "*打合せ*.md")
+    planned = (led.get("打合せ") or {}).get("回数")
+    s.append(Step("打合せ記録簿", DONE if meetings else TODO,
+                  f"下書き {len(meetings)}件" + (f"（台帳の打合せ回数 {planned}回）" if planned else ""), "form"))
+
+    mins = _files(p / "drafts", "*打合せ*.md")
+    if not mins:
+        s.append(Step("協議・指示事項の処理", NA, "打合せ記録簿の下書きがありません", "meetings"))
+    else:
+        st = _made(_files(out, meeting_items.OUT_NAME), mins + _files(p / "drafts", meeting_items.LIST_NAME),
+                   "協議・指示事項の処理", "meetings")
+        n = meeting_items.open_count(p)
+        if st.status == DONE and n:
+            st.status, st.detail = CHECK, f"未処理（未・対応中）{n}件。対応状況・対応内容は技術者が書く"
+        s.append(st)
+
+    if kind == "設計":
+        survey = _files(p / "drafts", "*踏査*.md") + _files(out, "*踏査*.docx")
+        s.append(Step("現地踏査報告書", DONE if survey else TODO, "、".join(f.name for f in survey[:2]) or "まだ作っていません", "docx"))
+        smd = _files(p / "drafts", "*概要書*.md")
+        sdoc = _files(out, "*概要書*.docx")
+        if sdoc:
+            s.append(_made(sdoc, smd, "設計業務成果概要書", "docx"))
+        else:
+            s.append(Step("設計業務成果概要書", CHECK if smd else TODO,
+                          "下書きはあるが Word にしていません" if smd else "第1211条の成果の1つ（光AIの「設計業務成果概要書」で下書き）", "docx"))
+        yamls = _files(p / "quantities", "*.yaml")
+        if yamls:
+            s.append(_made(_files(out, "数量計算書_*.xlsx") + _files(out, "数量集計表.xlsx"), yamls, "数量計算書・数量集計表", "quantity"))
+        else:
+            s.append(Step("数量計算書・数量集計表", TODO, "quantities/ に数量計算データがありません", "quantity"))
+    if kind == "橋梁点検":
+        data = _files(p / "bridge", "*.yaml")
+        s.append(_made(_files(out, "点検記録様式_*.xlsx"), data + _files(p / "photos", "*"), "点検調書・国交省の点検記録様式", "bridge",
+                       "" if data else "bridge/ に点検データ（inspection.yaml）がありません"))
+    if kind == "環境調査":
+        s.append(_made(_files(out, "確認種リスト*.xlsx"), _files(p / "env", "*"), "確認種リスト・重要種の照合", "env"))
+
+    chs = report.chapters(p)
+    name = report.default_title(led)
+    if chs:
+        st = _made(_files(out, f"{name}.docx"), [c.path for c in chs], f"{name}（Word）", "report")
+        pend = sum(c.pending for c in chs)
+        if st.status == DONE and pend:
+            st.status, st.detail = CHECK, f"章の下書きに [要確認] が {pend}件 残っています"
+        s.append(st)
+    else:
+        s.append(Step(f"{name}（Word）", TODO, "章の下書き（drafts/報告書_第1章.md など）がありません", "report"))
+
+    photos = [f for f in _files(p / "photos", "*") if f.suffix.lower() in (".jpg", ".jpeg", ".png")]
+    if photos:
+        s.append(_made(_files(out, "写真台帳.xlsx"), photos + _files(p / "photos", "写真台帳.csv"), "写真台帳", "photos"))
+    else:
+        s.append(Step("写真台帳", NA, "photos/ に写真がありません", "photos"))
+
+    checklist = _files(out, "照査チェックリスト.xlsx")
+    reviewed = _files(p / "review", "*.xlsx")
+    if not checklist:
+        s.append(Step("整合チェック・照査チェックリスト", TODO, "まだ作っていません", "check"))
+    elif not reviewed:
+        s.append(Step("整合チェック・照査チェックリスト", CHECK, "照査技術者の記入待ち（記入したものを「照査」にアップロードする）"))
+    else:
+        s.append(Step("整合チェック・照査チェックリスト", DONE, f"記入済み：{reviewed[-1].name}", "check"))
+    s.append(_made(_files(out, "照査報告書*.docx"), reviewed, "照査報告書", "review"))
+
+    if kind == "設計":
+        ed = _made(_files(out, "電子納品_事前確認.xlsx"), _files(p / "delivery", "*"), "電子納品の事前確認", "edelivery")
+        ng = _edelivery_ng(out / "電子納品_事前確認.xlsx") if ed.status == DONE else None
+        if ng:
+            ed.status, ed.detail = CHECK, f"要修正 {ng}件（電子納品_事前確認.xlsx）"
+        s.append(ed)
+    names = loans.ledger_names(led)
+    n_open = loans.open_count(p)
+    if n_open is None:
+        s.append(Step("貸与資料の管理（受領・返却）", TODO if names else NA,
+                      "管理簿がまだありません" if names else "業務台帳に貸与資料がありません", "loans"))
+    else:
+        st = _made(_files(out, loans.OUT_NAME), _files(p / "drafts", loans.LIST_NAME) + [p / "ledger.json"],
+                   "貸与資料の管理（受領・返却）", "loans")
+        if st.status == DONE and n_open:
+            st.status, st.detail = TODO, f"返却・消去の記録なし {n_open}件（業務完了時に返却・消去・破棄。第1130条）"
+        s.append(st)
+
+    zips = _files(out, "成果品_*.zip")
+    if zips:
+        s.append(_made(zips, _files(out, "*.docx") + _files(out, "*.xlsx") + _files(p / "delivery", "*"), "成果品のまとめ（ZIP）", "delivery"))
+    else:
+        listed = _files(out, "成果品一覧.xlsx")
+        s.append(Step("成果品のまとめ（ZIP）", CHECK if listed else TODO,
+                      "成果品一覧.xlsx の指摘を直す（下書き表示・[要確認] の残りなど）" if listed else "まだ作っていません", "delivery"))
+    return s
+
+
+def summary(items: list[Step]) -> dict[str, int]:
+    return {k: sum(1 for i in items if i.status == k) for k in (DONE, CHECK, TODO, NA)}
+
+
+@dataclass
+class Deadline:
+    label: str
+    day: date
+    left: int          # 今日からの日数（過ぎていれば負）。日数はプログラムで数える
+    done: bool = False
+    note: str = ""
+
+    @property
+    def level(self) -> str:
+        """画面の色分け：ok（済）／err（過ぎた）／warn（SOON_DAYS 日以内）／空"""
+        if self.done:
+            return "ok"
+        return "err" if self.left < 0 else "warn" if self.left <= SOON_DAYS else ""
+
+    @property
+    def text(self) -> str:
+        if self.done:
+            return "済"
+        return f"{-self.left}日過ぎています" if self.left < 0 else "今日" if self.left == 0 else f"あと{self.left}日"
+
+
+def deadlines(project: Path, led, today: date | None = None) -> list[Deadline]:
+    """期限の一覧（日付の早い順）。台帳・工程データにない期限は出さない。"""
+    from . import schedule
+    p, today = Path(project), today or date.today()
+    out = p / "output"
+    start, end = led.period
+    items: list[Deadline] = []
+
+    raw = led.get("契約日")
+    signed = date.fromisoformat(raw) if isinstance(raw, str) and _is_date(raw) else None
+    base = signed or start
+    if base:
+        due = base + timedelta(days=PLAN_DAYS)
+        made = bool(_files(out, "*計画書*.docx"))
+        note = "" if signed else "契約日が台帳にないため、着手日から数えた目安"
+        if made:
+            note = "Word を作成済み（提出したかは技術者が確かめる）"
+        items.append(Deadline(f"業務計画書の提出（契約締結後{PLAN_DAYS}日以内）", due, (due - today).days, made, note))
+
+    if (p / schedule.FILE).exists() and start and end:
+        try:
+            sch = schedule.load(p, led.data)
+            upcoming = sorted((m for m in sch.meetings if m.day and m.day >= today), key=lambda m: m.day)
+            if upcoming:
+                m = upcoming[0]
+                items.append(Deadline(f"打合せ（{m.name}）", m.day, (m.day - today).days, note="業務工程表の予定"))
+            nxt = sorted((r for r in sch.reviews if r.day and r.day >= today), key=lambda r: r.day)
+            if nxt:
+                r = nxt[0]
+                items.append(Deadline(f"照査（{r.name}）", r.day, (r.day - today).days, note="照査計画の予定（工程データ）"))
+        except (ValueError, OSError):
+            pass  # 工程データの誤りは「業務工程表を作る」で知らせる
+
+    n_open = loans.open_count(p)
+    if end and (n_open or (n_open is None and loans.ledger_names(led))):
+        items.append(Deadline("貸与資料の返却・消去（業務完了時）", end, (end - today).days,
+                              note=f"記録なし {n_open}件" if n_open else "管理簿がまだありません"))
+    elif end and n_open == 0:
+        items.append(Deadline("貸与資料の返却・消去（業務完了時）", end, (end - today).days, True, "すべて記録済み"))
+
+    if end:
+        zips = _files(out, "成果品_*.zip")
+        items.append(Deadline("履行期限（成果品の納入）", end, (end - today).days, bool(zips),
+                              "成果品のZIPを作成済み（納入したかは技術者が確かめる）" if zips else ""))
+    return sorted(items, key=lambda d: d.day)
+
+
+def next_deadline(items: list[Deadline]) -> Deadline | None:
+    """済でない期限のうち、いちばん早いもの（過ぎたものを含む）。"""
+    return next((d for d in items if not d.done), None)
+
+
+def _is_date(text: str) -> bool:
+    try:
+        date.fromisoformat(text)
+        return True
+    except ValueError:
+        return False
