@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, bridge, check, env, hikari, ledger, pdftext, project, quantity
+from .. import __version__, bridge, check, env, hikari, ledger, pdftext, project, quantity, quantity_parts
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -540,6 +540,13 @@ def standards_page(request: Request):
         return _redirect("/login")
     files = [(rel, label) for rel, label in hikari.STANDARD_FILES if (hikari.ROOT / rel).exists()]
     return templates.TemplateResponse(request, "standards.html", _ctx(request, files=files))
+
+
+@app.get("/parts", response_class=HTMLResponse)
+def parts_page(request: Request):
+    if not _user(request):
+        return _redirect("/login")
+    return templates.TemplateResponse(request, "parts.html", _ctx(request, parts=list(quantity_parts.PARTS.values())))
 
 
 @app.get("/standards/file")

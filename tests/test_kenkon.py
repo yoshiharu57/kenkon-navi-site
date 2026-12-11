@@ -83,13 +83,53 @@ def test_round_half_up():
 def test_sample_quantities(sample):
     p = sample("design")
     title, items = quantity.load(p / "quantities" / "土工.yaml")
-    earth, wall = items
+    earth, wall, fill = items
+    assert fill.total == Decimal("20")  # 断面表から 8.00 + 12.00
+    assert [r.name for r in fill.rows] == ["No.0〜No.1", "No.1〜No.2"]
     assert earth.subtotal == Decimal("517.70")  # 268.00 + 251.50 - 1.80
     assert earth.total == Decimal("518")
     assert wall.total == Decimal("21.8")  # 11.25 + 10.50
     out = quantity.run(p)[0]
     ws = load_workbook(out)["総括表"]
     assert ws["F5"].value == 518 and ws["G5"].value == "図面No.12〜14 横断図"
+
+
+def test_quantity_parts(sample):
+    title, items = quantity.load(sample("design") / "quantities" / "舗装工.yaml")
+    surface, base = items
+    assert surface.subtotal == Decimal("282.50") and surface.total == Decimal("283")
+    assert surface.rows[1].expr == "(B1 + B2) ÷ 2 × L" and surface.rows[1].note == "台形面積"
+    assert base.total == Decimal("34.2")
+
+
+def _q(tmp_path, body):
+    y = tmp_path / "q.yaml"
+    y.write_text("工種一覧:\n  - 工種: 土工\n    種別: 掘削\n    単位: m3\n    根拠: 図面No.1\n" + body, encoding="utf-8")
+    return y
+
+
+@pytest.mark.parametrize("body, msg", [
+    ("    計算: [{部品: 平均断面, 値: {A1: 1}}]\n", "部品「平均断面」はありません"),
+    ("    計算: [{部品: 平均断面法, 値: {A1: 1, A2: 2}}]\n", "必要な値がありません: L"),
+    ("    計算: [{部品: 平均断面法, 値: {A1: 1, A2: 2, L: 3, X: 4}}]\n", "使わない値があります: X"),
+    ("    計算: [{部品: 延長, 式: L, 値: {L: 1}}]\n", "片方だけ"),
+    ("    断面表: [{測点: No.0, 追加距離: 0, 掘削: 1}, {測点: No.1, 追加距離: 20, 掘削: 2}]\n", "断面積列"),
+    ("    断面積列: 掘削\n    断面表: [{測点: No.0, 追加距離: 0, 掘削: 1}]\n", "2つ以上"),
+    ("    断面積列: 掘削\n    断面表: [{測点: No.0, 追加距離: 20, 掘削: 1}, {測点: No.1, 追加距離: 20, 掘削: 2}]\n", "増えていません"),
+    ("    断面積列: 掘削\n    断面表: [{測点: No.0, 追加距離: 0, 掘削: 1}, {測点: No.1, 追加距離: 20}]\n", "「掘削」がありません"),
+])
+def test_quantity_parts_errors(tmp_path, body, msg):
+    with pytest.raises(quantity.QuantityError, match=msg):
+        quantity.load(_q(tmp_path, body))
+
+
+def test_section_table_with_deduction(tmp_path):
+    y = _q(tmp_path, "    丸め: 2\n    断面積列: 掘削\n    断面表:\n"
+                     "      - {測点: No.0, 追加距離: 0, 掘削: 10}\n      - {測点: No.0+15, 追加距離: 15, 掘削: 20}\n"
+                     "    計算: [{名称: 既設, 部品: 直方体, 値: {B: 1, H: 1, L: 2}, 控除: true}]\n")
+    item = quantity.load(y)[1][0]
+    assert [r.rounded for r in item.rows] == [Decimal("225.00"), Decimal("-2.00")]
+    assert item.total == Decimal("223.00")
 
 
 def test_quantity_requires_basis(tmp_path):

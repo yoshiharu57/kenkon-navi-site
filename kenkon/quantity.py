@@ -18,6 +18,8 @@ import yaml
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
+from . import quantity_parts
+
 DEFAULT_ROUND = 1       # 数量（合計）の小数点以下桁数
 DEFAULT_ROW_ROUND = 2   # 明細（各行）の小数点以下桁数
 
@@ -150,25 +152,74 @@ def load(path: str | Path) -> tuple[str, list[Item]]:
             row_digits=int(raw.get("明細丸め", DEFAULT_ROW_ROUND)),
         )
         shared = {k: _dec(v, f"{where} 共通値 {k}") for k, v in (raw.get("共通値") or {}).items()}
-        rows = raw.get("計算") or []
+        rows = _section_rows(raw, where) + list(raw.get("計算") or [])
         if not rows:
-            raise QuantityError(f"{where}: 「計算」が1行もありません")
+            raise QuantityError(f"{where}: 「計算」または「断面表」が1行もありません")
         for m, r in enumerate(rows, 1):
-            rw = f"{where} 計算{m}行目"
-            if "式" not in r:
-                raise QuantityError(f"{rw}: 「式」がありません")
+            rw = f"{where} 計算{m}行目" if not r.get("_断面表") else f"{where} 断面表 {r.get('名称', '')}"
             values = dict(shared)
             values.update({k: _dec(v, f"{rw} 値 {k}") for k, v in (r.get("値") or {}).items()})
-            value = evaluate(r["式"], values, rw)
+            expr, note = _row_expr(r, values, rw)
+            value = evaluate(expr, values, rw)
             if r.get("控除"):
                 value = -abs(value)
             item.rows.append(Row(
-                name=str(r.get("名称", "")), expr=_pretty(str(r["式"])),
-                substituted=_substitute(r["式"], values), value=value,
-                rounded=round_half_up(value, item.row_digits), note=str(r.get("備考", "")) + ("（控除）" if r.get("控除") else ""),
+                name=str(r.get("名称", "")), expr=_pretty(str(expr)),
+                substituted=_substitute(expr, values), value=value,
+                rounded=round_half_up(value, item.row_digits),
+                note="　".join(x for x in (note, str(r.get("備考", "") or "")) if x) + ("（控除）" if r.get("控除") else ""),
             ))
         items.append(item)
     return title, items
+
+
+def _row_expr(r: dict, values: dict[str, Decimal], where: str) -> tuple[str, str]:
+    """計算行の式を決める。「式」か「部品」のどちらか一方を書く。"""
+    if "式" in r and r.get("部品"):
+        raise QuantityError(f"{where}: 「式」と「部品」は片方だけ書いてください")
+    if "式" in r:
+        return str(r["式"]), ""
+    if not r.get("部品"):
+        raise QuantityError(f"{where}: 「式」または「部品」がありません")
+    part = quantity_parts.get(r["部品"])
+    if part is None:
+        raise QuantityError(f"{where}: 部品「{r['部品']}」はありません（使える部品: {'、'.join(quantity_parts.names())}）")
+    missing = [f"{k}（{v}）" for k, v in part.values.items() if k not in values]
+    if missing:
+        raise QuantityError(f"{where}: 部品「{part.name}」に必要な値がありません: {'、'.join(missing)}")
+    extra = [k for k in (r.get("値") or {}) if k not in part.values]
+    if extra:
+        raise QuantityError(f"{where}: 部品「{part.name}」では使わない値があります: {'、'.join(extra)}"
+                            f"（使う値: {'、'.join(part.values)}）")
+    return part.expr, part.name
+
+
+def _section_rows(raw: dict, where: str) -> list[dict]:
+    """断面表（測点・追加距離・断面積）から平均断面法の計算行を作る。"""
+    table = raw.get("断面表")
+    if not table:
+        return []
+    col = raw.get("断面積列")
+    if not col:
+        raise QuantityError(f"{where}: 断面表を使うときは「断面積列」（例: 掘削）を書いてください")
+    if not isinstance(table, list) or len(table) < 2:
+        raise QuantityError(f"{where}: 断面表には測点を2つ以上書いてください")
+    points = []
+    for n, pt in enumerate(table, 1):
+        pw = f"{where} 断面表{n}行目"
+        if not isinstance(pt, dict) or not pt.get("測点"):
+            raise QuantityError(f"{pw}: 「測点」がありません")
+        for key in ("追加距離", col):
+            if key not in pt or pt[key] is None:
+                raise QuantityError(f"{pw}（{pt['測点']}）: 「{key}」がありません")
+        points.append((str(pt["測点"]), _dec(pt["追加距離"], f"{pw} 追加距離"), _dec(pt[col], f"{pw} {col}")))
+    rows = []
+    for (s1, d1, a1), (s2, d2, a2) in zip(points, points[1:]):
+        if d2 <= d1:
+            raise QuantityError(f"{where}: 断面表の追加距離が増えていません（{s1} {d1} → {s2} {d2}）")
+        rows.append({"名称": f"{s1}〜{s2}", "部品": "平均断面法", "_断面表": True,
+                     "値": {"A1": a1, "A2": a2, "L": d2 - d1}})
+    return rows
 
 
 _THIN = Side(style="thin", color="7F8C9D")

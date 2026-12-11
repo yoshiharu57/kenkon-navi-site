@@ -28,6 +28,7 @@
     {% endif %}
   {% endfor %}
   </div>
+  <p class="note">数量計算データ（quantities/*.yaml）では、式の代わりに<a href="/parts">数量計算の部品</a>（平均断面法・台形柱・長方形面積など）が使える。</p>
   <h3>下書き（Markdown）をWordにする</h3>
   {% if drafts %}
   <form method="post" action="/p/{{ folder | urlencode }}/run/docx" class="grid">

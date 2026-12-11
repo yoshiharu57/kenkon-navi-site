@@ -59,6 +59,7 @@ python -m kenkon extract projects/<業務フォルダ>                      # PD
 python -m kenkon ledger  projects/<業務フォルダ>                      # 業務台帳を検証
 python -m kenkon docx    projects/<業務フォルダ> drafts/業務計画書.md --title 業務計画書
 python -m kenkon quantity projects/<業務フォルダ>                     # 数量計算書
+python -m kenkon parts                                              # 数量計算の部品（よく使う式）の一覧
 python -m kenkon bridge  projects/<業務フォルダ>                      # 点検調書（下書き）
 python -m kenkon env     projects/<業務フォルダ>                      # 確認種リスト
 python -m kenkon check   projects/<業務フォルダ>                      # 整合チェック
@@ -91,8 +92,8 @@ projects/                 実際の業務フォルダ（Gitの管理対象外）
 
 ## 今後の予定
 
-- フェーズ2：数量計算の部品（土工・擁壁・舗装など）、照査チェックリストの充実、発注者指定様式への対応
-- フェーズ3：ブラウザからアップロードするだけで使える社内向け画面
+- フェーズ2：数量計算の部品（土工・擁壁・舗装）… 対応済み（`python -m kenkon parts`、画面の「数量計算の部品」）。照査チェックリストの充実、発注者指定様式への対応は今後
+- フェーズ3：ブラウザからアップロードするだけで使える社内向け画面 … 対応済み（下記「社内サーバー」）
 
 ## 社内サーバー（ブラウザ画面）
 

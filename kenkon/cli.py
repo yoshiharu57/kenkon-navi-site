@@ -9,7 +9,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import bridge, check, env, ledger, pdftext, project, quantity
+from . import bridge, check, env, ledger, pdftext, project, quantity, quantity_parts
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -57,6 +57,10 @@ def cmd_docx(a):
     out = p / "output" / f"{title}.docx"
     markdown_to_docx(fill_tokens(src.read_text(encoding="utf-8"), led), out, ledger=led, title=title, draft=not a.final)
     print(f"Wordを出力しました: {out}" + ("" if a.final else "（下書き表示つき）"))
+
+
+def cmd_parts(a):
+    print(quantity_parts.describe())
 
 
 def cmd_quantity(a):
@@ -147,6 +151,9 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_quantity)
+
+    s = sub.add_parser("parts", help="数量計算の部品（よく使う計算式）の一覧を表示する")
+    s.set_defaults(func=cmd_parts)
 
     s = sub.add_parser("bridge", help="橋梁点検調書（下書き）を作る")
     s.add_argument("project")

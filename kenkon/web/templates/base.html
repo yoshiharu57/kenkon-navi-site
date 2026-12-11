@@ -13,6 +13,7 @@
   <nav>
     <a href="/">業務一覧</a>
     <a href="/standards">基準の要点</a>
+    <a href="/parts">数量計算の部品</a>
     {% if is_admin %}<a href="/admin/users">利用者管理</a><a href="/admin/audit">操作記録</a>{% endif %}
     <a href="/account">{{ me.get('表示名') or username }}</a>
     <form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="link">ログアウト</button></form>

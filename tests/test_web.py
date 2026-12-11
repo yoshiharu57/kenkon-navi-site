@@ -182,6 +182,10 @@ def test_hikari_prompt_mask_and_paste_back(web):
     assert taro.get("/standards/file", params={"path": "standards/tochigi/common-spec.md"}).status_code == 200
     assert taro.get("/standards/file", params={"path": "CLAUDE.md"}).status_code == 403
 
+    # 数量計算の部品の一覧
+    r = taro.get("/parts")
+    assert r.status_code == 200 and "平均断面法" in r.text and "(A1 + A2) / 2 * L" in r.text
+
 
 def test_hikari_tokens_in_docx_and_check(tmp_path):
     from kenkon import check, hikari, ledger, project

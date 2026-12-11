@@ -51,3 +51,4 @@ ul.issues .warn { color: var(--warn); }
 details { margin: 10px 0; }
 summary { cursor: pointer; font-weight: bold; color: var(--navy); }
 code { background: var(--pale); padding: 1px 4px; border-radius: 3px; }
+pre.code { font-family: "BIZ UDGothic", "MS Gothic", monospace; font-size: 14px; background: var(--pale); padding: 12px 16px; border-radius: 6px; overflow-x: auto; }
