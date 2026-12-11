@@ -426,16 +426,16 @@ def write_excel(led: ledger_mod.Ledger, version: str, entries: list[Entry], out_
     ws["A2"].font = Font(name="游ゴシック", size=10, bold=True, color="C00000")
     info = [("業務名", led.get("業務名")), ("業務番号", led.get("業務番号")), ("発注者", led.get("発注者")),
             ("業務区分", led.get("業務区分")), ("主任技術者", team.get("主任技術者")),
-            ("照査技術者", team.get("照査技術者")), ("自動チェック実施日", date.today().isoformat()),
+            ("照査技術者", team.get("照査技術者")), ("作成日", date.today().isoformat()),
             ("標準項目の版", version)]
     for i, (k, v) in enumerate(info):
-        r, col = 3 + i // 2, 1 + (i % 2) * 4
+        r, col = 3 + i // 2, (2, 6)[i % 2]
         ws.cell(row=r, column=col, value=k).font = _B
         ws.cell(row=r, column=col + 1, value=str(v or "")).font = _F
     head_row = 8
     heads = ["No.", "段階", "照査項目", "確認内容", "根拠", "自動チェック", "自動チェックの内容",
              "照査結果\n（○×－）", "指摘事項", "対応・確認日"]
-    widths = [5, 14, 18, 44, 30, 13, 50, 10, 30, 18]
+    widths = [5, 14, 18, 44, 30, 16, 50, 10, 30, 18]
     for c, (h, w) in enumerate(zip(heads, widths), 1):
         cell = ws.cell(row=head_row, column=c, value=h)
         cell.font, cell.fill, cell.border = Font(name="游ゴシック", size=10, bold=True, color="FFFFFF"), _HEAD, _BORDER
