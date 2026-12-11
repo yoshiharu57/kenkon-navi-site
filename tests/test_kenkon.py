@@ -307,6 +307,7 @@ def test_edelivery(sample):
     # 写真帳として整理するときは JPEG と画素数を見る
     (p / edelivery.FILE).write_text(raw.replace("写真の提出: 報告書に貼付け", "写真の提出: 写真帳"), encoding="utf-8")
     from PIL import Image
+    (p / "photos").mkdir(exist_ok=True)
     Image.new("RGB", (640, 480)).save(p / "photos" / "小さい.jpg")
     res = edelivery.run(p)
     assert any(f.area == "PHOTO" and "31万画素" in f.message for f in res.findings)
