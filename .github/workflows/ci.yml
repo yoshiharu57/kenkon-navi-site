@@ -2,6 +2,7 @@ name: テスト
 
 on:
   push:
+    branches: [main]   # 作業ブランチは pull request の側で走る（二重に走らせない）
   pull_request:
   workflow_dispatch:
 

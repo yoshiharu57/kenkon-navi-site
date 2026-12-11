@@ -53,4 +53,4 @@ AIは**下書きと整理**を担当し、**技術的な判断と最終責任は
 ## 開発者向け
 
 - ツール本体は `kenkon/`（Python 3.11以上、`pip install -r requirements.txt`）
-- テスト: `python -m pytest`
+- テスト: `python -m pytest`。GitHub Actions（`.github/workflows/ci.yml`）で Linux・Windows のテストと、Windows への導入の通し確認（`tests/e2e/server_smoke.py`）を行う

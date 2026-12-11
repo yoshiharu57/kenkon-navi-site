@@ -91,7 +91,8 @@ powershell -ExecutionPolicy Bypass -File deploy\windows\backup.ps1 -DataDir D:\k
 
 ## 更新・停止
 
-- 更新：リポジトリを新しい版に差し替え、`.\.venv\Scripts\python.exe -m pip install -r requirements.txt` の後、タスク `KenkonNavi` を再起動する。
+- 更新：リポジトリを新しい版に差し替え、インストールと同じ `install.ps1`（同じ `-DataDir`・`-Port`）をもう一度実行する。ライブラリの追加（例：写真を貼るための Pillow）と自動起動タスクの設定が新しくなり、利用者・業務のデータはそのまま残る。
+- 新しい版は、GitHub のテスト（CI）で Windows への導入から動作確認（`install.ps1` → ブラウザ操作の確認 → `backup.ps1` → `uninstall.ps1`）まで通っていることを確かめてから入れる。
 - 停止と登録解除：`deploy\windows\uninstall.ps1`（データフォルダは残る）。
 
 ## 困ったとき
