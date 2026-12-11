@@ -104,6 +104,15 @@ def validate(data: dict) -> list[Issue]:
     elif period:
         issues.append(Issue("エラー", "履行期間", "{'着手': ..., '完了': ...} の形式で入力してください"))
 
+    signed_raw = data.get("契約日")  # 任意。業務計画書の提出期限（契約締結後14日以内、第1112条）の起点
+    if signed_raw:
+        signed = _parse_date(signed_raw)
+        start = _parse_date(period.get("着手")) if isinstance(period, dict) else None
+        if signed is None:
+            issues.append(Issue("エラー", "契約日", f"日付の形式が不正です: {signed_raw}（YYYY-MM-DD で入力）"))
+        elif start and signed > start:
+            issues.append(Issue("警告", "契約日", "契約日が着手日より後になっています。契約書で確認してください"))
+
     for i, row in enumerate(data.get("業務内容") or [], 1):
         if not isinstance(row, dict):
             issues.append(Issue("エラー", f"業務内容[{i}]", "項目・数量・単位をもつ形式で入力してください"))

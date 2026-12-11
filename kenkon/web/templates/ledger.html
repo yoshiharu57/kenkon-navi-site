@@ -10,6 +10,7 @@
   <label>発注者<input name="発注者" value="{{ d.get('発注者', '') }}"></label>
   <label>業務区分<select name="業務区分">{% for k in kinds %}<option {% if d.get('業務区分') == k %}selected{% endif %}>{{ k }}</option>{% endfor %}</select></label>
   <label class="span">業務箇所<input name="業務箇所" value="{{ d.get('業務箇所', '') }}"></label>
+  <label>契約日（YYYY-MM-DD。業務計画書の提出期限の起点）<input name="契約日" value="{{ d.get('契約日', '') }}" pattern="\d{4}-\d{2}-\d{2}"></label>
   <label>着手（YYYY-MM-DD）<input name="着手" value="{{ (d.get('履行期間') or {}).get('着手', '') }}" pattern="\d{4}-\d{2}-\d{2}"></label>
   <label>完了（YYYY-MM-DD）<input name="完了" value="{{ (d.get('履行期間') or {}).get('完了', '') }}" pattern="\d{4}-\d{2}-\d{2}"></label>
   <label class="span">業務内容（1行に「項目, 数量, 単位, 備考」）<textarea name="業務内容" rows="6">{{ work }}</textarea></label>

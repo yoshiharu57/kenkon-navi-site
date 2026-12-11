@@ -56,6 +56,11 @@ def cmd_status(a):
         hint = f"　→ {s.button}" if s.status in (progress.CHECK, progress.TODO) and s.button else ""
         print(f"  [{s.status}] {s.label}：{s.detail}{hint}")
     print("  " + "／".join(f"{k} {v}" for k, v in progress.summary(items).items()))
+    dl = progress.deadlines(p, led)
+    if dl:
+        print("期限")
+        for d in dl:
+            print(f"  {d.day.isoformat()}　{d.label}：{d.text}" + (f"（{d.note}）" if d.note else ""))
 
 
 def cmd_docx(a):

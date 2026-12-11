@@ -1,21 +1,23 @@
 {% extends "base.html" %}
 {% block body %}
 <h1>業務一覧</h1>
-<p class="note">自分が担当者に登録されている業務だけが表示されます{% if is_admin %}（管理者はすべて表示）{% endif %}。</p>
+<p class="note">自分が担当者に登録されている業務だけが表示されます{% if is_admin %}（管理者はすべて表示）{% endif %}。「次の期限」は業務計画書の提出（契約締結後14日以内）・工程表の次の打合せ・履行期限のうち、済でない最も早いもの。{{ soon }}日以内は黄、過ぎたものは赤で示す。</p>
 <table class="list">
-<thead><tr><th>業務番号</th><th>業務名</th><th>区分</th><th>完了期限</th><th>台帳</th><th>担当者</th></tr></thead>
+<thead><tr><th>業務番号</th><th>業務名</th><th>区分</th><th>完了期限</th><th>次の期限</th><th>進み具合</th><th>台帳</th><th>担当者</th></tr></thead>
 <tbody>
 {% for r in projects %}
 <tr>
   <td>{{ r.number }}</td>
   <td><a href="/p/{{ r.folder | urlencode }}">{{ r.name }}</a></td>
   <td>{{ r.kind }}</td>
-  <td>{{ r.end }}</td>
+  <td class="nowrap">{{ r.end }}</td>
+  <td>{% if r.next %}{{ r.next.label }}<br><span class="tag {{ r.next.level or 'todo' }}">{{ r.next.day.isoformat() }}　{{ r.next.text }}</span>{% endif %}</td>
+  <td class="nowrap">{% if r.total %}済 {{ r.summary['済'] }}／{{ r.total }}{% if r.summary['要確認'] %}<br><span class="tag warn">要確認 {{ r.summary['要確認'] }}</span>{% endif %}{% endif %}</td>
   <td>{% if r.errors %}<span class="tag err">エラー {{ r.errors }}</span>{% else %}<span class="tag ok">OK</span>{% endif %}</td>
   <td>{{ r.members | join('、') }}</td>
 </tr>
 {% else %}
-<tr><td colspan="6">業務がありません。下のフォームから登録してください。</td></tr>
+<tr><td colspan="8">業務がありません。下のフォームから登録してください。</td></tr>
 {% endfor %}
 </tbody>
 </table>

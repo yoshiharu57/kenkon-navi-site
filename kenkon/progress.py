@@ -11,9 +11,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date, timedelta
 from pathlib import Path
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
+PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
+SOON_DAYS = 7    # この日数以内の期限は「近い」として目立たせる
 
 
 @dataclass
@@ -153,3 +156,74 @@ def steps(project: Path, led) -> list[Step]:
 
 def summary(items: list[Step]) -> dict[str, int]:
     return {k: sum(1 for i in items if i.status == k) for k in (DONE, CHECK, TODO, NA)}
+
+
+@dataclass
+class Deadline:
+    label: str
+    day: date
+    left: int          # 今日からの日数（過ぎていれば負）。日数はプログラムで数える
+    done: bool = False
+    note: str = ""
+
+    @property
+    def level(self) -> str:
+        """画面の色分け：ok（済）／err（過ぎた）／warn（SOON_DAYS 日以内）／空"""
+        if self.done:
+            return "ok"
+        return "err" if self.left < 0 else "warn" if self.left <= SOON_DAYS else ""
+
+    @property
+    def text(self) -> str:
+        if self.done:
+            return "済"
+        return f"{-self.left}日過ぎています" if self.left < 0 else "今日" if self.left == 0 else f"あと{self.left}日"
+
+
+def deadlines(project: Path, led, today: date | None = None) -> list[Deadline]:
+    """期限の一覧（日付の早い順）。台帳・工程データにない期限は出さない。"""
+    from . import schedule
+    p, today = Path(project), today or date.today()
+    out = p / "output"
+    start, end = led.period
+    items: list[Deadline] = []
+
+    raw = led.get("契約日")
+    signed = date.fromisoformat(raw) if isinstance(raw, str) and _is_date(raw) else None
+    base = signed or start
+    if base:
+        due = base + timedelta(days=PLAN_DAYS)
+        made = bool(_files(out, "*計画書*.docx"))
+        note = "" if signed else "契約日が台帳にないため、着手日から数えた目安"
+        if made:
+            note = "Word を作成済み（提出したかは技術者が確かめる）"
+        items.append(Deadline(f"業務計画書の提出（契約締結後{PLAN_DAYS}日以内）", due, (due - today).days, made, note))
+
+    if (p / schedule.FILE).exists() and start and end:
+        try:
+            sch = schedule.load(p, led.data)
+            upcoming = sorted((m for m in sch.meetings if m.day and m.day >= today), key=lambda m: m.day)
+            if upcoming:
+                m = upcoming[0]
+                items.append(Deadline(f"打合せ（{m.name}）", m.day, (m.day - today).days, note="業務工程表の予定"))
+        except (ValueError, OSError):
+            pass  # 工程データの誤りは「業務工程表を作る」で知らせる
+
+    if end:
+        zips = _files(out, "成果品_*.zip")
+        items.append(Deadline("履行期限（成果品の納入）", end, (end - today).days, bool(zips),
+                              "成果品のZIPを作成済み（納入したかは技術者が確かめる）" if zips else ""))
+    return sorted(items, key=lambda d: d.day)
+
+
+def next_deadline(items: list[Deadline]) -> Deadline | None:
+    """済でない期限のうち、いちばん早いもの（過ぎたものを含む）。"""
+    return next((d for d in items if not d.done), None)
+
+
+def _is_date(text: str) -> bool:
+    try:
+        date.fromisoformat(text)
+        return True
+    except ValueError:
+        return False

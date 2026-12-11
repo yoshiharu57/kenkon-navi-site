@@ -237,14 +237,17 @@ def index(request: Request):
             try:
                 led = ledger.load(p)
                 data, errors = led.data, sum(1 for i in led.issues if i.level == "エラー")
-            except (ValueError, json.JSONDecodeError):
-                data, errors = {}, 1
+                steps = progress.steps(p, led)
+                nxt = progress.next_deadline(progress.deadlines(p, led))
+            except (ValueError, json.JSONDecodeError, OSError):
+                data, errors, steps, nxt = {}, 1, [], None
             rows.append({"folder": p.name, "number": data.get("業務番号", ""), "name": data.get("業務名", p.name),
                          "kind": data.get("業務区分", ""), "end": (data.get("履行期間") or {}).get("完了", ""),
-                         "errors": errors, "members": store.members(p)})
+                         "errors": errors, "members": store.members(p), "summary": progress.summary(steps),
+                         "total": sum(1 for s in steps if s.status != progress.NA), "next": nxt})
     users = store.load_users()
     return templates.TemplateResponse(request, "index.html", _ctx(
-        request, projects=rows, kinds=ledger.BUSINESS_TYPES,
+        request, projects=rows, kinds=ledger.BUSINESS_TYPES, soon=progress.SOON_DAYS,
         all_users=[(u, v.get("表示名", u)) for u, v in users.items() if v.get("有効", True)]))
 
 
@@ -278,7 +281,7 @@ def project_page(request: Request, folder: str):
         hikari_docs=hikari.docs_for(led.data.get("業務区分", "")), attachments=_attachments(p),
         members=store.members(p), all_users=[(u, v.get("表示名", u)) for u, v in users.items() if v.get("有効", True)],
         form_defs=forms.available(p, str(led.data.get("業務区分", ""))),
-        progress=progress.steps(p, led), history=store.read_audit(30, folder)))
+        progress=progress.steps(p, led), deadlines=progress.deadlines(p, led), history=store.read_audit(30, folder)))
 
 
 @app.post("/p/{folder}/upload")
@@ -441,6 +444,8 @@ async def ledger_save(request: Request, folder: str):
     for k in ("業務番号", "業務名", "発注者", "業務区分", "業務箇所"):
         d[k] = f.get(k, "").strip()
     d["履行期間"] = {"着手": f.get("着手", "").strip(), "完了": f.get("完了", "").strip()}
+    if "契約日" in f:
+        d["契約日"] = f["契約日"].strip()
     work = []
     for line in _lines(f.get("業務内容", "")):
         cols = [c.strip() for c in re.split(r"[,，、\t]", line, maxsplit=3)] + ["", "", ""]

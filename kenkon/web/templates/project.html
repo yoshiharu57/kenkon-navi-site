@@ -7,6 +7,9 @@
 
 <section class="card">
   <h2>進み具合</h2>
+  {% if deadlines %}<table class="list small deadlines"><tr><th>期限</th><th>日付</th><th>残り</th><th>備考</th></tr>
+  {% for d in deadlines %}<tr><td>{{ d.label }}</td><td class="nowrap">{{ d.day.isoformat() }}</td><td class="nowrap"><span class="tag {{ d.level or 'todo' }}">{{ d.text }}</span></td><td>{{ d.note }}</td></tr>
+  {% endfor %}</table>{% endif %}
   <table class="list small progress">
   {% for s in progress %}<tr><td class="nowrap"><span class="tag {{ {'済': 'ok', '要確認': 'warn', '未': 'todo', '対象外': 'na'}[s.status] }}">{{ s.status }}</span></td><td class="nowrap">{{ s.label }}</td><td>{{ s.detail }}{% if s.status in ('要確認', '未') and s.button %}<br><span class="next">→ 「{{ s.button }}」</span>{% endif %}</td></tr>
   {% endfor %}</table>

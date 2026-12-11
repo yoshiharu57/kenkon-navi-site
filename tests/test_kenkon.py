@@ -272,6 +272,36 @@ def test_progress(sample):
     assert "点検調書・国交省の点検記録様式" in labels and "数量計算書・数量集計表" not in labels
 
 
+def test_deadlines(sample):
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)
+    led = ledger.load(p)  # 着手 2026-06-01、完了 2027-02-26、工程表に打合せ3回
+    got = {d.label.split("（")[0]: d for d in progress.deadlines(p, led, today=date(2026, 6, 10))}
+    plan = got["業務計画書の提出"]
+    assert plan.day == date(2026, 6, 15) and plan.left == 5 and plan.level == "warn" and "着手日から" in plan.note
+    assert got["履行期限"].left == (date(2027, 2, 26) - date(2026, 6, 10)).days and got["履行期限"].level == ""
+    assert got["打合せ"].day >= date(2026, 6, 10)
+    assert progress.next_deadline(progress.deadlines(p, led, today=date(2026, 6, 10))).label.startswith("業務計画書")
+    # 契約日があればそこから数える。過ぎれば赤
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    data["契約日"] = "2026-05-28"
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    led = ledger.load(p)
+    assert led.issues == []
+    plan = progress.deadlines(p, led, today=date(2026, 6, 13))[0]
+    assert plan.day == date(2026, 6, 11) and plan.text == "2日過ぎています" and plan.level == "err" and plan.note == ""
+    # Word を作れば済（提出したかは技術者が確かめる）
+    (p / "output").mkdir()
+    (p / "output" / "業務計画書.docx").write_bytes(b"x")
+    plan = progress.deadlines(p, ledger.load(p), today=date(2026, 6, 13))[0]
+    assert plan.done and plan.level == "ok" and "技術者" in plan.note
+    # 契約日の誤り
+    data["契約日"] = "2026/05/28"
+    assert any(i.item == "契約日" and i.level == "エラー" for i in ledger.validate(data))
+    data["契約日"] = "2026-06-05"
+    assert any(i.item == "契約日" and i.level == "警告" for i in ledger.validate(data))
+
+
 def test_edelivery(sample):
     p = sample("design")
     res = edelivery.run(p)  # ひな形は業務台帳・会社情報から
