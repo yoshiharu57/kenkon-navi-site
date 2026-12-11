@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, bridge, check, env, forms, hikari, ledger, pdftext, photobook, project, quantity, quantity_parts, schedule
+from .. import __version__, bridge, check, env, forms, hikari, ledger, pdftext, photobook, project, quantity, quantity_parts, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -37,6 +37,7 @@ UPLOAD_AREAS = {
     "bridge": "橋梁点検データ（YAML）",
     "env": "環境調査データ（CSV）",
     "forms": "発注者の様式（Excel .xlsx）と差し込み定義（YAML）",
+    "review": "照査（照査技術者が記入した照査チェックリスト .xlsx）",
 }
 EDITABLE_AREAS = ("drafts", "schedule", "quantities", "bridge", "env", "forms", "photos")
 EDITABLE_SUFFIX = (".md", ".yaml", ".yml", ".csv", ".txt")
@@ -467,12 +468,12 @@ async def ledger_save(request: Request, folder: str):
 # ---- ツールの実行 ----
 
 @app.post("/p/{folder}/run/{action}")
-def run_action(request: Request, folder: str, action: str, csrf: str = Form(""), path: str = Form(""),
+def run_action(request: Request, folder: str, action: str, csrf: str = Form(""), path: str = Form(""), stage: str = Form(""),
                title: str = Form(""), final: str = Form(""), form: str = Form("")):
     _check_csrf(request, csrf)
     p = _project(request, folder)
     try:
-        msg = _run(p, action, path, title, final == "1", form)
+        msg = _run(p, action, path, title, final == "1", form, stage.strip())
         level = "ok"
     except (ValueError, FileNotFoundError, KeyError, OSError) as e:
         msg, level = f"エラー：{e}", "err"
@@ -482,7 +483,7 @@ def run_action(request: Request, folder: str, action: str, csrf: str = Form(""),
     return _redirect(f"/p/{quote(folder)}", msg, level)
 
 
-def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "") -> str:
+def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "", stage: str = "") -> str:
     if action == "form":
         draft = None
         if path:
@@ -510,6 +511,11 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
     if action == "env":
         out, n, imp, has_rl = env.run(p)
         return f"{out.name} を作成しました（{n}種、重要種 {imp}種）" + ("" if has_rl else "。重要種リストが未登録のため照合していません")
+    if action == "review":
+        res = review_report.run(p, stage=stage or None, final=final)
+        c = res.counts
+        return (f"{res.path.name} を作成しました（{res.source.name} から。○{c['○']} ×{c['×']} －{c['－']} 未記入{c['未記入']}、"
+                f"対応が未記入の指摘 {len(res.open_items)}件）" + ("" if final else "（下書き表示つき）"))
     if action == "schedule":
         res = schedule.run(p, draft=not final)
         made = f"工程データのひな形（{schedule.FILE.as_posix()}）を業務台帳から作りました。日付を入れてから、もう一度作ってください。" if res.created else ""

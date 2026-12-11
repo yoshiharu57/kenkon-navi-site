@@ -9,7 +9,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import bridge, check, env, ledger, forms, pdftext, photobook, project, quantity, quantity_parts, redlist, schedule
+from . import bridge, check, env, ledger, forms, pdftext, photobook, project, quantity, quantity_parts, redlist, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -97,6 +97,17 @@ def cmd_redlist(a):
     print(f"重要種リストを作成しました: {out}（{n}種）。出典は {out.with_name(redlist.SOURCE_FILE.name)}")
     for w in notes:
         print(f"  確認: {w}")
+
+
+def cmd_review(a):
+    res = review_report.run(_project(a.project), stage=a.stage, final=a.final)
+    c = res.counts
+    print(f"照査報告書を出力しました: {res.path}（{res.source.name} から。○{c['○']} ×{c['×']} －{c['－']} 未記入{c['未記入']}）"
+          + ("" if a.final else "（下書き表示つき）"))
+    for t in res.open_items:
+        print(f"  確認: 対応が未記入の指摘 {t}")
+    if res.blank_items:
+        print(f"  確認: 照査結果が未記入の項目 {len(res.blank_items)}件")
 
 
 def cmd_schedule(a):
@@ -237,6 +248,12 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--redlist", help="重要種リストCSV（省略時は standards/environment/redlist.csv）")
     s.set_defaults(func=cmd_env)
+
+    s = sub.add_parser("review", help="照査技術者が記入した照査チェックリストから照査報告書（Word）を作る")
+    s.add_argument("project")
+    s.add_argument("--stage", help="節目ごとの照査報告書にする段階（例: 2）。省略時は全段階（完了時）")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（照査技術者の確認後、未記入がないときだけ）")
+    s.set_defaults(func=cmd_review)
 
     s = sub.add_parser("schedule", help="工程データ（schedule/工程表.yaml）から業務工程表を作る")
     s.add_argument("project")

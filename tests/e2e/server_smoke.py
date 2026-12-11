@@ -116,7 +116,24 @@ def main() -> int:
         assert len(pics) == 6, pics
         step(f"写真台帳：写真 {len(pics)} 枚")
         run(c, b, "check")
-        download(c, b, "output/照査チェックリスト.xlsx")
+        # 照査：照査技術者が記入した照査チェックリストを「照査」に入れ、作り直しても記入が残ること、照査報告書
+        from openpyxl import load_workbook
+        wb = load_workbook(io.BytesIO(download(c, b, "output/照査チェックリスト.xlsx")))
+        ws = wb["照査チェックリスト"]
+        ws["H9"], ws["I9"] = "×", "CIの指摘"
+        filled = ROOT / "tests" / "e2e" / "照査済.xlsx"
+        wb.save(filled)
+        try:
+            upload(c, b, "review", [filled])
+        finally:
+            filled.unlink()
+        run(c, b, "check")
+        ws = load_workbook(io.BytesIO(download(c, b, "output/照査チェックリスト.xlsx")))["照査チェックリスト"]
+        assert ws["I9"].value == "CIの指摘", "照査技術者の記入が引き継がれていません"
+        assert "×1" in run(c, b, "review")
+        with zipfile.ZipFile(io.BytesIO(download(c, b, "output/照査報告書.docx"))) as z:
+            assert "CIの指摘" in z.read("word/document.xml").decode("utf-8")
+        step("照査報告書：記入の引き継ぎと集計")
 
         # 設計：数量計算書（ひな形の数量計算データ）と Word 化
         d = new_project(c, "CI-002", "町道サンプル線道路設計", "設計")

@@ -24,13 +24,15 @@
       ('bridge', '点検調書と国交省の点検記録様式1〜3を作る（Excel）', ['橋梁点検']),
       ('env', '確認種リスト・重要種照合を作る（Excel）', ['環境調査']),
       ('photos', '写真台帳を作る（Excel、A4に3枚）', ['設計','橋梁点検','環境調査']),
-      ('check', '整合チェック・照査チェックリストを作る', ['設計','橋梁点検','環境調査'])] %}
+      ('check', '整合チェック・照査チェックリストを作る', ['設計','橋梁点検','環境調査']),
+      ('review', '照査報告書を作る（Word）', ['設計','橋梁点検','環境調査'])] %}
     {% if led.get('業務区分') in kinds %}
-    <form method="post" action="/p/{{ folder | urlencode }}/run/{{ act }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ label }}</button>{% if act == 'bridge' %}<label class="check"><input type="checkbox" name="final" value="1"> 技術者が診断を確定した（国交省様式の「下書き」表示を外す）</label>{% endif %}</form>
+    <form method="post" action="/p/{{ folder | urlencode }}/run/{{ act }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ label }}</button>{% if act == 'review' %}<input name="stage" placeholder="段階（例: 2。空欄は全段階）" size="22"><label class="check"><input type="checkbox" name="final" value="1"> 照査技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'bridge' %}<label class="check"><input type="checkbox" name="final" value="1"> 技術者が診断を確定した（国交省様式の「下書き」表示を外す）</label>{% endif %}</form>
     {% endif %}
   {% endfor %}
   </div>
   {% if led.get('業務区分') == '橋梁点検' %}<p class="note">国交省の点検記録様式（道路橋データベース登録用）には、健全性の診断の区分と技術的な評価（A/B/C）は「診断（技術者記入）」の値だけを差し込む。写真は「写真」に入れた画像を自動で貼る（全景写真は点検データの「全景写真」で指定）。貼れなかった写真は点検調書の「国交省様式への差し込み」シートに「未貼付」と出る。</p>{% endif %}
+  <p class="note">照査チェックリストは、照査技術者が記入したものを「照査」にアップロードする。整合チェックを作り直しても、記入した照査結果・指摘事項・対応・所見は引き継がれる（項目がなくなった記入は「前回の記入」シートに残る）。照査報告書はその記入を集計して作る。段階を入れると節目ごとの照査報告書になる。</p>
   <p class="note">業務工程表は工程データ（schedule/工程表.yaml）から作る。初めて押すと業務台帳の業務内容・打合せからひな形ができるので、「編集」で作業の開始・終了と打合せの日を入れて、もう一度押す。業務計画書の下書きに 〔業務工程表〕 と書くと、Wordにするときに月単位の工程表が入る。</p>
   <p class="note">写真台帳は「写真」の画像を写真一覧（photos/写真台帳.csv）の順に並べる。一覧がなければ作り、新しい写真は末尾に足す。撮影日は写真の撮影情報から読む。説明・撮影場所は一覧の「編集」で書いてから、もう一度作る。</p>
   <p class="note">数量計算データ（quantities/*.yaml）では、式の代わりに<a href="/parts">数量計算の部品</a>（平均断面法・台形柱・長方形面積など）が使える。</p>

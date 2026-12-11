@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from openpyxl import load_workbook
 
-from kenkon import bridge, bridge_mlit, check, env, ledger, photobook, project, quantity, schedule
+from kenkon import bridge, bridge_mlit, check, env, ledger, photobook, project, quantity, review_report, schedule
 from kenkon.docx_writer import docx_text, markdown_to_docx, wareki_month
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -120,6 +120,70 @@ def test_quantity_summary(sample, tmp_path):
     assert m3["桁"] == 2
     text = "\n".join(notes)
     assert "単位がそろっていません" in text and "丸めの桁" in text and "区間」が書かれていない" in text
+
+
+def _fill_checklist(path, marks, footer=None):
+    wb = load_workbook(path)
+    ws = wb["照査チェックリスト"]
+    for r in range(9, ws.max_row + 1):
+        item = ws.cell(row=r, column=3).value
+        if item in marks:
+            for c, v in zip((8, 9, 10), marks[item]):
+                ws.cell(row=r, column=c).value = v
+        if footer and ws.cell(row=r, column=1).value in footer:
+            ws.cell(row=r, column=3).value = footer[ws.cell(row=r, column=1).value]
+    return wb
+
+
+def test_checklist_keeps_reviewer_entries(sample):
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)
+    check.run(p)
+    out = p / "output" / "照査チェックリスト.xlsx"
+    wb = _fill_checklist(out, {"現地踏査": ("×", "排水の写真がない", None), "設計条件": ("○", None, None)},
+                         {"照査技術者 所見": "おおむね良好"})
+    ws = wb["照査チェックリスト"]
+    ws.append([None, "9 廃止", "なくなった項目", None, None, None, None, "○", "前回のみ", None])
+    wb.save(out)
+    check.run(p)  # 作り直しても照査技術者の記入は消えない
+    wb = load_workbook(out)
+    ws = wb["照査チェックリスト"]
+    got = {ws.cell(row=r, column=3).value: (ws.cell(row=r, column=8).value, ws.cell(row=r, column=9).value)
+           for r in range(9, ws.max_row + 1)}
+    assert got["現地踏査"] == ("×", "排水の写真がない") and got["設計条件"] == ("○", None)
+    assert any(ws.cell(row=r, column=3).value == "おおむね良好" for r in range(9, ws.max_row + 1))
+    lost = wb["前回の記入"]
+    assert lost["B4"].value == "なくなった項目" and lost["D4"].value == "前回のみ"
+    # review/ に入れた記入済みのものが優先
+    (p / "review").mkdir()
+    _fill_checklist(out, {"現地踏査": ("×", "排水の写真がない", "2026-07-01 写真を追加")}).save(p / "review" / "照査済.xlsx")
+    check.run(p)
+    ws = load_workbook(out)["照査チェックリスト"]
+    assert any(ws.cell(row=r, column=10).value == "2026-07-01 写真を追加" for r in range(9, ws.max_row + 1))
+
+
+def test_review_report(sample):
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)  # 手元で作った出力が残っていても同じ結果にする
+    with pytest.raises(ValueError, match="照査チェックリストがありません"):
+        review_report.run(p)
+    check.run(p)
+    out = p / "output" / "照査チェックリスト.xlsx"
+    _fill_checklist(out, {"現地踏査": ("×", "排水の写真がない", None), "設計条件": ("○", None, None),
+                          "使用する技術基準": ("－", None, None)}).save(out)
+    res = review_report.run(p)
+    assert res.counts["○"] == 1 and res.counts["×"] == 1 and res.counts["－"] == 1
+    assert res.open_items == ["2 基本条件：現地踏査"] and res.counts["未記入"] == len(res.blank_items) > 0
+    text = docx_text(res.path)
+    assert "排水の写真がない" in text and "[要確認：対応]" in text and "[要確認：照査技術者の所見]" in text
+    assert "照査 花子" in text and "下書き" in text
+    res2 = review_report.run(p, stage="2")  # 節目ごとの照査報告書
+    assert res2.path.name == "照査報告書_段階2.docx" and res2.stages == ["2 基本条件"]
+    assert res2.counts == {"○": 1, "×": 1, "－": 1, "未記入": 0}
+    with pytest.raises(ValueError, match="下書き表示を外せません"):
+        review_report.run(p, stage="2", final=True)
+    with pytest.raises(ValueError, match="段階「9」"):
+        review_report.run(p, stage="9")
 
 
 def test_schedule(sample):

@@ -142,5 +142,7 @@ def run(project_dir: str | Path) -> tuple[Path, list[ledger_mod.Issue], list[Fin
 
     from . import checklist
     version, entries = checklist.build(project, led, documents, findings)
-    checklist.write_excel(led, version, entries, project / "output" / "照査チェックリスト.xlsx")
+    src = checklist.filled_source(project)
+    filled = checklist.read_filled(src) if src else None  # 照査技術者の記入を引き継ぐ
+    checklist.write_excel(led, version, entries, project / "output" / checklist.CHECKLIST_NAME, filled)
     return out, led.issues, findings

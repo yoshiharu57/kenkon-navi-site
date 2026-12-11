@@ -26,6 +26,10 @@ from . import quantity as quantity_mod
 ROOT = Path(__file__).resolve().parent.parent
 MASTER_FILE = ROOT / "standards" / "company" / "checklist.yaml"
 EXTRA_NAME = "drafts/照査項目_追加.yaml"
+CHECKLIST_NAME = "照査チェックリスト.xlsx"
+REVIEW_DIR = "review"   # 照査技術者が記入した照査チェックリストを入れるフォルダ
+FOOTER = ("照査技術者 所見", "照査技術者 署名・日付", "主任技術者 確認・日付")
+HEAD_ROW = 8
 
 OK, NG, NONE, INFO = "指摘なし", "指摘あり", "対象なし", "参考"
 
@@ -53,6 +57,67 @@ class Entry:
 
 class ChecklistError(ValueError):
     pass
+
+
+# ---- 照査技術者の記入（作り直しても引き継ぐ） ----
+
+@dataclass
+class Filled:
+    """照査チェックリストに照査技術者が記入した内容。キーは (段階, 照査項目)。"""
+    source: Path
+    rows: dict[tuple[str, str], tuple] = field(default_factory=dict)   # (照査結果, 指摘事項, 対応・確認日)
+    footer: dict[str, object] = field(default_factory=dict)
+    info: dict[str, str] = field(default_factory=dict)
+    order: list[tuple[str, str]] = field(default_factory=list)          # 記載順（記入のない行も含む）
+
+
+def filled_source(project: Path) -> Path | None:
+    """記入済みの照査チェックリスト：review/ の最も新しい .xlsx、なければ output/ のもの。"""
+    review = project / REVIEW_DIR
+    if review.is_dir():
+        files = [f for f in review.glob("*.xlsx") if not f.name.startswith(("~$", "."))]
+        if files:
+            return max(files, key=lambda f: f.stat().st_mtime)
+    out = project / "output" / CHECKLIST_NAME
+    return out if out.exists() else None
+
+
+def _blank(v) -> bool:
+    return v is None or (isinstance(v, str) and not v.strip())
+
+
+def read_filled(path: Path) -> Filled:
+    from openpyxl import load_workbook
+    try:
+        wb = load_workbook(path, data_only=True)
+    except Exception as e:
+        raise ChecklistError(f"{path.name} を読み込めません（{type(e).__name__}）") from None
+    if "照査チェックリスト" not in wb.sheetnames:
+        raise ChecklistError(f"{path.name} に「照査チェックリスト」シートがありません")
+    ws = wb["照査チェックリスト"]
+    head = next((r for r in range(1, 30) if ws.cell(row=r, column=3).value == "照査項目"), None)
+    if head is None:
+        raise ChecklistError(f"{path.name}: 見出しの行（照査項目）が見つかりません")
+    f = Filled(path)
+    for r in range(3, head):
+        for c in (2, 6):
+            k = ws.cell(row=r, column=c).value
+            if isinstance(k, str) and k:
+                f.info[k] = str(ws.cell(row=r, column=c + 1).value or "")
+    for r in range(head + 1, ws.max_row + 1):
+        label = ws.cell(row=r, column=1).value
+        if label in FOOTER:
+            f.footer[label] = ws.cell(row=r, column=3).value
+            continue
+        stage, item = ws.cell(row=r, column=2).value, ws.cell(row=r, column=3).value
+        if not stage or not item:
+            continue
+        key = (str(stage), str(item))
+        f.order.append(key)
+        vals = tuple(ws.cell(row=r, column=c).value for c in (8, 9, 10))
+        if not all(_blank(v) for v in vals):
+            f.rows[key] = vals
+    return f
 
 
 def load_master(path: Path = MASTER_FILE) -> tuple[str, list[dict]]:
@@ -296,6 +361,13 @@ def _photobook(c: _Context) -> Auto:
     return Auto(NG, hits) if hits else Auto(OK, [f"写真 {len(listed)}枚"])
 
 
+def _review_report(c: _Context) -> Auto:
+    reports = sorted((c.project / "output").glob("照査報告書*.docx")) if (c.project / "output").is_dir() else []
+    if not reports:
+        return Auto(NG, ["output/ に照査報告書がありません（照査チェックリストの記入後に「照査報告書を作る」）"])
+    return Auto(OK, [r.name for r in reports])
+
+
 def _records(c: _Context) -> Auto:
     return c.bridge_warnings("写真", "状態の記録", "構成要素「")
 
@@ -404,7 +476,7 @@ AUTO_CHECKS = {
     "成果品構成": _deliverables,
     "点検の前提": _premise, "点検記録": _records, "変状の進行": _progress, "技術的な評価": _evaluation,
     "特定事象": _events, "区分": _soundness, "診断の確定": _final, "様式1": _form1,
-    "調査時期": _seasons, "確認種": _species, "重要種リスト": _redlist, "写真台帳": _photobook,
+    "調査時期": _seasons, "確認種": _species, "重要種リスト": _redlist, "写真台帳": _photobook, "照査報告書": _review_report,
     "書類と台帳": lambda c: c.by_kind("台帳との不一致"),
     "未確定": lambda c: c.by_kind("確認待ち"),
     "用語": lambda c: c.by_kind("用語", "表記ゆれ"),
@@ -454,7 +526,9 @@ _B = Font(name="游ゴシック", size=10, bold=True)
 _WRAP = Alignment(wrap_text=True, vertical="top")
 
 
-def write_excel(led: ledger_mod.Ledger, version: str, entries: list[Entry], out_path: Path) -> Path:
+def write_excel(led: ledger_mod.Ledger, version: str, entries: list[Entry], out_path: Path,
+                filled: Filled | None = None) -> Path:
+    """照査チェックリストを書く。filled があれば、照査技術者の記入（照査結果・指摘事項・対応、所見・署名欄）を引き継ぐ。"""
     wb = Workbook()
     ws = wb.active
     ws.title = "照査チェックリスト"
@@ -471,7 +545,7 @@ def write_excel(led: ledger_mod.Ledger, version: str, entries: list[Entry], out_
         r, col = 3 + i // 2, (2, 6)[i % 2]
         ws.cell(row=r, column=col, value=k).font = _B
         ws.cell(row=r, column=col + 1, value=str(v or "")).font = _F
-    head_row = 8
+    head_row = HEAD_ROW
     heads = ["No.", "段階", "照査項目", "確認内容", "根拠", "自動チェック", "自動チェックの内容",
              "照査結果\n（○×－）", "指摘事項", "対応・確認日"]
     widths = [5, 14, 18, 44, 30, 16, 50, 10, 30, 18]
@@ -480,6 +554,7 @@ def write_excel(led: ledger_mod.Ledger, version: str, entries: list[Entry], out_
         cell.font, cell.fill, cell.border = Font(name="游ゴシック", size=10, bold=True, color="FFFFFF"), _HEAD, _BORDER
         cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
         ws.column_dimensions[cell.column_letter].width = w
+    used: set[tuple[str, str]] = set()
     dv = DataValidation(type="list", formula1='"○,×,－"', allow_blank=True)
     ws.add_data_validation(dv)
     r = head_row
@@ -499,12 +574,19 @@ def write_excel(led: ledger_mod.Ledger, version: str, entries: list[Entry], out_
             ws.cell(row=r, column=6).fill = _NG
         for c in (8, 9, 10):
             ws.cell(row=r, column=c).fill = _ENTRY
+        key = (e.stage, vals[2])
+        if filled and key in filled.rows:
+            for c, v in zip((8, 9, 10), filled.rows[key]):
+                ws.cell(row=r, column=c).value = v
+            used.add(key)
         ws.cell(row=r, column=8).alignment = Alignment(horizontal="center", vertical="top")
         dv.add(ws.cell(row=r, column=8))
     r += 2
-    for label in ("照査技術者 所見", "照査技術者 署名・日付", "主任技術者 確認・日付"):
+    for label in FOOTER:
         ws.cell(row=r, column=1, value=label).font = _B
         ws.merge_cells(start_row=r, start_column=3, end_row=r, end_column=10)
+        if filled and not _blank(filled.footer.get(label)):
+            ws.cell(row=r, column=3, value=filled.footer[label]).alignment = _WRAP
         for c in range(1, 11):
             ws.cell(row=r, column=c).border = _BORDER
         r += 1
@@ -530,6 +612,21 @@ def write_excel(led: ledger_mod.Ledger, version: str, entries: list[Entry], out_
                 cell = ws2.cell(row=r, column=c, value=v)
                 cell.font, cell.border, cell.alignment = _F, _BORDER, _WRAP
     ws2.freeze_panes = "A2"
+
+    if filled:
+        lost = [(k, v) for k, v in filled.rows.items() if k not in used]
+        ws3 = wb.create_sheet("前回の記入")
+        ws3["A1"] = (f"照査技術者の記入は {filled.source.name} から引き継いだ（{len(used)}項目）。"
+                     + (f"項目がなくなったため引き継げなかった記入 {len(lost)}件を下に残す。" if lost else "引き継げなかった記入はない。"))
+        ws3["A1"].font = _B
+        for c, (h, w) in enumerate(zip(["段階", "照査項目", "照査結果", "指摘事項", "対応・確認日"], [14, 22, 10, 40, 18]), 1):
+            cell = ws3.cell(row=3, column=c, value=h)
+            cell.font, cell.fill, cell.border = Font(name="游ゴシック", size=10, bold=True, color="FFFFFF"), _HEAD, _BORDER
+            ws3.column_dimensions[cell.column_letter].width = w
+        for i, ((stage, item), v) in enumerate(lost, 4):
+            for c, val in enumerate([stage, item, *v], 1):
+                cell = ws3.cell(row=i, column=c, value=val)
+                cell.font, cell.border, cell.alignment = _F, _BORDER, _WRAP
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(str(out_path))
