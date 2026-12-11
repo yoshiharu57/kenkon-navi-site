@@ -121,14 +121,25 @@ def main() -> int:
         # 設計：数量計算書（ひな形の数量計算データ）と Word 化
         d = new_project(c, "CI-002", "町道サンプル線道路設計", "設計")
         run(c, d, "quantity")
+        # 業務工程表：台帳の履行期間・業務内容・打合せからひな形を作る
+        r = c.post(f"/p/{d}/ledger", data={
+            "csrf": csrf(c, f"/p/{d}/ledger"), "業務番号": "CI-002", "業務名": "町道サンプル線道路設計", "業務区分": "設計",
+            "着手": "2026-06-01", "完了": "2027-02-26", "業務内容": "道路詳細設計, 0.8, km", "打合せ回数": "3",
+            "打合せ時期": "着手時, 中間, 成果品納入時"})
+        assert r.status_code == 303, r.status_code
+        assert "ひな形" in run(c, d, "schedule")
+        download(c, d, "output/業務工程表.xlsx")
         draft = ROOT / "tests" / "e2e" / "_下書き.md"
-        draft.write_text("# 業務計画書\n\n本業務は {{業務名}} である。\n", encoding="utf-8")
+        draft.write_text("# 業務計画書\n\n本業務は {{業務名}} である。\n\n## 3 業務工程\n\n〔業務工程表〕\n", encoding="utf-8")
         try:
             upload(c, d, "drafts", [draft])
         finally:
             draft.unlink()
         run(c, d, "docx", path="drafts/_下書き.md", title="業務計画書")
-        download(c, d, "output/業務計画書.docx")
+        with zipfile.ZipFile(io.BytesIO(download(c, d, "output/業務計画書.docx"))) as z:
+            body = z.read("word/document.xml").decode("utf-8")
+        assert "道路詳細設計" in body and "〔業務工程表〕" not in body, "工程表が Word に入っていません"
+        step("業務計画書：工程表を差し込み")
 
         r = c.get(f"/p/{b}/zip")
         assert r.status_code == 200 and r.content[:2] == b"PK"

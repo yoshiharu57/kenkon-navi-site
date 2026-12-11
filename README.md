@@ -58,6 +58,7 @@ python -m kenkon new R8-123 ○○線道路詳細設計業務委託 --type 設�
 python -m kenkon extract projects/<業務フォルダ>                      # PDFからテキストを取り出す
 python -m kenkon ledger  projects/<業務フォルダ>                      # 業務台帳を検証
 python -m kenkon docx    projects/<業務フォルダ> drafts/業務計画書.md --title 業務計画書
+python -m kenkon schedule projects/<業務フォルダ> [--final]           # 業務工程表（schedule/工程表.yaml、旬単位のExcelと計画書用の月単位の表）
 python -m kenkon quantity projects/<業務フォルダ>                     # 数量計算書（ファイルごと）と数量集計表（業務全体）
 python -m kenkon parts                                              # 数量計算の部品（よく使う式）の一覧
 python -m kenkon bridge  projects/<業務フォルダ> [--final]            # 点検調書（下書き）と国交省の点検記録様式1〜3

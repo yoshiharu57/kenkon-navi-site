@@ -19,6 +19,7 @@
   <div class="actions">
   {% for act, label, kinds in [
       ('extract', '発注者資料（PDF）から文字を取り出す', ['設計','橋梁点検','環境調査']),
+      ('schedule', '業務工程表を作る（Excel）', ['設計','橋梁点検','環境調査']),
       ('quantity', '数量計算書を作る（Excel）', ['設計','橋梁点検','環境調査']),
       ('bridge', '点検調書と国交省の点検記録様式1〜3を作る（Excel）', ['橋梁点検']),
       ('env', '確認種リスト・重要種照合を作る（Excel）', ['環境調査']),
@@ -30,6 +31,7 @@
   {% endfor %}
   </div>
   {% if led.get('業務区分') == '橋梁点検' %}<p class="note">国交省の点検記録様式（道路橋データベース登録用）には、健全性の診断の区分と技術的な評価（A/B/C）は「診断（技術者記入）」の値だけを差し込む。写真は「写真」に入れた画像を自動で貼る（全景写真は点検データの「全景写真」で指定）。貼れなかった写真は点検調書の「国交省様式への差し込み」シートに「未貼付」と出る。</p>{% endif %}
+  <p class="note">業務工程表は工程データ（schedule/工程表.yaml）から作る。初めて押すと業務台帳の業務内容・打合せからひな形ができるので、「編集」で作業の開始・終了と打合せの日を入れて、もう一度押す。業務計画書の下書きに 〔業務工程表〕 と書くと、Wordにするときに月単位の工程表が入る。</p>
   <p class="note">写真台帳は「写真」の画像を写真一覧（photos/写真台帳.csv）の順に並べる。一覧がなければ作り、新しい写真は末尾に足す。撮影日は写真の撮影情報から読む。説明・撮影場所は一覧の「編集」で書いてから、もう一度作る。</p>
   <p class="note">数量計算データ（quantities/*.yaml）では、式の代わりに<a href="/parts">数量計算の部品</a>（平均断面法・台形柱・長方形面積など）が使える。</p>
   <h3>下書き（Markdown）をWordにする</h3>
@@ -97,7 +99,7 @@
     </tr>
     {% endfor %}
     </table>
-    {% if a.key in ['drafts', 'quantities', 'bridge', 'env', 'forms'] %}
+    {% if a.key in ['drafts', 'schedule', 'quantities', 'bridge', 'env', 'forms'] %}
     <form method="post" action="/p/{{ folder | urlencode }}/newfile" class="inline">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="area" value="{{ a.key }}">
       <input name="name" placeholder="新しいファイル名" required> <button class="secondary">新規作成</button>

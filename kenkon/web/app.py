@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, bridge, check, env, forms, hikari, ledger, pdftext, photobook, project, quantity, quantity_parts
+from .. import __version__, bridge, check, env, forms, hikari, ledger, pdftext, photobook, project, quantity, quantity_parts, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -32,12 +32,13 @@ UPLOAD_AREAS = {
     "input": "発注者資料（特記仕様書・設計書・図面など）",
     "photos": "写真",
     "drafts": "下書き（Markdown・メモ）",
+    "schedule": "工程データ（YAML）",
     "quantities": "数量計算データ（YAML）",
     "bridge": "橋梁点検データ（YAML）",
     "env": "環境調査データ（CSV）",
     "forms": "発注者の様式（Excel .xlsx）と差し込み定義（YAML）",
 }
-EDITABLE_AREAS = ("drafts", "quantities", "bridge", "env", "forms", "photos")
+EDITABLE_AREAS = ("drafts", "schedule", "quantities", "bridge", "env", "forms", "photos")
 EDITABLE_SUFFIX = (".md", ".yaml", ".yml", ".csv", ".txt")
 MAX_UPLOAD = 200 * 1024 * 1024
 _BAD_NAME = re.compile(r"[\\/:*?\"<>|\x00-\x1f]")
@@ -509,6 +510,11 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
     if action == "env":
         out, n, imp, has_rl = env.run(p)
         return f"{out.name} を作成しました（{n}種、重要種 {imp}種）" + ("" if has_rl else "。重要種リストが未登録のため照合していません")
+    if action == "schedule":
+        res = schedule.run(p, draft=not final)
+        made = f"工程データのひな形（{schedule.FILE.as_posix()}）を業務台帳から作りました。日付を入れてから、もう一度作ってください。" if res.created else ""
+        return (f"{made}{res.xlsx.name} と {res.md.name} を作成しました（確認事項 {len(res.notes)}件）。"
+                f"下書きに {schedule.TOKEN} と書くと、Wordにするときこの表が入ります")
     if action == "photos":
         res = photobook.run(p, draft=not final)
         added = f"写真一覧（photos/{photobook.LIST_NAME}）に{len(res.added)}枚を追加しました。" if res.added else ""
@@ -524,7 +530,7 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
             raise ValueError("Wordにする下書き（drafts/*.md）を選んでください")
         name = _safe_name(title.strip() or src.stem)
         led = ledger.load(p)
-        out = markdown_to_docx(hikari.fill_tokens(src.read_text(encoding="utf-8"), led), p / "output" / f"{name}.docx",
+        out = markdown_to_docx(schedule.expand(hikari.fill_tokens(src.read_text(encoding="utf-8"), led), p), p / "output" / f"{name}.docx",
                                ledger=led, title=name, draft=not final)
         return f"{out.name} を作成しました" + ("（下書き表示なし：技術者確認済み）" if final else "（下書き表示つき）")
     raise ValueError(f"不明な操作です: {action}")

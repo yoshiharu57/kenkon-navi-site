@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from openpyxl import load_workbook
 
-from kenkon import bridge, bridge_mlit, check, env, ledger, photobook, project, quantity
+from kenkon import bridge, bridge_mlit, check, env, ledger, photobook, project, quantity, schedule
 from kenkon.docx_writer import docx_text, markdown_to_docx, wareki_month
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -120,6 +120,43 @@ def test_quantity_summary(sample, tmp_path):
     assert m3["桁"] == 2
     text = "\n".join(notes)
     assert "単位がそろっていません" in text and "丸めの桁" in text and "区間」が書かれていない" in text
+
+
+def test_schedule(sample):
+    p = sample("design")
+    res = schedule.run(p)
+    assert not res.created and res.notes == []
+    md = res.md.read_text(encoding="utf-8")
+    assert "| 道路詳細設計 |  | ■ | ■ | ■ | ■ | ■ |  |  |  |" in md and "| 打合せ | ◆ |  |  |  | ◆ |  |  |  | ◆ |" in md
+    ws = load_workbook(res.xlsx).active
+    assert ws["E4"].value == "令和8年6月" and ws["Z4"].value == "令和9年1月" and ws["E5"].value == "上"
+    assert ws["E6"].fill.fgColor.rgb.endswith("14305A") and ws["G6"].fill.fgColor.rgb in (None, "00000000")
+    assert ws["E13"].value == "◆" and ws["AE13"].value == "◆"  # 6月上旬・2月下旬
+    # 下書きの 〔業務工程表〕 は Word にするとき表に置き換わる
+    text = schedule.expand("## 3 業務工程\n\n〔業務工程表〕\n", p)
+    assert "| 照査 |" in text and schedule.TOKEN not in text
+
+
+def test_schedule_template_and_checks(sample):
+    p = sample("bridge")
+    res = schedule.run(p)  # ひな形は業務台帳から。日付は空欄（推測で埋めない）
+    assert res.created
+    raw = (p / schedule.FILE).read_text(encoding="utf-8")
+    assert "計画準備" in raw and "成果品納入" in raw
+    assert any("開始・終了が未記入" in n for n in res.notes)
+    assert "[要確認]" in res.md.read_text(encoding="utf-8")
+    led = ledger.load(p).data
+    begin = led["履行期間"]["着手"]
+    (p / schedule.FILE).write_text(f"""作業:
+  - {{名称: 点検, 開始: 2000-01-01, 終了: {begin}}}
+打合せ:
+  - {{名称: 着手時, 日: {begin}}}
+""", encoding="utf-8")
+    notes = schedule.run(p).notes
+    assert any("履行期間" in n and "外" in n for n in notes)
+    (p / schedule.FILE).write_text("作業:\n  - {名称: 逆, 開始: 2026-07-01, 終了: 2026-06-01}\n", encoding="utf-8")
+    with pytest.raises(schedule.ScheduleError, match="終了が開始より前"):
+        schedule.run(p)
 
 
 def test_photobook(sample):

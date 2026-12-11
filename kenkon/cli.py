@@ -9,7 +9,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import bridge, check, env, ledger, forms, pdftext, photobook, project, quantity, quantity_parts, redlist
+from . import bridge, check, env, ledger, forms, pdftext, photobook, project, quantity, quantity_parts, redlist, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -55,7 +55,7 @@ def cmd_docx(a):
     led = ledger.load(p)
     title = a.title or src.stem
     out = p / "output" / f"{title}.docx"
-    markdown_to_docx(fill_tokens(src.read_text(encoding="utf-8"), led), out, ledger=led, title=title, draft=not a.final)
+    markdown_to_docx(schedule.expand(fill_tokens(src.read_text(encoding="utf-8"), led), p), out, ledger=led, title=title, draft=not a.final)
     print(f"Wordを出力しました: {out}" + ("" if a.final else "（下書き表示つき）"))
 
 
@@ -96,6 +96,15 @@ def cmd_redlist(a):
     out, n, notes = redlist.run(Path(a.source), Path(a.out) if a.out else redlist.REDLIST_FILE)
     print(f"重要種リストを作成しました: {out}（{n}種）。出典は {out.with_name(redlist.SOURCE_FILE.name)}")
     for w in notes:
+        print(f"  確認: {w}")
+
+
+def cmd_schedule(a):
+    res = schedule.run(_project(a.project), draft=not a.final)
+    if res.created:
+        print(f"工程データのひな形を作りました: {schedule.FILE.as_posix()}（業務台帳の業務内容・打合せから。日付は空欄）")
+    print(f"業務工程表を出力しました: {res.xlsx}、{res.md.name}（下書きの {schedule.TOKEN} はWordにするときこの表になる）")
+    for w in res.notes:
         print(f"  確認: {w}")
 
 
@@ -228,6 +237,11 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--redlist", help="重要種リストCSV（省略時は standards/environment/redlist.csv）")
     s.set_defaults(func=cmd_env)
+
+    s = sub.add_parser("schedule", help="工程データ（schedule/工程表.yaml）から業務工程表を作る")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_schedule)
 
     s = sub.add_parser("photos", help="photos/ の写真と写真一覧から写真台帳（Excel、A4に3枚）を作る")
     s.add_argument("project")
