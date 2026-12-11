@@ -67,6 +67,7 @@ python -m kenkon redlist <レッドリストのExcelのフォルダ>            
 python -m kenkon form    projects/<業務フォルダ> [差し込み定義] [--draft drafts/打合せ記録簿.md]  # 発注者の様式（Excel）に差し込む
 python -m kenkon photos  projects/<業務フォルダ> [--final]            # 写真台帳（photos/写真台帳.csv の順、A4縦に3枚）
 python -m kenkon check   projects/<業務フォルダ>                      # 整合チェックと照査チェックリスト（Excel）。review/ の記入済みのものから記入を引き継ぐ
+python -m kenkon delivery projects/<業務フォルダ>                     # 成果品の取りまとめ（下書き・[要確認]の残りを調べ、なければZIP）
 python -m kenkon review  projects/<業務フォルダ> [--stage 2] [--final] # 照査報告書（記入済みの照査チェックリストを集計、Word）
 ```
 

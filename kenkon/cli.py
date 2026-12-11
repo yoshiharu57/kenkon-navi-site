@@ -9,7 +9,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import bridge, check, env, ledger, forms, pdftext, photobook, project, quantity, quantity_parts, redlist, review_report, schedule
+from . import bridge, check, delivery, env, ledger, forms, pdftext, photobook, project, quantity, quantity_parts, redlist, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -97,6 +97,19 @@ def cmd_redlist(a):
     print(f"重要種リストを作成しました: {out}（{n}種）。出典は {out.with_name(redlist.SOURCE_FILE.name)}")
     for w in notes:
         print(f"  確認: {w}")
+
+
+def cmd_delivery(a):
+    res = delivery.run(_project(a.project))
+    if res.created:
+        print(f"成果品の構成のひな形を作りました: {delivery.FILE.as_posix()}（業務台帳の成果品から。ファイルは名前で選んだ候補なので確かめて直す）")
+    print(f"成果品一覧を出力しました: {res.list_path}")
+    if res.zip_path:
+        print(f"成果品をまとめました: {res.zip_path}")
+    else:
+        print("ZIP は作っていません（次の指摘を直してから、もう一度実行してください）")
+        for t in res.problems:
+            print(f"  確認: {t}")
 
 
 def cmd_review(a):
@@ -248,6 +261,10 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--redlist", help="重要種リストCSV（省略時は standards/environment/redlist.csv）")
     s.set_defaults(func=cmd_env)
+
+    s = sub.add_parser("delivery", help="成果品の構成（delivery/成果品.yaml）を確かめ、指摘がなければ成果品のZIPを作る")
+    s.add_argument("project")
+    s.set_defaults(func=cmd_delivery)
 
     s = sub.add_parser("review", help="照査技術者が記入した照査チェックリストから照査報告書（Word）を作る")
     s.add_argument("project")

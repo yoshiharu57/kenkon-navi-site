@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, bridge, check, env, forms, hikari, ledger, pdftext, photobook, project, quantity, quantity_parts, review_report, schedule
+from .. import __version__, bridge, check, delivery, env, forms, hikari, ledger, pdftext, photobook, project, quantity, quantity_parts, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -38,8 +38,9 @@ UPLOAD_AREAS = {
     "env": "環境調査データ（CSV）",
     "forms": "発注者の様式（Excel .xlsx）と差し込み定義（YAML）",
     "review": "照査（照査技術者が記入した照査チェックリスト .xlsx）",
+    "delivery": "成果品の構成（YAML）と、建コンナビで作らない成果品（図面のPDF・CADなど）",
 }
-EDITABLE_AREAS = ("drafts", "schedule", "quantities", "bridge", "env", "forms", "photos")
+EDITABLE_AREAS = ("drafts", "delivery", "schedule", "quantities", "bridge", "env", "forms", "photos")
 EDITABLE_SUFFIX = (".md", ".yaml", ".yml", ".csv", ".txt")
 MAX_UPLOAD = 200 * 1024 * 1024
 _BAD_NAME = re.compile(r"[\\/:*?\"<>|\x00-\x1f]")
@@ -511,6 +512,13 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
     if action == "env":
         out, n, imp, has_rl = env.run(p)
         return f"{out.name} を作成しました（{n}種、重要種 {imp}種）" + ("" if has_rl else "。重要種リストが未登録のため照合していません")
+    if action == "delivery":
+        res = delivery.run(p)
+        made = f"成果品の構成のひな形（{delivery.FILE.as_posix()}）を業務台帳から作りました。ファイルを確かめてから、もう一度押してください。" if res.created else ""
+        if res.zip_path:
+            return f"{made}{res.zip_path.name} と {res.list_path.name} を作成しました"
+        return (f"{made}{res.list_path.name} を作成しました。指摘が {len(res.problems)}件あるため ZIP は作っていません"
+                f"（{'／'.join(res.problems[:3])}{' ほか' if len(res.problems) > 3 else ''}）")
     if action == "review":
         res = review_report.run(p, stage=stage or None, final=final)
         c = res.counts

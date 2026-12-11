@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from openpyxl import load_workbook
 
-from kenkon import bridge, bridge_mlit, check, env, ledger, photobook, project, quantity, review_report, schedule
+from kenkon import bridge, bridge_mlit, check, delivery, env, ledger, photobook, project, quantity, review_report, schedule
 from kenkon.docx_writer import docx_text, markdown_to_docx, wareki_month
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -184,6 +184,49 @@ def test_review_report(sample):
         review_report.run(p, stage="2", final=True)
     with pytest.raises(ValueError, match="段階「9」"):
         review_report.run(p, stage="9")
+
+
+def test_delivery(sample):
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)
+    quantity.run(p)  # 下書き表示つき
+    res = delivery.run(p)  # 1回目はひな形を作るだけ（ZIPは作らない）
+    assert res.created and res.zip_path is None
+    raw = (p / delivery.FILE).read_text(encoding="utf-8")
+    assert "名称: 照査報告書" in raw and "output/数量集計表.xlsx" in raw
+    res = delivery.run(p)
+    text = "\n".join(res.problems)
+    assert res.zip_path is None and "数量計算書：output/数量計算書_土工.xlsx: 「下書き」の表示" in text and "照査報告書" not in raw.split("名称: 照査報告書")[0]
+    assert "報告書：ファイルが指定されていません" in text
+    # 技術者の確認後（下書き表示なし）。[要確認] が残っている Word、業務フォルダの外・input/ は指摘する
+    quantity.run(p, draft=False)
+    markdown_to_docx("# 報告書\n\n本文。\n", p / "output" / "報告書.docx", draft=False)
+    markdown_to_docx("# 照査報告書\n\n所見：[要確認：照査技術者の所見]\n", p / "output" / "照査報告書.docx", draft=False)
+    (p / "delivery" / "図面.pdf").write_bytes(b"%PDF-1.4 sample")
+    (p / delivery.FILE).write_text("""成果品:
+  - {名称: 報告書, 部数: 2, ファイル: [output/報告書.docx]}
+  - {名称: 設計図, ファイル: [delivery/図面.pdf, ../ledger.json, input/x.pdf]}
+  - {名称: 数量計算書, ファイル: [output/数量計算書_土工.xlsx, output/数量集計表.xlsx]}
+  - {名称: 照査報告書, ファイル: [output/照査報告書.docx]}
+""", encoding="utf-8")
+    text = "\n".join(delivery.run(p).problems)
+    assert "../ledger.json: 使えない場所" in text and "input/x.pdf: 使えない場所" in text
+    assert "照査報告書.docx: [要確認] が 1件" in text and "下書き" not in text
+    (p / delivery.FILE).write_text("""成果品:
+  - {名称: 報告書, 部数: 2, ファイル: [output/報告書.docx]}
+  - {名称: 設計図, ファイル: [delivery/図面.pdf]}
+  - {名称: 数量計算書, ファイル: [output/数量計算書_土工.xlsx, output/数量集計表.xlsx]}
+""", encoding="utf-8")
+    res = delivery.run(p)
+    assert res.problems == [] and res.zip_path.name == "成果品_R8-サンプル-001.zip"
+    import zipfile
+    names = zipfile.ZipFile(res.zip_path).namelist()
+    assert names == ["01_報告書/報告書.docx", "02_設計図/図面.pdf", "03_数量計算書/数量計算書_土工.xlsx", "03_数量計算書/数量集計表.xlsx"]
+    ws = load_workbook(res.list_path).active
+    assert ws["A2"].value.startswith("ZIP：成果品_") and ws["E5"].value == "OK"
+    # 指摘が出たら古い ZIP は消す
+    quantity.run(p)
+    assert delivery.run(p).zip_path is None and not res.zip_path.exists()
 
 
 def test_schedule(sample):

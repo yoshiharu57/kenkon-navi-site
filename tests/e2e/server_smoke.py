@@ -134,6 +134,8 @@ def main() -> int:
         with zipfile.ZipFile(io.BytesIO(download(c, b, "output/照査報告書.docx"))) as z:
             assert "CIの指摘" in z.read("word/document.xml").decode("utf-8")
         step("照査報告書：記入の引き継ぎと集計")
+        assert "ひな形" in run(c, b, "delivery") and "ZIP は作っていません" in run(c, b, "delivery")  # 下書きが残っている
+        download(c, b, "output/成果品一覧.xlsx")
 
         # 設計：数量計算書（ひな形の数量計算データ）と Word 化
         d = new_project(c, "CI-002", "町道サンプル線道路設計", "設計")
