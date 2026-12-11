@@ -262,3 +262,83 @@ def test_check_finds_mismatches(sample):
     # 正しいサンプルの計画書には不一致の指摘が出ない
     ok = [f for f in findings if f.file == "drafts/業務計画書.md" and f.kind == "台帳との不一致"]
     assert ok == []
+
+
+# ---- 照査チェックリスト ----
+
+def _checklist(p):
+    ws = load_workbook(p / "output" / "照査チェックリスト.xlsx")["照査チェックリスト"]
+    rows = {}
+    for row in ws.iter_rows(min_row=9, values_only=True):
+        if row[0] is None:
+            break
+        rows[row[2]] = row
+    return ws, rows
+
+
+def test_checklist_design(sample):
+    p = sample("design")
+    check.run(p)
+    ws, rows = _checklist(p)
+    assert "照査 花子" in [c.value for c in ws[3] + ws[4] + ws[5] + ws[6]]
+    assert rows["業務計画書の記載事項"][5].startswith("指摘あり")
+    assert "業務組織計画" in rows["業務計画書の記載事項"][6]
+    assert rows["数量計算の根拠"][5] == "指摘なし"
+    assert rows["未確定の箇所"][5] == "指摘あり（1件）"
+    assert rows["赤黄チェック"][5] == "（目視で確認）"
+    assert rows["赤黄チェック"][7] in (None, "")  # 照査結果は照査技術者が記入する
+    assert "点検調書 様式1〜3" not in rows  # 橋梁点検の項目は出ない
+    assert ws.data_validations.dataValidation[0].formula1 == '"○,×,－"'
+
+
+def test_checklist_quantity_in_documents(sample):
+    p = sample("design")
+    (p / "drafts" / "報告書.md").write_text("掘削は 500 m3 とする。\n盛土 20 m3\n", encoding="utf-8")
+    check.run(p)
+    _, rows = _checklist(p)
+    row = rows["報告書と数量計算書の数量"]
+    assert row[5] == "指摘あり（1件）" and "数量計算書 土工.yaml: 518m3" in row[6]
+    (p / "drafts" / "報告書.md").write_text("掘削は 518 m3 とする。\n", encoding="utf-8")
+    check.run(p)
+    assert _checklist(p)[1]["報告書と数量計算書の数量"][5] == "指摘なし"
+
+
+def test_checklist_extra_items_and_bad_key(sample):
+    p = sample("design")
+    extra = p / "drafts" / "照査項目_追加.yaml"
+    extra.write_text("- {段階: 3 細部条件, 項目: 排水計算, 確認内容: 特記仕様書の降雨強度式を使っているか, 根拠: 特記仕様書 p.3}\n"
+                     "- {段階: 3 細部条件, 区分: [橋梁点検], 項目: 対象外, 確認内容: x}\n", encoding="utf-8")
+    check.run(p)
+    _, rows = _checklist(p)
+    assert "排水計算（業務固有）" in rows and "対象外" not in rows
+    extra.write_text("- {段階: 1, 項目: x, 確認内容: y, 自動: 存在しない}\n", encoding="utf-8")
+    from kenkon import checklist
+    with pytest.raises(checklist.ChecklistError, match="存在しない"):
+        check.run(p)
+    extra.write_text("- 段階: 1\n  項目: x\n 確認内容: y\n", encoding="utf-8")
+    with pytest.raises(checklist.ChecklistError, match="書き方に誤り"):
+        check.run(p)
+
+
+def test_checklist_bridge_final_by_engineer(sample):
+    p = sample("bridge")
+    check.run(p)
+    _, rows = _checklist(p)
+    assert rows["診断の確定"][5] == "指摘あり（1件）"
+    assert rows["前回点検との比較"][5].startswith("指摘あり")
+    y = p / "bridge" / "inspection.yaml"
+    text = y.read_text(encoding="utf-8").replace("健全性の診断の区分: null", "健全性の診断の区分: III")
+    text = text.replace('確定者: ""', "確定者: 点検 太郎").replace('確定日: ""', "確定日: 2026-11-30")
+    y.write_text(text, encoding="utf-8")
+    check.run(p)
+    _, rows = _checklist(p)
+    assert rows["診断の確定"][5] == "指摘なし" and "点検 太郎" in rows["診断の確定"][6]
+
+
+def test_checklist_env(sample):
+    p = sample("env")
+    check.run(p)
+    _, rows = _checklist(p)
+    assert rows["重要種の照合"][5].startswith("指摘あり")  # 標準の重要種リストは未登録
+    assert rows["調査の実施時期"][5] == "参考" and "春季" in rows["調査の実施時期"][6]
+    assert "赤黄チェック" not in rows

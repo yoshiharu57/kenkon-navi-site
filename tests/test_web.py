@@ -178,6 +178,19 @@ def test_hikari_prompt_mask_and_paste_back(web):
     r = taro.post(f"/p/{folder}/hikari/save", data={"csrf": csrf, "name": "業務計画書", "text": "x"}, follow_redirects=False)
     assert "level=err" in r.headers["location"]
 
+    # 業務固有の照査項目（YAML）を貼り戻すと、照査チェックリストに入る
+    r = taro.get(f"/p/{folder}/hikari", params={"doc": "checklist", "mask": "1"})
+    assert 'value="照査項目_追加.yaml"' in r.text and "YAML だけを出力する" in r.text
+    answer = "```yaml\n- 段階: 2 基本条件\n  項目: 〔発注者〕指定の排水計算\n  確認内容: 降雨強度式が特記どおりか\n  根拠: 特記仕様書 p.3\n```"
+    r = taro.post(f"/p/{folder}/hikari/save", data={"csrf": csrf, "name": "照査項目_追加.yaml", "text": answer},
+                  follow_redirects=False)
+    assert r.status_code == 303
+    assert taro.post(f"/p/{folder}/run/check", data={"csrf": csrf}, follow_redirects=False).status_code == 303
+    from openpyxl import load_workbook
+    ws = load_workbook(store.projects_dir() / folder / "output" / "照査チェックリスト.xlsx")["照査チェックリスト"]
+    items = [row[2] for row in ws.iter_rows(min_row=9, values_only=True) if row[0]]
+    assert any(i and i.endswith("指定の排水計算（業務固有）") and "〔" not in i for i in items)
+
     # 基準の要点は配布できるが、それ以外は不可
     assert taro.get("/standards/file", params={"path": "standards/tochigi/common-spec.md"}).status_code == 200
     assert taro.get("/standards/file", params={"path": "CLAUDE.md"}).status_code == 403

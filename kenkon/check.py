@@ -112,8 +112,11 @@ def run(project_dir: str | Path) -> tuple[Path, list[ledger_mod.Issue], list[Fin
     led = ledger_mod.load(project)
     terms = load_terms()
     findings: list[Finding] = []
+    documents: list[tuple[str, str]] = []
     for path, text in _documents(project, led):
-        findings += check_text(path.relative_to(project).as_posix(), text, led, terms)
+        rel = path.relative_to(project).as_posix()
+        documents.append((rel, text))
+        findings += check_text(rel, text, led, terms)
 
     out = project / "output" / "照査チェック結果.md"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -134,5 +137,10 @@ def run(project_dir: str | Path) -> tuple[Path, list[ledger_mod.Issue], list[Fin
     else:
         lines.append("- 指摘なし")
     lines += ["", "## 3. 照査技術者の確認欄", "", "- 確認者：", "- 確認日：", "- 所見：", ""]
+    lines[3:3] = ["", "照査項目ごとの確認は output/照査チェックリスト.xlsx で行う。"]
     out.write_text("\n".join(lines), encoding="utf-8")
+
+    from . import checklist
+    version, entries = checklist.build(project, led, documents, findings)
+    checklist.write_excel(led, version, entries, project / "output" / "照査チェックリスト.xlsx")
     return out, led.issues, findings

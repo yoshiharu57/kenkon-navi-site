@@ -35,7 +35,7 @@ AIは**下書きと整理**を担当し、**技術的な判断と最終責任は
 2. 設計書・特記仕様書を `input/` に入れ、`python -m kenkon extract <フォルダ>` でテキストを取り出す
 3. 専門AI担当 `ledger-extractor` で業務台帳を作り、`python -m kenkon ledger <フォルダ>` で検証する
 4. 書類ごとの専門AI担当で下書きを `drafts/` に書き、`python -m kenkon docx` でWordにする
-5. `python -m kenkon check <フォルダ>` で整合チェックし、照査技術者が照査する
+5. `python -m kenkon check <フォルダ>` で整合チェックと照査チェックリスト（`output/照査チェックリスト.xlsx`）を作り、照査技術者が照査する
 
 ## 専門AI担当（`.claude/agents/`）
 

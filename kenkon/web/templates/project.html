@@ -22,7 +22,7 @@
       ('quantity', '数量計算書を作る（Excel）', ['設計','橋梁点検','環境調査']),
       ('bridge', '点検調書 様式1〜3を作る（Excel）', ['橋梁点検']),
       ('env', '確認種リスト・重要種照合を作る（Excel）', ['環境調査']),
-      ('check', '整合チェックを行う', ['設計','橋梁点検','環境調査'])] %}
+      ('check', '整合チェック・照査チェックリストを作る', ['設計','橋梁点検','環境調査'])] %}
     {% if led.get('業務区分') in kinds %}
     <form method="post" action="/p/{{ folder | urlencode }}/run/{{ act }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ label }}</button></form>
     {% endif %}

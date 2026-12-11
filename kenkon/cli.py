@@ -89,6 +89,7 @@ def cmd_env(a):
 def cmd_check(a):
     out, issues, findings = check.run(_project(a.project))
     print(f"照査チェック結果を出力しました: {out}（台帳 {len(issues)}件、書類 {len(findings)}件）")
+    print(f"照査チェックリストを出力しました: {out.parent / '照査チェックリスト.xlsx'}（照査結果の欄は照査技術者が記入）")
 
 
 def _use_data_dir(a):

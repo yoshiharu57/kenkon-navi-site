@@ -465,7 +465,8 @@ def _run(p: Path, action: str, path: str, title: str, final: bool) -> str:
         return f"{out.name} を作成しました（{n}種、重要種 {imp}種）" + ("" if has_rl else "。重要種リストが未登録のため照合していません")
     if action == "check":
         out, issues, findings = check.run(p)
-        return f"{out.name} を作成しました（台帳 {len(issues)}件、書類 {len(findings)}件）"
+        return (f"{out.name} と 照査チェックリスト.xlsx を作成しました（台帳 {len(issues)}件、書類 {len(findings)}件）。"
+                "チェックリストの照査結果の欄は照査技術者が記入します")
     if action == "docx":
         src = _safe_path(p, path)
         if src.suffix != ".md" or not src.is_file():
@@ -511,7 +512,7 @@ def hikari_page(request: Request, folder: str, doc: str = "plan", attach: str = 
     return templates.TemplateResponse(request, "hikari.html", _ctx(
         request, folder=folder, led=led.data, doc=doc, title=title, prompt=prompt, notes=notes, masked=masked,
         attach=attach, ask=ask, docs=hikari.docs_for(led.data.get("業務区分", "")), attachments=_attachments(p),
-        save_name=title.split("（")[0]))
+        save_name=hikari.DOCS[doc].get("save_name") or title.split("（")[0] + ".md"))
 
 
 @app.post("/p/{folder}/hikari/save")
@@ -520,7 +521,9 @@ def hikari_save(request: Request, folder: str, csrf: str = Form(""), name: str =
     _check_csrf(request, csrf)
     p = _project(request, folder)
     name = _safe_name(name.strip())
-    if not name.lower().endswith(".md"):
+    if name == "照査項目_追加.yaml":
+        pass  # 業務固有の照査項目（照査チェックリストに追加される）
+    elif not name.lower().endswith(".md"):
         name += ".md"
     target = _editable(p, f"drafts/{name}")
     if target.exists() and overwrite != "1":
@@ -530,8 +533,9 @@ def hikari_save(request: Request, folder: str, csrf: str = Form(""), name: str =
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(body, encoding="utf-8")
     store.audit(_user(request), "光AIの回答を保存", folder, f"drafts/{name}", _ip(request))
-    return _redirect(f"/p/{quote(folder)}/edit?path={quote('drafts/' + name)}",
-                     "保存しました（伏せ字は台帳の値に戻しています）。内容を確認し、Wordにしてください")
+    msg = ("保存しました。「整合チェック・照査チェックリストを作る」を押すと、照査チェックリストに業務固有の項目として入ります"
+           if name.endswith(".yaml") else "保存しました（伏せ字は台帳の値に戻しています）。内容を確認し、Wordにしてください")
+    return _redirect(f"/p/{quote(folder)}/edit?path={quote('drafts/' + name)}", msg)
 
 
 @app.get("/standards", response_class=HTMLResponse)
