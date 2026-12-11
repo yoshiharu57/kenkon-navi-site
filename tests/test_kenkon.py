@@ -236,14 +236,56 @@ def test_bridge_mlit_draft_has_no_ai_judgement(sample):
     assert "未確定" in m.warnings[0]
     # 様式の保護・プルダウン・画像はそのまま、印刷ヘッダーに下書き表示
     with zipfile.ZipFile(m.path) as z, zipfile.ZipFile(bridge_mlit.TEMPLATE) as t:
-        assert sorted(z.namelist()) == sorted(t.namelist())
+        assert set(t.namelist()) <= set(z.namelist())
         x = z.read("xl/worksheets/sheet2.xml").decode()
         assert "<sheetProtection" in x and "【下書き】" in x
         assert x.count("<x14:dataValidation ") == t.read("xl/worksheets/sheet2.xml").decode().count("<x14:dataValidation ")
     wb = load_workbook(out)
     assert "国交省様式への差し込み" in wb.sheetnames
     photos = [r for r in wb["国交省様式への差し込み"].iter_rows(values_only=True) if r[1] == "写真01"]
-    assert photos and photos[0][2] == "P001.jpg"
+    assert photos and photos[0][2] == "P001.jpg" and photos[0][6] == "貼付済"
+    assert m.pictures == 6   # 全景写真＋状況写真5枚
+
+
+def test_bridge_mlit_pictures(sample):
+    """写真を様式の枠に貼る：オブジェクト名・JPEG・回転の補正・見つからない写真・photos/ の外は読まない。"""
+    import re
+    import zipfile
+    from PIL import Image
+    p = sample("bridge")
+    # 縦向きに撮った写真（回転情報 6 = 90度）を入れる
+    im = Image.new("RGB", (400, 300), (200, 0, 0))
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    im.save(p / "photos" / "P010.jpg", "JPEG", exif=exif)
+    (p / "photos" / "P020.jpg").unlink()
+    y = p / "bridge" / "inspection.yaml"
+    y.write_text(y.read_text(encoding="utf-8").replace("P030.jpg", "../ledger.json"), encoding="utf-8")
+    _, insp = bridge.run(p)
+    m = insp.mlit
+    assert m.pictures == 4
+    text = "\n".join(m.warnings)
+    assert "P020.jpg" in text and "../ledger.json" in text
+    with zipfile.ZipFile(m.path) as z:
+        ct = z.read("[Content_Types].xml").decode()
+        assert 'Extension="jpeg"' in ct and "kenkon_drawing" in ct
+        d2 = z.read("xl/drawings/kenkon_drawing2.xml").decode()
+        names = re.findall(r'name="([^"]+)"', d2)
+        assert names == ["写真01", "写真02", "写真03"]
+        assert "kenkon_drawing2.xml" in z.read("xl/worksheets/_rels/sheet3.xml.rels").decode()
+        s3 = z.read("xl/worksheets/sheet3.xml").decode()
+        assert '<drawing r:id="rIdKenkon2"/><extLst>' in s3 or s3.endswith('<drawing r:id="rIdKenkon2"/></worksheet>')
+        assert re.findall(r'name="([^"]+)"', z.read("xl/drawings/kenkon_drawing1.xml").decode()) == ["全景写真"]
+        # 回転が直って縦長（300x400）になっている
+        third = [n for n in z.namelist() if n.startswith("xl/media/kenkon_2_03")][0]
+        from io import BytesIO
+        assert Image.open(BytesIO(z.read(third))).size == (300, 400)
+    s2 = _mlit_cells(m.path, "様式-2", ["C10", "R10", "C29"])
+    assert s2["C10"] is None and s2["R10"] is None and s2["C29"] is None
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        assert load_workbook(m.path)  # Excel として開ける
 
 
 def test_bridge_mlit_uses_engineer_values(sample):

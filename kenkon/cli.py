@@ -79,7 +79,8 @@ def cmd_bridge(a):
         print(f"  確認: {w}")
     m = insp.mlit
     print(f"国交省の点検記録様式（様式1〜3）を出力しました{'' if m.final else '（下書き）'}: {m.path}")
-    print(f"  写真 {len(m.photos)}枚に写真番号を割り当てました（画像の貼り付けは点検調書の「国交省様式への差し込み」シートを参照）")
+    print(f"  状況写真 {len(m.photos)}枚に写真番号を割り当て、photos/ の写真を {m.pictures}枚 貼りました"
+          "（対応は点検調書の「国交省様式への差し込み」シート）")
     for w in m.warnings:
         print(f"  様式の確認: {w}")
 

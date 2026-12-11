@@ -11,8 +11,9 @@
 - 「告示に基づく健全性の診断の区分」と「技術的な評価結果（A/B/C）」は、bridge/inspection.yaml の
   「診断（技術者記入）」に技術者が記入した値だけを差し込む。AI・担当者の（案）は差し込まない。
   未確定のときは空欄のまま出力し、確認事項に挙げる。
-- 写真（画像）は貼り付けない。写真番号の割り当てを点検調書の「国交省様式への差し込み」シートに示すので、
-  技術者が様式の注意事項（オブジェクト名「全景写真」「写真01」…）に従って貼り付ける。
+- 写真は bridge/inspection.yaml で状態の記録に紐付けたものを、photos/ から読んで様式2の枠に貼る
+  （様式の注意事項どおり JPEG、オブジェクト名「写真01」…、全景写真は「全景写真」。最大20枚）。
+  撮影時の回転を直し、長辺 1600 画素に縮める。写真番号の割り当ては点検調書の「国交省様式への差し込み」シートに示す。
 """
 
 from __future__ import annotations
@@ -66,8 +67,9 @@ DRAFT_HEADER = "&amp;R&amp;\"-,Bold\"&amp;14【下書き】技術者の確認前
 
 
 class MlitResult:
-    def __init__(self, path: Path, warnings_: list[str], photos: list[dict], final: bool):
+    def __init__(self, path: Path, warnings_: list[str], photos: list[dict], final: bool, pictures: int = 0):
         self.path = path
+        self.pictures = pictures  # 貼り付けた写真の数（全景写真を含む）
         self.warnings = warnings_
         self.photos = photos   # {"番号", "ファイル", "構成要素", "部材番号", "想定する状況"}
         self.final = final
@@ -170,6 +172,8 @@ _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 def _cell_xml(ref: str, style: str, value) -> str:
     s = f' s="{style}"' if style else ""
+    if value is None:  # 空にする（写真を貼った枠の案内文など）
+        return f'<c r="{ref}"{s}/>'
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return f'<c r="{ref}"{s}><v>{value}</v></c>'
     text = _CTRL.sub("", str(value)).replace("\r\n", "\n").replace("\r", "\n")
@@ -403,12 +407,169 @@ def _keep_preset(xml: str, values: dict[str, object]) -> dict[str, object]:
     return out
 
 
-def write_mlit(insp: Inspection, out_path: str | Path, final: bool = False, template: Path = TEMPLATE) -> MlitResult:
+# ---------------------------------------------------------------- 写真の貼り付け
+
+EMU_PER_PX = 9525
+PHOTO_MAX_PX = 1600       # 長辺をこの大きさまで縮める（様式のファイルを重くしない）
+MDW = 7                   # 列幅（文字数）を画素にするときの最大数字幅（目安）
+PHOTO_SLOTS = {           # 写真を置く枠（左上・右下のセル、1始まりの列番号・行番号）
+    "全景写真": ("様式-1", (16, 37), (34, 48)),                                 # P37:AH48
+}
+
+
+def _s2_slot(i: int):
+    r0 = 7 + 19 * (i // 2)
+    return ("様式-2", (3, r0 + 3), (13, r0 + 15)) if i % 2 == 0 else ("様式-2", (18, r0 + 3), (28, r0 + 15))
+
+
+def _sheet_geometry(xml: str):
+    """列幅・行高を画素で返す関数（様式のXMLから。画面の表示と多少ずれるので、余白を見て配置する）。"""
+    fmt = re.search(r"<sheetFormatPr[^>]*>", xml).group(0)
+    m = re.search(r'defaultColWidth="([\d.]+)"', fmt)
+    dcw = float(m.group(1)) if m else 9.0
+    drh = float(re.search(r'defaultRowHeight="([\d.]+)"', fmt).group(1))
+    cols = [(int(a), int(b), float(w)) for a, b, w in re.findall(r'<col min="(\d+)" max="(\d+)" width="([\d.]+)"', xml)]
+    rows = {int(r): float(h) for r, h in re.findall(r'<row r="(\d+)"[^>]*?\sht="([\d.]+)"', xml)}
+
+    def col_px(c):
+        w = next((w for a, b, w in cols if a <= c <= b), dcw)
+        return int(w * MDW + 5)
+
+    def row_px(r):
+        return rows.get(r, drh) * 96 / 72
+    return col_px, row_px
+
+
+def _anchor_xml(n: int, rid: str, name: str, descr: str, slot, size, geom) -> str:
+    """枠の中央に、縦横比を保って収まるように置く（oneCellAnchor）。"""
+    col_px, row_px = geom
+    (c1, r1), (c2, r2) = slot
+    box_w = sum(col_px(c) for c in range(c1, c2 + 1))
+    box_h = sum(row_px(r) for r in range(r1, r2 + 1))
+    w, h = size
+    scale = min(box_w * 0.94 / w, box_h * 0.94 / h)
+    pw, ph = w * scale, h * scale
+    x, y = (box_w - pw) / 2, (box_h - ph) / 2
+    c, r = c1, r1
+    while x >= col_px(c) and c < c2:
+        x -= col_px(c)
+        c += 1
+    while y >= row_px(r) and r < r2:
+        y -= row_px(r)
+        r += 1
+    e = EMU_PER_PX
+    return (f'<xdr:oneCellAnchor><xdr:from><xdr:col>{c - 1}</xdr:col><xdr:colOff>{int(x * e)}</xdr:colOff>'
+            f'<xdr:row>{r - 1}</xdr:row><xdr:rowOff>{int(y * e)}</xdr:rowOff></xdr:from>'
+            f'<xdr:ext cx="{int(pw * e)}" cy="{int(ph * e)}"/>'
+            f'<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="{n + 1}" name="{escape(name)}" descr="{escape(descr, {chr(34): "&quot;"})}"/>'
+            '<xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>'
+            f'<xdr:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="{rid}"/>'
+            '<a:stretch><a:fillRect/></a:stretch></xdr:blipFill>'
+            f'<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{int(pw * e)}" cy="{int(ph * e)}"/></a:xfrm>'
+            '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor>')
+
+
+def find_photo(photos_dir: Path, name: str) -> Path | None:
+    """photos/ の中から写真を探す（直下になければ下のフォルダも探す）。photos/ の外は見ない。"""
+    base = photos_dir.resolve()
+    cand = (base / name).resolve()
+    if base in cand.parents and cand.is_file():
+        return cand
+    if "/" in name or "\\" in name:
+        return None
+    hits = sorted(p for p in base.rglob(name) if p.is_file())
+    return hits[0] if hits else None
+
+
+def load_jpeg(path: Path) -> tuple[bytes, tuple[int, int]]:
+    """写真の向き（撮影時の回転情報）を直し、長辺 PHOTO_MAX_PX 以下の JPEG にする。"""
+    from io import BytesIO
+
+    from PIL import Image, ImageOps
+    with Image.open(path) as im:
+        im = ImageOps.exif_transpose(im).convert("RGB")
+        im.thumbnail((PHOTO_MAX_PX, PHOTO_MAX_PX))
+        buf = BytesIO()
+        im.save(buf, "JPEG", quality=85)
+        return buf.getvalue(), im.size
+
+
+def plan_pictures(insp: Inspection, photos: list[dict], photos_dir: Path | None, notes: list[str]) -> list[dict]:
+    """貼り付ける写真の一覧（シート・オブジェクト名・JPEG・枠）を作る。見つからない写真は確認事項にする。"""
+    if photos_dir is None:
+        return []
+    try:
+        import PIL  # noqa: F401
+    except ImportError:
+        notes.append("写真を貼るための部品（Pillow）が入っていないため、写真は貼り付けていません（pip install Pillow）")
+        return []
+    wanted = []
+    if insp.bridge.get("全景写真"):
+        wanted.append(("全景写真", str(insp.bridge["全景写真"]), PHOTO_SLOTS["全景写真"], None))
+    else:
+        notes.append("全景写真が未指定です（「橋梁.全景写真」に写真ファイル名を書くと様式1に貼ります）")
+    for p in photos[:S2_MAX_PHOTOS]:
+        wanted.append((f"写真{p['番号']:02d}", p["ファイル"], _s2_slot(p["番号"] - 1), p))
+    pics, missing = [], []
+    for name, file, slot, p in wanted:
+        path = find_photo(photos_dir, file)
+        if path is None:
+            missing.append(file)
+            continue
+        try:
+            data, size = load_jpeg(path)
+        except Exception as e:  # 壊れた画像・対応しない形式
+            notes.append(f"写真 {file} を読み込めないため貼っていません（{type(e).__name__}）")
+            continue
+        pics.append({"sheet": slot[0], "name": name, "file": file, "data": data, "size": size, "slot": slot[1:]})
+        if p is not None:
+            p["貼付"] = True
+    if missing:
+        notes.append(f"photos/ に見つからない写真があり、貼っていません: {'、'.join(missing)}")
+    return pics
+
+
+def _drawing_parts(sheet: str, sheet_xml: str, pics: list[dict], seq: int):
+    """シート1枚分の drawing と rels、画像ファイルを作る。"""
+    geom = _sheet_geometry(sheet_xml)
+    anchors, rels, media = [], [], {}
+    for i, pic in enumerate(pics, 1):
+        fname = f"kenkon_{seq}_{i:02d}.jpeg"
+        media[f"xl/media/{fname}"] = pic["data"]
+        rels.append(f'<Relationship Id="rId{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" '
+                    f'Target="../media/{fname}"/>')
+        anchors.append(_anchor_xml(i, f"rId{i}", pic["name"], pic["file"], pic["slot"], pic["size"], geom))
+    drawing = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+               '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" '
+               'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">' + "".join(anchors) + "</xdr:wsDr>")
+    drels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+             '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + "".join(rels) + "</Relationships>")
+    return drawing, drels, media
+
+
+def _add_drawing_ref(xml: str, rid: str) -> str:
+    tag = f'<drawing r:id="{rid}"/>'
+    i = xml.find("<extLst>")
+    i = i if i >= 0 else xml.rfind("</worksheet>")
+    return xml[:i] + tag + xml[i:]
+
+
+def write_mlit(insp: Inspection, out_path: str | Path, final: bool = False, template: Path = TEMPLATE,
+               photos_dir: Path | None = None) -> MlitResult:
     if not template.is_file():
         raise BridgeError(f"国交省の点検記録様式が見つかりません: {template}")
     if final and not (normalize_soundness(insp.final.get("健全性の診断の区分")) and insp.final.get("確定者")):
         raise BridgeError("健全性の診断の区分が確定していないため、下書き表示を外せません（--final は技術者の確定後のみ）")
     values, notes, photos = build_values(insp, template)
+    pics = plan_pictures(insp, photos, photos_dir, notes)
+    from openpyxl.utils import get_column_letter
+    for pic in pics:  # 貼った枠の案内文（「概ねこのセル枠内に…」）は消してよい（様式の注意事項）
+        (c, r), _ = pic["slot"]
+        values[pic["sheet"]][f"{get_column_letter(c)}{r}"] = None
+    by_sheet = {sh: [p for p in pics if p["sheet"] == sh] for sh in SHEET_XML}
+    drawn = {sh: (f"xl/drawings/kenkon_drawing{n}.xml", f"rIdKenkon{n}")
+             for n, sh in enumerate(SHEET_XML, 1) if by_sheet[sh]}
+    extra: dict[str, bytes] = {}
 
     with zipfile.ZipFile(template) as zin:
         shared = re.findall(r"<si>(.*?)</si>", zin.read("xl/sharedStrings.xml").decode("utf-8"), re.S)
@@ -437,6 +598,28 @@ def write_mlit(insp: Inspection, out_path: str | Path, final: bool = False, temp
                             xml = _set_cached(xml, values["様式-1"])
                         if not final:
                             xml = _add_header(xml)
+                        if sheet in drawn:
+                            path, rid = drawn[sheet]
+                            drawing, drels, media = _drawing_parts(sheet, xml, by_sheet[sheet], list(drawn).index(sheet) + 1)
+                            extra[path] = drawing.encode("utf-8")
+                            extra[path.replace("drawings/", "drawings/_rels/") + ".rels"] = drels.encode("utf-8")
+                            extra.update(media)
+                            xml = _add_drawing_ref(xml, rid)
+                        data = xml.encode("utf-8")
+                    elif any(item.filename == v.replace("worksheets/", "worksheets/_rels/") + ".rels"
+                             for k, v in SHEET_XML.items() if k in drawn):
+                        sh = next(k for k, v in SHEET_XML.items() if item.filename == v.replace("worksheets/", "worksheets/_rels/") + ".rels")
+                        path, rid = drawn[sh]
+                        rel = (f'<Relationship Id="{rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" '
+                               f'Target="../drawings/{Path(path).name}"/>')
+                        data = data.decode("utf-8").replace("</Relationships>", rel + "</Relationships>").encode("utf-8")
+                    elif item.filename == "[Content_Types].xml" and drawn:
+                        xml = data.decode("utf-8")
+                        if 'Extension="jpeg"' not in xml:
+                            xml = xml.replace("<Default ", '<Default Extension="jpeg" ContentType="image/jpeg"/><Default ', 1)
+                        for path, _ in drawn.values():
+                            xml = xml.replace("</Types>", f'<Override PartName="/{path}" '
+                                              'ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/></Types>')
                         data = xml.encode("utf-8")
                     elif item.filename == "xl/workbook.xml":
                         xml = data.decode("utf-8")
@@ -445,8 +628,10 @@ def write_mlit(insp: Inspection, out_path: str | Path, final: bool = False, temp
                         xml = xml.replace("'様式-2'!$A$1:$AD$63", f"'様式-2'!$A$1:$AD${6 + 19 * n_blocks}")
                         data = xml.encode("utf-8")
                     zout.writestr(item, data)
+                for name, blob in extra.items():
+                    zout.writestr(name, blob)
             Path(tmp).replace(out)
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise
-    return MlitResult(out, notes, photos, final)
+    return MlitResult(out, notes, photos, final, pictures=len(pics))

@@ -383,17 +383,19 @@ def _write_mlit_sheet(wb, mlit) -> None:
     _title(ws, "国交省 点検記録様式（様式1〜3）への差し込み")
     ws.cell(row=3, column=1, value=f"出力：{mlit.path.name}" + ("" if mlit.final else "（下書き。印刷時のヘッダーに【下書き】と表示）")).font = _BF
     ws.cell(row=4, column=1, value="健全性の診断の区分と技術的な評価結果（A/B/C）は「診断（技術者記入）」の値だけを差し込んでいます。"
-            "写真の画像は貼り付けていません。下の写真番号の順に、様式の注意事項（オブジェクト名「写真01」など）に従って貼り付けてください。")
+            f"写真は photos/ から {mlit.pictures} 枚を貼りました（オブジェクト名は下の表のとおり）。"
+            "「未貼付」の写真は、様式の注意事項に従って手で貼り付けてください。")
     ws.cell(row=4, column=1).alignment = _WRAP
-    ws.merge_cells("A4:F4")
+    ws.merge_cells("A4:G4")
     ws.row_dimensions[4].height = 36
-    _hdr(ws, 6, ["写真番号", "オブジェクト名", "写真ファイル", "構成要素", "部材番号", "想定する状況"])
+    _hdr(ws, 6, ["写真番号", "オブジェクト名", "写真ファイル", "構成要素", "部材番号", "想定する状況", "貼り付け"])
     r = 6
     for p in mlit.photos:
         r += 1
         over = p["番号"] > 20
+        done = p.get("貼付")
         _put(ws, r, [p["番号"], "（登録できない）" if over else f"写真{p['番号']:02d}", p["ファイル"], p["構成要素"],
-                     p["部材番号"], p["想定する状況"]], font=_WARN if over else _F)
+                     p["部材番号"], p["想定する状況"], "貼付済" if done else "未貼付"], font=_WARN if over or not done else _F)
     if not mlit.photos:
         r += 1
         _put(ws, r, ["", "", "状態の記録に写真がありません"])
@@ -402,8 +404,8 @@ def _write_mlit_sheet(wb, mlit) -> None:
     for i, w in enumerate(mlit.warnings or ["なし"], 1):
         r += 1
         _put(ws, r, [i, w])
-        ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=6)
-    for col, w in zip("ABCDEF", (10, 16, 20, 22, 14, 60)):
+        ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=7)
+    for col, w in zip("ABCDEFG", (10, 16, 20, 22, 14, 30, 10)):
         ws.column_dimensions[col].width = w
 
 
@@ -418,6 +420,7 @@ def run(project_dir: str | Path, final: bool = False) -> tuple[Path, Inspection]
     project = Path(project_dir)
     insp = load(project / "bridge" / "inspection.yaml")
     name = insp.bridge.get("橋梁名", "橋梁")
-    insp.mlit = bridge_mlit.write_mlit(insp, project / "output" / f"点検記録様式_{name}.xlsx", final=final)
+    insp.mlit = bridge_mlit.write_mlit(insp, project / "output" / f"点検記録様式_{name}.xlsx", final=final,
+                                       photos_dir=project / "photos")
     out = write_excel(insp, project / "output" / f"点検調書_{name}.xlsx", mlit=insp.mlit)
     return out, insp
