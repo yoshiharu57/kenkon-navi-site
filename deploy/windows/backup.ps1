@@ -6,6 +6,8 @@ param([Parameter(Mandatory = $true)][string]$Dest, [int]$Keep = 30, [string]$Dat
 $ErrorActionPreference = "Stop"
 if (-not $DataDir) { $DataDir = [Environment]::GetEnvironmentVariable("KENKON_DATA_DIR", "Machine") }
 if (-not $DataDir) { throw "データの保存先がわかりません。-DataDir で指定してください" }
+if (-not (Test-Path "$DataDir\users.json")) { throw "データフォルダが見つかりません（$DataDir）。-DataDir を確認してください" }
+# バックアップには発注者資料・パスワードの照合用データが入る。保存先は管理者だけが読めるフォルダにすること
 New-Item -ItemType Directory -Force -Path $Dest | Out-Null
 $zip = Join-Path $Dest ("kenkon-data_" + (Get-Date -Format "yyyyMMdd_HHmm") + ".zip")
 Compress-Archive -Path "$DataDir\*" -DestinationPath $zip

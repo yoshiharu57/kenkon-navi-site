@@ -81,6 +81,9 @@ def load_def(path: Path) -> FormDef:
         if not doc.get(key):
             raise FormError(f"{path.name}: 「{key}」がありません")
     template = (path.parent / str(doc["様式"])).resolve()
+    if template.parent != path.parent.resolve():
+        # 別の業務・別のフォルダのファイルを読まないよう、様式は定義と同じフォルダに置く
+        raise FormError(f"{path.name}: 様式は差し込み定義と同じフォルダに置き、ファイル名だけを書いてください（{doc['様式']}）")
     if template.suffix.lower() == ".xls":
         raise FormError(f"{path.name}: 様式「{template.name}」は古い形式（.xls）です。Excelで開き「Excelブック（.xlsx）」で保存し直してください")
     if template.suffix.lower() != ".xlsx":

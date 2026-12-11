@@ -8,10 +8,11 @@ drafts/ にアップロードする。
 
 from __future__ import annotations
 
-import io
 import json
 import os
 import re
+import secrets
+import tempfile
 import zipfile
 from pathlib import Path
 from urllib.parse import quote
@@ -136,9 +137,18 @@ async def _not_allowed(request: Request, exc: NotAllowed):
     return templates.TemplateResponse(request, "error.html", _ctx(request, error=str(exc)), status_code=403)
 
 
+MAX_REQUEST = 1024 * 1024 * 1024  # 1回の送信は1GBまで（一時フォルダがいっぱいになるのを防ぐ）
+
+
 @app.middleware("http")
 async def _security_headers(request: Request, call_next):
-    resp = await call_next(request)
+    length = request.headers.get("content-length", "")
+    if request.method == "POST" and (not length.isdigit() and "multipart" in request.headers.get("content-type", "")
+                                     or length.isdigit() and int(length) > MAX_REQUEST):
+        resp = Response("1回に送れるのは合計1GBまでです。ファイルを分けて送ってください。", status_code=413,
+                        media_type="text/plain; charset=utf-8")
+    else:
+        resp = await call_next(request)
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Referrer-Policy"] = "same-origin"
@@ -155,11 +165,18 @@ def login_page(request: Request):
 
 @app.post("/login")
 def login(request: Request, username: str = Form(...), password: str = Form(...)):
-    user = store.authenticate(username.strip(), password)
+    name, ip = username.strip(), _ip(request)
+    if store.login_locked(name, ip):
+        store.audit(name, "ログイン拒否（連続失敗）", ip=ip)
+        return _redirect("/login", f"続けて間違えたため、{store.LOCK_MINUTES}分間ログインできません。"
+                                   "パスワードを忘れた場合は管理者に再設定を依頼してください", "err")
+    user = store.authenticate(name, password)
     if not user:
-        store.audit(username.strip(), "ログイン失敗", ip=_ip(request))
+        store.login_failed(name, ip)
+        store.audit(name, "ログイン失敗", ip=ip)
         return _redirect("/login", "ログイン名またはパスワードが違います", "err")
-    store.audit(username.strip(), "ログイン", ip=_ip(request))
+    store.login_succeeded(name, ip)
+    store.audit(name, "ログイン", ip=ip)
     resp = _redirect("/")
     resp.set_cookie(COOKIE, store.make_session(username.strip()), httponly=True, samesite="strict",
                     secure=_secure_cookie(), max_age=store.SESSION_HOURS * 3600)
@@ -197,7 +214,11 @@ def account_save(request: Request, csrf: str = Form(""), current: str = Form(...
     except ValueError as e:
         return _redirect("/account", str(e), "err")
     store.audit(username, "パスワード変更", ip=_ip(request))
-    return _redirect("/", "パスワードを変更しました")
+    # 他の端末のログインは無効になる。この端末は新しいログインに切り替える
+    resp = _redirect("/", "パスワードを変更しました（他の端末ではもう一度ログインが必要です）")
+    resp.set_cookie(COOKIE, store.make_session(username), httponly=True, samesite="strict",
+                    secure=_secure_cookie(), max_age=store.SESSION_HOURS * 3600)
+    return resp
 
 
 # ---- 業務一覧 ----
@@ -271,15 +292,18 @@ async def upload(request: Request, folder: str, csrf: str = Form(""), area: str 
         name = _safe_name(up.filename)
         dest = _safe_path(p, f"{area}/{name}")
         dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_name(f".upload-{secrets.token_hex(6)}")  # 失敗しても元のファイルを残す
         size = 0
-        with dest.open("wb") as f:
-            while chunk := await up.read(1024 * 1024):
-                size += len(chunk)
-                if size > MAX_UPLOAD:
-                    f.close()
-                    dest.unlink(missing_ok=True)
-                    raise NotAllowed(f"{name}: 1ファイル200MBまでです")
-                f.write(chunk)
+        try:
+            with tmp.open("wb") as f:
+                while chunk := await up.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > MAX_UPLOAD:
+                        raise NotAllowed(f"{name}: 1ファイル200MBまでです")
+                    f.write(chunk)
+            os.replace(tmp, dest)
+        finally:
+            tmp.unlink(missing_ok=True)
         saved.append(name)
     store.audit(_user(request), "アップロード", folder, f"{area}: {', '.join(saved)}", _ip(request))
     return _redirect(f"/p/{quote(folder)}", f"{len(saved)}件をアップロードしました")
@@ -310,7 +334,7 @@ def delete(request: Request, folder: str, csrf: str = Form(""), path: str = Form
 @app.get("/p/{folder}/zip")
 def download_zip(request: Request, folder: str):
     p = _project(request, folder)
-    buf = io.BytesIO()
+    buf = tempfile.SpooledTemporaryFile(max_size=50 * 1024 * 1024)  # 大きい業務はメモリではなく一時ファイルに作る
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for f in sorted(p.rglob("*")):
             rel = f.relative_to(p)
@@ -318,7 +342,15 @@ def download_zip(request: Request, folder: str):
                 z.write(f, Path(folder) / rel)
     buf.seek(0)
     store.audit(_user(request), "一括ダウンロード", folder, ip=_ip(request))
-    return StreamingResponse(buf, media_type="application/zip",
+
+    def chunks():
+        try:
+            while data := buf.read(1024 * 1024):
+                yield data
+        finally:
+            buf.close()
+
+    return StreamingResponse(chunks(), media_type="application/zip",
                              headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(folder)}.zip"})
 
 

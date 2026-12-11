@@ -13,6 +13,7 @@ def web(tmp_path, monkeypatch):
     monkeypatch.setenv("KENKON_DATA_DIR", str(tmp_path / "data"))
     from kenkon.web import store
     from kenkon.web.app import app
+    store._failures.clear()
     store.add_user("admin", "管理 者", "admin-password-1", admin=True)
     store.add_user("taro", "建設 太郎", "taro-password-1")
     store.add_user("hanako", "照査 花子", "hanako-password-1")
@@ -39,7 +40,39 @@ def test_login_required_and_wrong_password(web):
     assert store.read_audit(1)[0]["操作"] == "ログイン失敗"
 
 
-def test_project_flow_and_member_access(web, tmp_path):
+def test_login_lockout(web):
+    store, app = web
+    c = TestClient(app)
+    for _ in range(store.LOCK_FAILURES):
+        c.post("/login", data={"username": "taro", "password": "wrong-password"}, follow_redirects=False)
+    # 正しいパスワードでも、しばらくはログインできない
+    r = c.post("/login", data={"username": "taro", "password": "taro-password-1"}, follow_redirects=False)
+    assert r.headers["location"].startswith("/login") and "level=err" in r.headers["location"]
+    assert store.read_audit(1)[0]["操作"] == "ログイン拒否（連続失敗）"
+    store._failures.clear()
+    _login(app, "taro", "taro-password-1")
+    # 中継（リバースプロキシ）経由の 127.0.0.1 は端末としては数えない（全員が締め出されないように）
+    for _ in range(store.LOCK_FAILURES):
+        store.login_failed("someone", "127.0.0.1")
+    assert store.login_locked("someone", "127.0.0.1") and not store.login_locked("taro", "127.0.0.1")
+
+
+def test_password_change_ends_other_sessions(web):
+    store, app = web
+    pc1 = _login(app, "taro", "taro-password-1")
+    pc2 = _login(app, "taro", "taro-password-1")
+    r = pc1.post("/account", data={"csrf": _csrf(pc1), "current": "taro-password-1", "new": "taro-password-2",
+                                   "new2": "taro-password-2"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/?")
+    assert pc1.get("/", follow_redirects=False).status_code == 200      # 変えた端末はそのまま使える
+    assert pc2.get("/", follow_redirects=False).headers["location"] == "/login"  # 他の端末は無効
+    # 管理者がパスワードを再設定したときも、本人のログインは無効になる
+    admin = _login(app, "admin", "admin-password-1")
+    admin.post("/admin/users/taro", data={"csrf": _csrf(admin, "/admin/users"), "password": "taro-password-3"})
+    assert pc1.get("/", follow_redirects=False).headers["location"] == "/login"
+
+
+def test_project_flow_and_member_access(web, tmp_path, monkeypatch):
     store, app = web
     taro = _login(app, "taro", "taro-password-1")
     csrf = _csrf(taro)
@@ -86,6 +119,22 @@ def test_project_flow_and_member_access(web, tmp_path):
     assert r.status_code == 303
     taro.post(f"/p/{folder}/run/docx", data={"csrf": csrf, "path": "drafts/業務計画書.md", "title": "業務計画書"})
     assert (store.projects_dir() / folder / "output" / "業務計画書.docx").exists()
+
+    # 大きすぎるファイルで上書きしようとしても、元のファイルは残る
+    import kenkon.web.app as webapp
+    monkeypatch.setattr(webapp, "MAX_UPLOAD", 10)
+    r = taro.post(f"/p/{folder}/upload", data={"csrf": csrf, "area": "drafts"},
+                  files={"files": ("業務計画書.md", b"x" * 100)}, follow_redirects=False)
+    assert r.status_code == 403
+    plan = store.projects_dir() / folder / "drafts" / "業務計画書.md"
+    assert plan.read_text(encoding="utf-8").startswith("# 業務計画書")
+    assert not [f for f in plan.parent.iterdir() if f.name.startswith(".upload-")]
+    monkeypatch.setattr(webapp, "MAX_REQUEST", 50)
+    r = taro.post(f"/p/{folder}/upload", data={"csrf": csrf, "area": "drafts"},
+                  files={"files": ("a.md", b"x" * 100)}, follow_redirects=False)
+    assert r.status_code == 413
+    monkeypatch.setattr(webapp, "MAX_UPLOAD", 200 * 1024 * 1024)
+    monkeypatch.setattr(webapp, "MAX_REQUEST", 1024 * 1024 * 1024)
 
     # ZIP一括ダウンロード（.members.json は含めない）
     import io

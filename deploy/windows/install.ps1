@@ -18,30 +18,39 @@ param(
   [string]$Key = ""
 )
 $ErrorActionPreference = "Stop"
+# 外部コマンド（python・icacls）は失敗しても止まらないため、終了コードを確かめる
+function Invoke-Checked([string]$What, [scriptblock]$Command) {
+  & $Command
+  if ($LASTEXITCODE -ne 0) { throw "$What に失敗しました（終了コード $LASTEXITCODE）。上のメッセージを確認してください" }
+}
 $Repo = (Resolve-Path "$PSScriptRoot\..\..").Path
 Set-Location $Repo
 
 Write-Host "1/5 Python 仮想環境を作成します（$Repo\.venv）"
-if (-not (Test-Path ".venv")) { & $Python -3 -m venv .venv }
-& .\.venv\Scripts\python.exe -m pip install --upgrade pip
-& .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+if (-not (Test-Path ".venv")) {
+  if ($Python -eq "py") { Invoke-Checked "仮想環境の作成" { & py -3 -m venv .venv } }
+  else { Invoke-Checked "仮想環境の作成" { & $Python -m venv .venv } }
+}
+$Py = "$Repo\.venv\Scripts\python.exe"
+Invoke-Checked "pip の更新" { & $Py -m pip install --upgrade pip }
+Invoke-Checked "ライブラリのインストール" { & $Py -m pip install -r requirements.txt }
 
 Write-Host "2/5 データフォルダを準備します（$DataDir）"
 New-Item -ItemType Directory -Force -Path "$DataDir\projects" | Out-Null
 # 継承を切り、Administrators と SYSTEM だけがアクセスできるようにする（発注者資料の守秘）
-icacls $DataDir /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" | Out-Null
+Invoke-Checked "アクセス権の設定" { icacls $DataDir /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" | Out-Null }
 [Environment]::SetEnvironmentVariable("KENKON_DATA_DIR", $DataDir, "Machine")
 $env:KENKON_DATA_DIR = $DataDir
 
 Write-Host "3/5 最初の管理者「$Admin」を登録します"
 if (-not (Test-Path "$DataDir\users.json")) {
-  & .\.venv\Scripts\python.exe -m kenkon adduser $Admin --admin --display "管理者" --data-dir "$DataDir"
+  Invoke-Checked "管理者の登録" { & $Py -m kenkon adduser $Admin --admin --display "管理者" --data-dir "$DataDir" }
 } else { Write-Host "  利用者は登録済みのため省略します" }
 
 Write-Host "4/5 自動起動タスク「KenkonNavi」を登録します"
-$taskArgs = "-m kenkon serve --host 0.0.0.0 --port $Port --data-dir `"$DataDir`""
+$taskArgs = "-m kenkon serve --host 0.0.0.0 --port $Port --data-dir `"$DataDir`" --log-file `"$DataDir\logs\server.log`""
 if ($Cert -and $Key) { $taskArgs += " --cert `"$Cert`" --key `"$Key`"" }
-$action = New-ScheduledTaskAction -Execute "$Repo\.venv\Scripts\python.exe" -Argument $taskArgs -WorkingDirectory $Repo
+$action = New-ScheduledTaskAction -Execute $Py -Argument $taskArgs -WorkingDirectory $Repo
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $settings = New-ScheduledTaskSettingsSet -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero)
 $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
@@ -54,10 +63,16 @@ New-NetFirewallRule -DisplayName "KenkonNavi" -Direction Inbound -Protocol TCP -
 
 $scheme = if ($Cert -and $Key) { "https" } else { "http" }
 Write-Host ""
-Start-Sleep -Seconds 5
 if (-not ($Cert -and $Key)) {
-  try { $null = Invoke-WebRequest -UseBasicParsing "http://localhost:$Port/healthz" -TimeoutSec 10; Write-Host "動作確認：OK（サーバーが応答しました）" }
-  catch { Write-Host "動作確認：応答がありません。タスク スケジューラで KenkonNavi の状態を確認してください" -ForegroundColor Yellow }
+  # 初回の起動は時間がかかることがあるため、最大60秒待つ
+  $ok = $false
+  for ($i = 0; $i -lt 12 -and -not $ok; $i++) {
+    Start-Sleep -Seconds 5
+    try { $null = Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$Port/healthz" -TimeoutSec 5; $ok = $true } catch { }
+  }
+  if ($ok) { Write-Host "動作確認：OK（サーバーが応答しました）" }
+  else { Write-Host "動作確認：応答がありません。$DataDir\logs\server.log とタスク スケジューラの KenkonNavi の状態を確認してください" -ForegroundColor Yellow }
 }
-Write-Host "完了しました。社内のパソコンのブラウザで $scheme://$(hostname):$Port/ を開いてください。"
+Write-Host "完了しました。社内のパソコンのブラウザで ${scheme}://$(hostname):${Port}/ を開いてください。"
 Write-Host "データの保存先：$DataDir（バックアップ対象にしてください）"
+Write-Host "サーバーのログ：$DataDir\logs\server.log"

@@ -430,6 +430,7 @@ def test_form_project_definition(sample, tmp_path):
     ("名称: x\n様式: a.xlsx\n差し込み: {A1: {なにか: 1}}\n", "元のデータ"),
     ("名称: x\n差し込み: {A1: {値: 1}}\n", "「様式」がありません"),
     ("名称: x\n様式: a.xlsx\n差し込み: {A1: {値: 1}\n", "書き方に誤り"),
+    ("名称: x\n様式: ../other/input/a.xlsx\n差し込み: {A1: {値: 1}}\n", "同じフォルダ"),
 ])
 def test_form_definition_errors(tmp_path, body, msg):
     from kenkon import forms

@@ -147,8 +147,52 @@ def authenticate(username: str, password: str) -> dict | None:
 SESSION_HOURS = 10
 
 
+LOCK_FAILURES = 5          # この回数続けて間違えると
+LOCK_MINUTES = 15          # この時間ログインできなくする
+_failures: dict[str, list[float]] = {}
+
+
+def _recent(key: str) -> list[float]:
+    now = time.time()
+    times = [t for t in _failures.get(key, []) if now - t < LOCK_MINUTES * 60]
+    _failures[key] = times
+    return times
+
+
+def _keys(username: str, ip: str) -> list[str]:
+    keys = [f"u:{username.lower()}"]
+    # IIS などの中継（リバースプロキシ）経由では全員が同じアドレスに見えるため、端末ごとには数えない
+    if ip and ip not in ("127.0.0.1", "::1", "localhost"):
+        keys.append(f"ip:{ip}")
+    return keys
+
+
+def login_locked(username: str, ip: str) -> bool:
+    """同じログイン名、または同じ端末から続けて間違えたときは、しばらくログインさせない（総当たり対策）。"""
+    with _lock:
+        return any(len(_recent(k)) >= LOCK_FAILURES for k in _keys(username, ip))
+
+
+def login_failed(username: str, ip: str) -> None:
+    with _lock:
+        for k in _keys(username, ip):
+            _failures[k] = _recent(k) + [time.time()]
+
+
+def login_succeeded(username: str, ip: str) -> None:
+    with _lock:
+        for k in _keys(username, ip):
+            _failures.pop(k, None)
+
+
+def _pw_tag(user: dict) -> str:
+    """パスワードを変えると、それまでのログインが無効になるようにする印。"""
+    return hashlib.sha256(str(user.get("password", "")).encode()).hexdigest()[:12]
+
+
 def make_session(username: str) -> str:
-    payload = f"{username}|{int(time.time()) + SESSION_HOURS * 3600}|{secrets.token_hex(8)}"
+    user = load_users().get(username) or {}
+    payload = f"{username}|{int(time.time()) + SESSION_HOURS * 3600}|{_pw_tag(user)}"
     sig = hmac.new(secret_key(), payload.encode(), hashlib.sha256).hexdigest()
     return base64.urlsafe_b64encode(f"{payload}|{sig}".encode()).decode()
 
@@ -158,14 +202,14 @@ def read_session(token: str | None) -> str | None:
         return None
     try:
         raw = base64.urlsafe_b64decode(token.encode()).decode()
-        username, exp, nonce, sig = raw.split("|")
+        username, exp, tag, sig = raw.split("|")
     except (ValueError, UnicodeDecodeError):
         return None
-    expect = hmac.new(secret_key(), f"{username}|{exp}|{nonce}".encode(), hashlib.sha256).hexdigest()
+    expect = hmac.new(secret_key(), f"{username}|{exp}|{tag}".encode(), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(sig, expect) or int(exp) < time.time():
         return None
     user = load_users().get(username)
-    if not user or not user.get("有効", True):
+    if not user or not user.get("有効", True) or not hmac.compare_digest(tag, _pw_tag(user)):
         return None
     return username
 

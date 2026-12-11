@@ -35,6 +35,8 @@ powershell -ExecutionPolicy Bypass -File deploy\windows\install.ps1 -DataDir D:\
 - 完了すると、Windows 起動時に自動で動くタスク `KenkonNavi` が登録される。
 - ファイアウォールは **社内LAN（ローカルサブネット）からだけ** 接続を許可する。インターネットには公開しない。
 - 社内のパソコンのブラウザで `http://サーバー名:8080/` を開く。
+- 外部コマンド（Python・pip・icacls）が失敗した場合は、その場で止まり、失敗した手順を表示する。
+- サーバーのログは `D:\kenkon-data\logs\server.log` に残る（5MB×5世代）。
 
 ## 利用者の登録
 
@@ -63,6 +65,8 @@ powershell -ExecutionPolicy Bypass -File deploy\windows\install.ps1 -DataDir D:\
 - 業務を開けるのは、その業務の担当者に登録された人と管理者だけ（業務組織計画に記載した人だけを登録する）。
 - ログイン・閲覧拒否・アップロード・ダウンロード・Word作成などはすべて「操作記録」に残る。
 - データフォルダは Administrators と SYSTEM だけがアクセスできるように設定される。
+- パスワードを5回続けて間違えると、そのログイン名（とその端末）は15分間ログインできない（総当たり対策）。
+- パスワードを変更・再設定すると、他の端末でのログインは無効になる。
 - 業務フォルダのZIPをダウンロードできるが、社外のサービスにアップロードしない。
 
 ## HTTPS（推奨）
@@ -83,6 +87,8 @@ IIS などのリバースプロキシで HTTPS 化してもよい。その場合
 powershell -ExecutionPolicy Bypass -File deploy\windows\backup.ps1 -DataDir D:\kenkon-data -Dest \\NAS\backup\kenkon -Keep 30
 ```
 
+バックアップには発注者の資料とパスワードの照合用データが入る。保存先のフォルダは、管理者だけが読めるように設定する。
+
 ## 更新・停止
 
 - 更新：リポジトリを新しい版に差し替え、`.\.venv\Scripts\python.exe -m pip install -r requirements.txt` の後、タスク `KenkonNavi` を再起動する。
@@ -95,4 +101,6 @@ powershell -ExecutionPolicy Bypass -File deploy\windows\backup.ps1 -DataDir D:\k
 | ブラウザで開けない | タスク `KenkonNavi` が実行中か、ファイアウォール規則 `KenkonNavi`、ポート番号 |
 | 「画面の有効期限が切れました」 | ログインし直す（10時間でログインが切れる） |
 | 業務が一覧に出ない | 管理者に担当者として登録してもらう |
+| 「続けて間違えたため、15分間ログインできません」 | 15分待つ。パスワードを忘れた場合は管理者が「利用者管理」で再設定する |
+| 起動しない・途中で止まる | `D:\kenkon-data\logs\server.log` の最後の行を見る |
 | 管理者のパスワードを忘れた | サーバーで `adduser` を使い別の管理者を登録し、画面から再設定する |

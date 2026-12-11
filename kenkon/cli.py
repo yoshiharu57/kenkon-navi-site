@@ -131,7 +131,20 @@ def cmd_serve(a):
     if not store.load_users():
         print("利用者が未登録です。先に python -m kenkon adduser <ログイン名> --admin を実行してください。")
     uvicorn.run("kenkon.web.app:app", host=a.host, port=a.port, log_level="info",
-                ssl_certfile=a.cert, ssl_keyfile=a.key, proxy_headers=False)
+                ssl_certfile=a.cert, ssl_keyfile=a.key, proxy_headers=False,
+                log_config=_log_config(a.log_file) if a.log_file else uvicorn.config.LOGGING_CONFIG)
+
+
+def _log_config(path: str) -> dict:
+    """サーバーのログをファイルに残す（1ファイル5MB、5世代）。自動起動のタスクでは画面に出ないため。"""
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    fmt = {"format": "%(asctime)s %(levelname)s %(name)s %(message)s"}
+    handler = {"class": "logging.handlers.RotatingFileHandler", "filename": path, "maxBytes": 5 * 1024 * 1024,
+               "backupCount": 5, "encoding": "utf-8", "formatter": "plain"}
+    return {"version": 1, "disable_existing_loggers": False, "formatters": {"plain": fmt},
+            "handlers": {"file": handler},
+            "loggers": {n: {"handlers": ["file"], "level": "INFO", "propagate": False}
+                        for n in ("uvicorn", "uvicorn.error", "uvicorn.access")}}
 
 
 def cmd_adduser(a):
@@ -204,6 +217,7 @@ def main(argv=None):
     s.add_argument("--cert", help="HTTPSの証明書ファイル（PEM）")
     s.add_argument("--key", help="HTTPSの秘密鍵ファイル（PEM）")
     s.add_argument("--data-dir", help="データの保存先（省略時は環境変数 KENKON_DATA_DIR、なければ server-data/）")
+    s.add_argument("--log-file", help="ログの保存先（例: D:\\kenkon-data\\logs\\server.log）。省略時は画面に表示")
     s.set_defaults(func=cmd_serve)
 
     s = sub.add_parser("adduser", help="ブラウザ画面の利用者を登録する")
