@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, bridge, check, env, ledger, pdftext, project, quantity
+from .. import __version__, bridge, check, env, hikari, ledger, pdftext, project, quantity
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -250,6 +250,7 @@ def project_page(request: Request, folder: str):
     return templates.TemplateResponse(request, "project.html", _ctx(
         request, folder=folder, led=led.data, issues=led.issues, areas=areas, outputs=_files(p, "output"),
         drafts=[f for f in _files(p, "drafts") if f["rel"].endswith(".md")],
+        hikari_docs=hikari.docs_for(led.data.get("業務区分", "")), attachments=_attachments(p),
         members=store.members(p), all_users=[(u, v.get("表示名", u)) for u, v in users.items() if v.get("有効", True)],
         history=store.read_audit(30, folder)))
 
@@ -470,10 +471,85 @@ def _run(p: Path, action: str, path: str, title: str, final: bool) -> str:
         if src.suffix != ".md" or not src.is_file():
             raise ValueError("Wordにする下書き（drafts/*.md）を選んでください")
         name = _safe_name(title.strip() or src.stem)
-        out = markdown_to_docx(src.read_text(encoding="utf-8"), p / "output" / f"{name}.docx",
-                               ledger=ledger.load(p), title=name, draft=not final)
+        led = ledger.load(p)
+        out = markdown_to_docx(hikari.fill_tokens(src.read_text(encoding="utf-8"), led), p / "output" / f"{name}.docx",
+                               ledger=led, title=name, draft=not final)
         return f"{out.name} を作成しました" + ("（下書き表示なし：技術者確認済み）" if final else "（下書き表示つき）")
     raise ValueError(f"不明な操作です: {action}")
+
+
+# ---- 光AI用の指示文 ----
+
+def _attachments(p: Path) -> list[str]:
+    """指示文に添付できる資料（文字データ）。"""
+    out = []
+    for pattern in ("drafts/*.md", "drafts/*.txt", "bridge/*.yaml", "bridge/*.yml", "env/*.csv",
+                    "input/_text/*.txt", "output/*.md"):
+        out += [f.relative_to(p).as_posix() for f in sorted(p.glob(pattern)) if f.is_file()]
+    return out
+
+
+@app.get("/p/{folder}/hikari", response_class=HTMLResponse)
+def hikari_page(request: Request, folder: str, doc: str = "plan", attach: str = "", mask: str = "",
+                ask: str = ""):
+    p = _project(request, folder)
+    led = ledger.load(p)
+    attach_text = ""
+    if attach:
+        if attach not in _attachments(p):
+            raise NotAllowed("添付できない資料です")
+        attach_text = _safe_path(p, attach).read_text(encoding="utf-8-sig", errors="replace")
+    masked = mask != "0"
+    try:
+        prompt, notes = hikari.build_prompt(led.data, doc, masked=masked, request=ask,
+                                            attach_name=Path(attach).name if attach else "", attach_text=attach_text)
+    except ValueError as e:
+        raise NotAllowed(str(e))
+    title = hikari.DOCS[doc]["title"]
+    store.audit(_user(request), "光AI指示文の作成", folder,
+                f"{title}／添付: {attach or 'なし'}／伏せ字: {'あり' if masked else 'なし'}", _ip(request))
+    return templates.TemplateResponse(request, "hikari.html", _ctx(
+        request, folder=folder, led=led.data, doc=doc, title=title, prompt=prompt, notes=notes, masked=masked,
+        attach=attach, ask=ask, docs=hikari.docs_for(led.data.get("業務区分", "")), attachments=_attachments(p),
+        save_name=title.split("（")[0]))
+
+
+@app.post("/p/{folder}/hikari/save")
+def hikari_save(request: Request, folder: str, csrf: str = Form(""), name: str = Form(...), text: str = Form(...),
+                overwrite: str = Form("")):
+    _check_csrf(request, csrf)
+    p = _project(request, folder)
+    name = _safe_name(name.strip())
+    if not name.lower().endswith(".md"):
+        name += ".md"
+    target = _editable(p, f"drafts/{name}")
+    if target.exists() and overwrite != "1":
+        return _redirect(f"/p/{quote(folder)}", f"drafts/{name} はすでにあります。別の名前にするか「上書きする」にチェックしてください", "err")
+    led = ledger.load(p)
+    body = hikari.fill_tokens(hikari.strip_fence(text), led)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(body, encoding="utf-8")
+    store.audit(_user(request), "光AIの回答を保存", folder, f"drafts/{name}", _ip(request))
+    return _redirect(f"/p/{quote(folder)}/edit?path={quote('drafts/' + name)}",
+                     "保存しました（伏せ字は台帳の値に戻しています）。内容を確認し、Wordにしてください")
+
+
+@app.get("/standards", response_class=HTMLResponse)
+def standards_page(request: Request):
+    if not _user(request):
+        return _redirect("/login")
+    files = [(rel, label) for rel, label in hikari.STANDARD_FILES if (hikari.ROOT / rel).exists()]
+    return templates.TemplateResponse(request, "standards.html", _ctx(request, files=files))
+
+
+@app.get("/standards/file")
+def standards_file(request: Request, path: str):
+    if not _user(request):
+        return _redirect("/login")
+    allowed = dict(hikari.STANDARD_FILES)
+    if path not in allowed:
+        raise NotAllowed("このファイルは配布していません")
+    return FileResponse(hikari.ROOT / path, filename=Path(path).name)
 
 
 # ---- 管理者 ----

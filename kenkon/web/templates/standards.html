@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>光AIに登録する基準の要点</h1>
+<p>光AIの「社内データ」に登録しておくと、基準に沿った回答が得やすくなる。いずれも社内で整理した要点であり、原本（PDF）を正とする。発注者の資料は含まない。</p>
+<table class="list">
+<thead><tr><th>ファイル</th><th>内容</th></tr></thead>
+<tbody>{% for rel, label in files %}<tr><td><a href="/standards/file?path={{ rel | urlencode }}">{{ rel.split('/')[-1] }}</a></td><td>{{ label }}</td></tr>{% endfor %}</tbody>
+</table>
+{% endblock %}

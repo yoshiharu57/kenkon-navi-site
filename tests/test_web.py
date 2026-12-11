@@ -135,3 +135,64 @@ def test_session_tamper(web):
     import base64
     raw = base64.urlsafe_b64decode(token).decode().replace("taro", "admin", 1)
     assert store.read_session(base64.urlsafe_b64encode(raw.encode()).decode()) is None
+
+
+def test_hikari_prompt_mask_and_paste_back(web):
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-003", "name": "町道ひかり線設計", "kind": "設計"})
+    folder = "R8-003_町道ひかり線設計"
+    taro.post(f"/p/{folder}/ledger", data={
+        "csrf": csrf, "業務番号": "R8-003", "業務名": "町道ひかり線設計", "発注者": "栃木県架空土木事務所", "業務区分": "設計",
+        "業務箇所": "架空市本町地内", "着手": "2026-06-01", "完了": "2027-02-26", "業務内容": "道路詳細設計, 0.8, km",
+        "主任技術者": "建設 太郎", "照査技術者": "照査 花子", "担当技術者": "担当 一郎"})
+    taro.post(f"/p/{folder}/upload", data={"csrf": csrf, "area": "drafts"},
+              files={"files": ("踏査メモ.md", "町道ひかり線の起点付近は架空市本町地内で、建設 太郎が確認した。".encode())})
+
+    r = taro.get(f"/p/{folder}/hikari", params={"doc": "plan", "attach": "drafts/踏査メモ.md", "mask": "1"})
+    assert r.status_code == 200
+    import html
+    prompt = html.unescape(re.search(r'<textarea id="prompt"[^>]*>(.*?)</textarea>', r.text, re.S).group(1))
+    for secret in ("町道ひかり線設計", "栃木県架空土木事務所", "架空市本町地内", "建設 太郎", "照査 花子"):
+        assert secret not in prompt
+    assert "〔業務名〕" in prompt and "〔発注者〕" in prompt and "第1112条" in prompt
+    assert "栃木県業務委託共通仕様書" in prompt  # 規則の文は伏せ字にしない
+    assert "| 道路詳細設計 | 0.8 | km |" in prompt
+
+    # 伏せ字なし
+    r = taro.get(f"/p/{folder}/hikari", params={"doc": "plan", "mask": "0"})
+    assert "栃木県架空土木事務所" in html.unescape(r.text)
+    # 他業種の書類・業務外のファイルは添付できない
+    assert taro.get(f"/p/{folder}/hikari", params={"doc": "nope"}).status_code == 403
+    assert taro.get(f"/p/{folder}/hikari", params={"attach": "../users.json"}).status_code == 403
+
+    # 回答を貼り戻す（コードブロックの囲みを外し、伏せ字を戻す）
+    answer = "```markdown\n# 業務計画書\n\n| 項目 | 内容 |\n|---|---|\n| 業務名 | 〔業務名〕 |\n| 発注者 | 〔発注者〕 |\n\n主任技術者は〔主任技術者〕とする。\n```"
+    r = taro.post(f"/p/{folder}/hikari/save", data={"csrf": csrf, "name": "業務計画書", "text": answer}, follow_redirects=False)
+    assert r.status_code == 303
+    saved = (store.projects_dir() / folder / "drafts" / "業務計画書.md").read_text(encoding="utf-8")
+    assert saved.startswith("# 業務計画書") and "```" not in saved
+    assert "| 業務名 | 町道ひかり線設計 |" in saved and "建設 太郎とする" in saved
+    # 上書きは確認つき
+    r = taro.post(f"/p/{folder}/hikari/save", data={"csrf": csrf, "name": "業務計画書", "text": "x"}, follow_redirects=False)
+    assert "level=err" in r.headers["location"]
+
+    # 基準の要点は配布できるが、それ以外は不可
+    assert taro.get("/standards/file", params={"path": "standards/tochigi/common-spec.md"}).status_code == 200
+    assert taro.get("/standards/file", params={"path": "CLAUDE.md"}).status_code == 403
+
+
+def test_hikari_tokens_in_docx_and_check(tmp_path):
+    from kenkon import check, hikari, ledger, project
+    p = project.create("R8-9", "テスト業務", "設計", base=tmp_path)
+    d = ledger.load(p).data
+    d.update({"業務名": "テスト業務委託", "発注者": "架空土木事務所", "業務番号": "R8-9"})
+    import json
+    (p / "ledger.json").write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    (p / "drafts" / "a.md").write_text("業務名：〔業務名〕\n発注者：〔発注者〕\n", encoding="utf-8")
+    _, _, findings = check.run(p)
+    assert not [f for f in findings if f.kind == "台帳との不一致"]
+    assert hikari.fill_tokens("〔業務名〕", d) == "テスト業務委託"
+    # 1文字の値は伏せ字にしない（誤置換を防ぐ）
+    assert hikari.mask("県の業務", {"発注者": "県"}) == "県の業務"

@@ -58,9 +58,10 @@ def load_terms(path: Path = TERMS_FILE) -> list[tuple[str, str]]:
         return [(r["誤"], r["正"]) for r in csv.DictReader(f) if r.get("誤") and r.get("正")]
 
 
-def _documents(project: Path):
+def _documents(project: Path, led: ledger_mod.Ledger):
+    from .hikari import fill_tokens
     for p in sorted((project / "drafts").glob("*.md")):
-        yield p, p.read_text(encoding="utf-8")
+        yield p, fill_tokens(p.read_text(encoding="utf-8"), led)
     for p in sorted((project / "output").glob("*.docx")):
         yield p, docx_text(p)
 
@@ -111,7 +112,7 @@ def run(project_dir: str | Path) -> tuple[Path, list[ledger_mod.Issue], list[Fin
     led = ledger_mod.load(project)
     terms = load_terms()
     findings: list[Finding] = []
-    for path, text in _documents(project):
+    for path, text in _documents(project, led):
         findings += check_text(path.relative_to(project).as_posix(), text, led, terms)
 
     out = project / "output" / "照査チェック結果.md"

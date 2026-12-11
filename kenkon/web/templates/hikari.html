@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}光AI用の指示文 - 建コンナビ{% endblock %}
+{% block body %}
+<p><a href="/p/{{ folder | urlencode }}">← 業務に戻る</a></p>
+<h1>光AI用の指示文：{{ title }}</h1>
+<p class="meta">{{ led.get('業務名') }}</p>
+
+<section class="card">
+  <h2>① 指示文を作る</h2>
+  <form method="get" action="/p/{{ folder | urlencode }}/hikari" class="grid">
+    <label>書類<select name="doc">{% for k, t in docs %}<option value="{{ k }}" {% if k == doc %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></label>
+    <label>添付する資料（任意）<select name="attach"><option value="">（添付しない）</option>{% for a in attachments %}<option {% if a == attach %}selected{% endif %}>{{ a }}</option>{% endfor %}</select></label>
+    <label class="span">技術者からの依頼（任意。例：第3章 擁壁工の検討 を書く／踏査は令和8年7月10日）<textarea name="ask" rows="2">{{ ask }}</textarea></label>
+    <label class="check span"><input type="radio" name="mask" value="1" {% if masked %}checked{% endif %}> 業務名・発注者・業務箇所・技術者名を伏せ字にする（推奨）</label>
+    <label class="check span"><input type="radio" name="mask" value="0" {% if not masked %}checked{% endif %}> 伏せ字にしない（会社のルールで認められている場合のみ）</label>
+    <button class="span secondary">指示文を作り直す</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>② コピーして光AIに貼り付ける</h2>
+  <ul class="issues">{% for n in notes %}<li class="warn">{{ n }}</li>{% endfor %}</ul>
+  <textarea id="prompt" rows="22" class="code" readonly>{{ prompt }}</textarea>
+  <p><button type="button" data-copy="prompt">指示文をコピー</button> <span class="note" data-copy-result="prompt"></span></p>
+  <p class="note">光AIへの入力は、会社の光AI利用ルールと契約内容（入力データを学習に使わないこと、保存場所など）、特記仕様書の守秘の定め（共通仕様書 第1130条）を確認したうえで行う。</p>
+</section>
+
+<section class="card">
+  <h2>③ 光AIの回答を貼り付けて保存</h2>
+  <form method="post" action="/p/{{ folder | urlencode }}/hikari/save" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>保存するファイル名（drafts/ に保存）<input name="name" value="{{ save_name }}.md" required></label>
+    <label>光AIの回答（Markdown）<textarea name="text" rows="16" class="code" required></textarea></label>
+    <label class="check"><input type="checkbox" name="overwrite" value="1"> 同じ名前のファイルがあれば上書きする</label>
+    <button>drafts/ に保存（伏せ字は台帳の値に戻す）</button>
+  </form>
+  <p class="note">保存後、業務の画面で「Wordを作る」「整合チェックを行う」を実行する。数量は数量計算書の値と照合し、技術的な判断は技術者が行う。</p>
+</section>
+<script src="/static/copy.js"></script>
+{% endblock %}

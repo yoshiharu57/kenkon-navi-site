@@ -11,6 +11,7 @@ from pathlib import Path
 
 from . import bridge, check, env, ledger, pdftext, project, quantity
 from .docx_writer import markdown_to_docx
+from .hikari import fill_tokens
 
 
 def _project(path: str) -> Path:
@@ -54,7 +55,7 @@ def cmd_docx(a):
     led = ledger.load(p)
     title = a.title or src.stem
     out = p / "output" / f"{title}.docx"
-    markdown_to_docx(src.read_text(encoding="utf-8"), out, ledger=led, title=title, draft=not a.final)
+    markdown_to_docx(fill_tokens(src.read_text(encoding="utf-8"), led), out, ledger=led, title=title, draft=not a.final)
     print(f"Wordを出力しました: {out}" + ("" if a.final else "（下書き表示つき）"))
 
 

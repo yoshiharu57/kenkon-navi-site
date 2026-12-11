@@ -37,9 +37,20 @@
     <label class="check span"><input type="checkbox" name="final" value="1"> 技術者が内容を確認した（「下書き」表示を外す）</label>
     <button class="span">Wordを作る</button>
   </form>
-  {% else %}<p class="note">drafts/ に Markdown（.md）の下書きをアップロードすると選べます。下書きは各自の Claude Code で作成します。</p>{% endif %}
+  {% else %}<p class="note">drafts/ に Markdown（.md）の下書きをアップロードすると選べます。下書きは「光AIで下書きを作る」か各自の Claude Code で作成します。</p>{% endif %}
 </section>
 </div>
+
+<section class="card">
+  <h2>光AIで下書きを作る</h2>
+  <p class="note">書類ごとの指示文（業務台帳の値・書き方のルール・添付資料）を作る。光AIに貼り付け、回答を drafts/ に貼り戻すと、Word化と整合チェックができる。このサーバーは光AIに接続しない。</p>
+  <form method="get" action="/p/{{ folder | urlencode }}/hikari" class="grid">
+    <label>書類<select name="doc">{% for k, t in hikari_docs %}<option value="{{ k }}">{{ t }}</option>{% endfor %}</select></label>
+    <label>添付する資料（任意）<select name="attach"><option value="">（添付しない）</option>{% for a in attachments %}<option>{{ a }}</option>{% endfor %}</select></label>
+    <input type="hidden" name="mask" value="1">
+    <button class="span">光AI用の指示文を作る</button>
+  </form>
+</section>
 
 <section class="card">
   <h2>③ 成果（output）</h2>

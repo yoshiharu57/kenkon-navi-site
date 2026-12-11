@@ -104,4 +104,6 @@ python -m kenkon adduser admin --admin      # 最初の管理者を登録
 python -m kenkon serve --host 0.0.0.0 --port 8080
 ```
 
+業務の画面の「光AIで下書きを作る」で、光AI（社外の生成AIサービス）に貼り付ける指示文を作り、回答を drafts/ に貼り戻せる（伏せ字の自動復元つき）。
+
 データは環境変数 `KENKON_DATA_DIR`（省略時は `server-data/`、Git管理外）に保存する。
