@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, bridge, check, delivery, env, forms, hikari, ledger, pdftext, photobook, project, quantity, quantity_parts, review_report, schedule
+from .. import __version__, bridge, check, delivery, edelivery, env, forms, hikari, ledger, pdftext, photobook, project, quantity, quantity_parts, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -512,6 +512,10 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
     if action == "env":
         out, n, imp, has_rl = env.run(p)
         return f"{out.name} を作成しました（{n}種、重要種 {imp}種）" + ("" if has_rl else "。重要種リストが未登録のため照合していません")
+    if action == "edelivery":
+        res = edelivery.run(p)
+        made = f"電子納品の準備のひな形（{edelivery.FILE.as_posix()}）を作りました。契約書を見て業務管理項目とファイルを書いてから、もう一度押してください。" if res.created else ""
+        return f"{made}{res.path.name} を作成しました（要修正 {len(res.errors)}件）"
     if action == "delivery":
         res = delivery.run(p)
         made = f"成果品の構成のひな形（{delivery.FILE.as_posix()}）を業務台帳から作りました。ファイルを確かめてから、もう一度押してください。" if res.created else ""

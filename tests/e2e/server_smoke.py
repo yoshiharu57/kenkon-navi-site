@@ -159,6 +159,8 @@ def main() -> int:
             body = z.read("word/document.xml").decode("utf-8")
         assert "道路詳細設計" in body and "〔業務工程表〕" not in body, "工程表が Word に入っていません"
         step("業務計画書：工程表を差し込み")
+        assert "電子納品_事前確認.xlsx" in run(c, d, "edelivery")
+        download(c, d, "output/電子納品_事前確認.xlsx")
 
         r = c.get(f"/p/{b}/zip")
         assert r.status_code == 200 and r.content[:2] == b"PK"

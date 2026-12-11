@@ -8,7 +8,7 @@ AIは**下書きと整理**を担当し、**技術的な判断と最終責任は
 | レベル | 場所 | 内容 |
 |---|---|---|
 | 1 会社全体 | この `CLAUDE.md`、`standards/company/` | 文体・表記・守秘・AIに任せないこと |
-| 2 発注者共通 | `standards/tochigi/` | 栃木県業務委託共通仕様書（令和2年度版、令和3年4月一部改訂）の要点・原本・様式 |
+| 2 発注者共通 | `standards/tochigi/` | 栃木県業務委託共通仕様書（令和2年度版、令和3年4月一部改訂）の要点・原本・様式、電子納品運用ガイドライン（第11版）の要点 |
 | 3 業種別 | `standards/design/` `standards/bridge/` `standards/environment/` | 設計／橋梁点検（道路橋定期点検要領 令和6年3月）／環境調査 |
 | 4 個別業務 | `projects/<業務>/CLAUDE.md`、`ledger.json` | 特記仕様書と業務台帳 |
 

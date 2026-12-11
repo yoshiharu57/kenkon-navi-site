@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from openpyxl import load_workbook
 
-from kenkon import bridge, bridge_mlit, check, delivery, env, ledger, photobook, project, quantity, review_report, schedule
+from kenkon import bridge, bridge_mlit, check, delivery, edelivery, env, ledger, photobook, project, quantity, review_report, schedule
 from kenkon.docx_writer import docx_text, markdown_to_docx, wareki_month
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -227,6 +227,46 @@ def test_delivery(sample):
     # 指摘が出たら古い ZIP は消す
     quantity.run(p)
     assert delivery.run(p).zip_path is None and not res.zip_path.exists()
+
+
+def test_edelivery(sample):
+    p = sample("design")
+    res = edelivery.run(p)  # ひな形は業務台帳・会社情報から
+    assert res.created
+    raw = (p / edelivery.FILE).read_text(encoding="utf-8")
+    assert '業務名称: "町道サンプル線道路詳細設計業務委託"' in raw and '受注者名: "株式会社ダイミック"' in raw
+    errs = {(f.area, f.target) for f in res.errors}
+    assert ("業務管理項目", "設計書コード") in errs and ("REPORT", "報告書") in errs and ("DRAWING", "図面") in errs
+    d = p / "delivery"
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4")
+    (d / "報告書.docx").write_bytes(b"x")
+    for n in ("001D0PLZ-平面図.SFC", "002D0PL1.SFC", "平面図.SFC", "003D0CS2-横断図.dxf", "004D0LSZ-縦断図.sfc"):
+        (d / n).write_bytes(b"x")
+    raw = raw.replace('設計書コード: ""', '設計書コード: "205-010013"').replace('住所: ""', '住所: "架空市架空その1"')
+    raw = raw.replace('対象水系路線名: ""', '対象水系路線名: "町道 サンプル線"').replace('業務名称: "町道', '業務名称: "旧町道')
+    raw = raw.replace("報告書: []", "報告書: [delivery/報告書.pdf]").replace("オリジナル: []", "オリジナル: [delivery/報告書.docx]")
+    raw = raw.replace("図面: []", "図面: [delivery/001D0PLZ-平面図.SFC, delivery/002D0PL1.SFC, delivery/平面図.SFC, "
+                                  "delivery/003D0CS2-横断図.dxf, delivery/004D0LSZ-縦断図.sfc, ../ledger.json]")
+    (p / edelivery.FILE).write_text(raw, encoding="utf-8")
+    res = edelivery.run(p)
+    got = {(f.target, f.status): f.message for f in res.findings}
+    assert "半角数字9桁" in got[("設計書コード", "要修正")]
+    assert "業務台帳と違います" in got[("業務名称", "要確認")]
+    assert got[("delivery/001D0PLZ-平面図.SFC", "OK")] == "ファイル名の規則に合っています"
+    assert "改定履歴が「1」" in got[("delivery/002D0PL1.SFC", "要確認")] and "ユーザ定義領域" in got[("delivery/002D0PL1.SFC", "要確認")]
+    assert "規則に合いません" in got[("delivery/平面図.SFC", "要修正")]
+    assert "認められない" in got[("delivery/003D0CS2-横断図.dxf", "要修正")]
+    assert "規則に合いません" in got[("delivery/004D0LSZ-縦断図.sfc", "要修正")]  # 拡張子は大文字
+    assert "業務フォルダの外" in got[("../ledger.json", "要修正")]
+    assert ("delivery/報告書.pdf", "OK") in got and not any(f.target == "住所" for f in res.errors)
+    ws = load_workbook(res.path).active
+    assert ws["D5"].value == "要修正"  # 要修正を先頭に並べる
+    # 写真帳として整理するときは JPEG と画素数を見る
+    (p / edelivery.FILE).write_text(raw.replace("写真の提出: 報告書に貼付け", "写真の提出: 写真帳"), encoding="utf-8")
+    from PIL import Image
+    Image.new("RGB", (640, 480)).save(p / "photos" / "小さい.jpg")
+    res = edelivery.run(p)
+    assert any(f.area == "PHOTO" and "31万画素" in f.message for f in res.findings)
 
 
 def test_schedule(sample):

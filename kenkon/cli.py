@@ -9,7 +9,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import bridge, check, delivery, env, ledger, forms, pdftext, photobook, project, quantity, quantity_parts, redlist, review_report, schedule
+from . import bridge, check, delivery, edelivery, env, ledger, forms, pdftext, photobook, project, quantity, quantity_parts, redlist, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -97,6 +97,15 @@ def cmd_redlist(a):
     print(f"重要種リストを作成しました: {out}（{n}種）。出典は {out.with_name(redlist.SOURCE_FILE.name)}")
     for w in notes:
         print(f"  確認: {w}")
+
+
+def cmd_edelivery(a):
+    res = edelivery.run(_project(a.project))
+    if res.created:
+        print(f"電子納品の準備のひな形を作りました: {edelivery.FILE.as_posix()}（業務台帳・会社情報から。契約書を見て直す）")
+    print(f"電子納品の事前確認を出力しました: {res.path}（要修正 {len(res.errors)}件）")
+    for f in res.errors:
+        print(f"  要修正: {f.area} {f.target}: {f.message}")
 
 
 def cmd_delivery(a):
@@ -261,6 +270,10 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--redlist", help="重要種リストCSV（省略時は standards/environment/redlist.csv）")
     s.set_defaults(func=cmd_env)
+
+    s = sub.add_parser("edelivery", help="電子納品の事前確認（栃木県 電子納品運用ガイドライン 第11版、設計業務等）")
+    s.add_argument("project")
+    s.set_defaults(func=cmd_edelivery)
 
     s = sub.add_parser("delivery", help="成果品の構成（delivery/成果品.yaml）を確かめ、指摘がなければ成果品のZIPを作る")
     s.add_argument("project")
