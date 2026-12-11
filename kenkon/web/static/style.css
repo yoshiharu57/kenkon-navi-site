@@ -45,6 +45,12 @@ table.small { font-size: 13px; margin: 6px 0; }
 .tag { padding: 1px 8px; border-radius: 10px; font-size: 12px; }
 .tag.ok { background: #e7f5ec; color: var(--ok); }
 .tag.err { background: #fdecea; color: var(--err); }
+.tag.warn { background: #fff4e0; color: var(--warn); }
+.tag.todo { background: var(--pale); color: var(--navy); }
+.tag.na { background: #f2f2f2; color: #777; }
+table.progress td:first-child { width: 4.5em; }
+table.progress td:nth-child(2) { width: 16em; }
+table.progress .next { color: var(--navy); font-size: 12px; }
 ul.issues { margin: 6px 0; padding-left: 20px; font-size: 13px; }
 ul.issues .err { color: var(--err); }
 ul.issues .warn { color: var(--warn); }

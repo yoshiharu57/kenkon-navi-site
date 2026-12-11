@@ -5,6 +5,14 @@
 <h1>{{ led.get('業務名') or folder }}</h1>
 <p class="meta">{{ led.get('業務番号') }}　｜　{{ led.get('業務区分') }}　｜　{{ led.get('発注者') }}　｜　履行期間 {{ (led.get('履行期間') or {}).get('着手', '') }} 〜 {{ (led.get('履行期間') or {}).get('完了', '') }}</p>
 
+<section class="card">
+  <h2>進み具合</h2>
+  <table class="list small progress">
+  {% for s in progress %}<tr><td class="nowrap"><span class="tag {{ {'済': 'ok', '要確認': 'warn', '未': 'todo', '対象外': 'na'}[s.status] }}">{{ s.status }}</span></td><td class="nowrap">{{ s.label }}</td><td>{{ s.detail }}{% if s.status in ('要確認', '未') and s.button %}<br><span class="next">→ 「{{ s.button }}」</span>{% endif %}</td></tr>
+  {% endfor %}</table>
+  <p class="note">ファイルの有無と更新日時から機械的に調べた目安である。内容の良し悪しは判断しない（照査は照査技術者が行う）。「要確認」は、元のデータが成果より新しい・照査技術者の記入待ち・提出前の指摘が残っている、などの状態。</p>
+</section>
+
 <div class="cols">
 <section class="card">
   <h2>① 業務台帳</h2>

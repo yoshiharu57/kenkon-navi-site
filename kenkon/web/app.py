@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, bridge, check, delivery, edelivery, env, forms, hikari, ledger, pdftext, photobook, project, quantity, quantity_parts, review_report, schedule
+from .. import __version__, bridge, check, delivery, edelivery, env, forms, hikari, ledger, pdftext, photobook, progress, project, quantity, quantity_parts, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -278,7 +278,7 @@ def project_page(request: Request, folder: str):
         hikari_docs=hikari.docs_for(led.data.get("業務区分", "")), attachments=_attachments(p),
         members=store.members(p), all_users=[(u, v.get("表示名", u)) for u, v in users.items() if v.get("有効", True)],
         form_defs=forms.available(p, str(led.data.get("業務区分", ""))),
-        history=store.read_audit(30, folder)))
+        progress=progress.steps(p, led), history=store.read_audit(30, folder)))
 
 
 @app.post("/p/{folder}/upload")

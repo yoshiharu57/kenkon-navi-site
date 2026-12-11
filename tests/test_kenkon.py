@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from openpyxl import load_workbook
 
-from kenkon import bridge, bridge_mlit, check, delivery, edelivery, env, ledger, photobook, project, quantity, review_report, schedule
+from kenkon import bridge, bridge_mlit, check, delivery, edelivery, env, ledger, photobook, progress, project, quantity, review_report, schedule
 from kenkon.docx_writer import docx_text, markdown_to_docx, wareki_month
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -227,6 +227,49 @@ def test_delivery(sample):
     # 指摘が出たら古い ZIP は消す
     quantity.run(p)
     assert delivery.run(p).zip_path is None and not res.zip_path.exists()
+
+
+def test_progress(sample):
+    import os
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)
+
+    def status(label):
+        return next(s for s in progress.steps(p, ledger.load(p)) if s.label.startswith(label))
+
+    assert status("業務台帳").status == progress.DONE
+    assert status("業務計画書").status == progress.CHECK  # 下書きはあるが Word がない
+    assert status("写真台帳").status == progress.NA
+    assert status("数量計算書").status == progress.TODO and status("数量計算書").button == "数量計算書を作る"
+    quantity.run(p)
+    assert status("数量計算書").status == progress.DONE
+    assert status("整合チェック").status == progress.TODO
+    # 成果より新しい元データは「要確認」
+    (p / "output").mkdir(exist_ok=True)
+    out = p / "output" / "業務工程表.xlsx"
+    out.write_bytes(b"x")
+    os.utime(out, (1_000_000_000, 1_000_000_000))
+    assert status("業務工程表").status == progress.CHECK
+    os.utime(out, None)
+    assert status("業務工程表").status == progress.DONE
+    # 照査技術者の記入が「照査」に入れば済
+    (p / "review").mkdir(exist_ok=True)
+    (p / "output" / "照査チェックリスト.xlsx").write_bytes(b"x")
+    assert status("整合チェック").status == progress.CHECK
+    (p / "review" / "照査チェックリスト_記入.xlsx").write_bytes(b"x")
+    assert status("整合チェック").status == progress.DONE
+    assert status("照査報告書").status == progress.TODO
+    edelivery.run(p)  # ひな形のままなので要修正が残る
+    assert status("電子納品").status == progress.CHECK and "要修正" in status("電子納品").detail
+    # 台帳のエラーは「要確認」
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    data["業務名"] = ""
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    assert status("業務台帳").status == progress.CHECK
+    # 業務区分ごとの手順
+    b = sample("bridge")
+    labels = [s.label for s in progress.steps(b, ledger.load(b))]
+    assert "点検調書・国交省の点検記録様式" in labels and "数量計算書・数量集計表" not in labels
 
 
 def test_edelivery(sample):

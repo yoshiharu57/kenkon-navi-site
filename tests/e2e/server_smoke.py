@@ -161,6 +161,9 @@ def main() -> int:
         step("業務計画書：工程表を差し込み")
         assert "電子納品_事前確認.xlsx" in run(c, d, "edelivery")
         download(c, d, "output/電子納品_事前確認.xlsx")
+        page = c.get(f"/p/{d}").text
+        assert "進み具合" in page and "業務工程表.xlsx" in page, "業務の画面に進み具合が出ていません"
+        step("業務の進み具合を表示")
 
         r = c.get(f"/p/{b}/zip")
         assert r.status_code == 200 and r.content[:2] == b"PK"

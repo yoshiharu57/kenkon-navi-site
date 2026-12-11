@@ -198,6 +198,9 @@ def test_photobook_from_browser(web):
     taro.post(f"/p/{folder}/run/photos", data={"csrf": csrf})
     ws = load_workbook(p / "output" / "写真台帳.xlsx")["写真台帳"]
     assert ws["D5"].value == "起点部の現況" and ws["D2"].value == "令和8年11月2日"
+    # 業務の画面に進み具合が出る
+    page = taro.get(f"/p/{folder}").text
+    assert "進み具合" in page and "写真台帳.xlsx" in page and "→ 「業務工程表を作る」" in page
 
 
 def test_admin_only_pages_and_disable_user(web):

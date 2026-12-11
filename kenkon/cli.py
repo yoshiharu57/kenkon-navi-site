@@ -9,7 +9,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import bridge, check, delivery, edelivery, env, ledger, forms, pdftext, photobook, project, quantity, quantity_parts, redlist, review_report, schedule
+from . import bridge, check, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, quantity, quantity_parts, redlist, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -45,6 +45,17 @@ def cmd_ledger(a):
         print(i)
     if any(i.level == "エラー" for i in led.issues):
         sys.exit(1)
+
+
+def cmd_status(a):
+    p = _project(a.project)
+    led = ledger.load(p)
+    items = progress.steps(p, led)
+    print(f"{led.get('業務名') or p.name}（{led.get('業務区分') or '業務区分 未入力'}）の進み具合")
+    for s in items:
+        hint = f"　→ {s.button}" if s.status in (progress.CHECK, progress.TODO) and s.button else ""
+        print(f"  [{s.status}] {s.label}：{s.detail}{hint}")
+    print("  " + "／".join(f"{k} {v}" for k, v in progress.summary(items).items()))
 
 
 def cmd_docx(a):
@@ -239,6 +250,10 @@ def main(argv=None):
     s = sub.add_parser("ledger", help="業務台帳を検証する")
     s.add_argument("project")
     s.set_defaults(func=cmd_ledger)
+
+    s = sub.add_parser("status", help="業務の進み具合（手順ごとの 済／要確認／未）を表示する")
+    s.add_argument("project")
+    s.set_defaults(func=cmd_status)
 
     s = sub.add_parser("docx", help="Markdownの下書きをWordにする")
     s.add_argument("project")
