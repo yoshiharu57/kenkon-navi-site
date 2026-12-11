@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, bridge, check, env, forms, hikari, ledger, pdftext, project, quantity, quantity_parts
+from .. import __version__, bridge, check, env, forms, hikari, ledger, pdftext, photobook, project, quantity, quantity_parts
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -37,7 +37,7 @@ UPLOAD_AREAS = {
     "env": "環境調査データ（CSV）",
     "forms": "発注者の様式（Excel .xlsx）と差し込み定義（YAML）",
 }
-EDITABLE_AREAS = ("drafts", "quantities", "bridge", "env", "forms")
+EDITABLE_AREAS = ("drafts", "quantities", "bridge", "env", "forms", "photos")
 EDITABLE_SUFFIX = (".md", ".yaml", ".yml", ".csv", ".txt")
 MAX_UPLOAD = 200 * 1024 * 1024
 _BAD_NAME = re.compile(r"[\\/:*?\"<>|\x00-\x1f]")
@@ -509,6 +509,11 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
     if action == "env":
         out, n, imp, has_rl = env.run(p)
         return f"{out.name} を作成しました（{n}種、重要種 {imp}種）" + ("" if has_rl else "。重要種リストが未登録のため照合していません")
+    if action == "photos":
+        res = photobook.run(p, draft=not final)
+        added = f"写真一覧（photos/{photobook.LIST_NAME}）に{len(res.added)}枚を追加しました。" if res.added else ""
+        return (f"{res.path.name} を作成しました（{res.photos}枚、確認事項 {len(res.notes)}件）。{added}"
+                "説明・撮影場所は写真一覧を開いて直してから、もう一度作ってください")
     if action == "check":
         out, issues, findings = check.run(p)
         return (f"{out.name} と 照査チェックリスト.xlsx を作成しました（台帳 {len(issues)}件、書類 {len(findings)}件）。"

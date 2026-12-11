@@ -64,6 +64,7 @@ python -m kenkon bridge  projects/<業務フォルダ> [--final]            # �
 python -m kenkon env     projects/<業務フォルダ>                      # 確認種リストと重要種の照合（栃木県版レッドリスト2023）
 python -m kenkon redlist <レッドリストのExcelのフォルダ>               # 重要種リスト（redlist.csv）を作り直す
 python -m kenkon form    projects/<業務フォルダ> [差し込み定義] [--draft drafts/打合せ記録簿.md]  # 発注者の様式（Excel）に差し込む
+python -m kenkon photos  projects/<業務フォルダ> [--final]            # 写真台帳（photos/写真台帳.csv の順、A4縦に3枚）
 python -m kenkon check   projects/<業務フォルダ>                      # 整合チェックと照査チェックリスト（Excel）
 ```
 

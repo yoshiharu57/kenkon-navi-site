@@ -110,6 +110,11 @@ def main() -> int:
         assert drawings and len(media) == 6, (drawings, media)
         step(f"国交省様式：写真 {len(media)} 枚")
         download(c, b, "output/点検調書_サンプル橋.xlsx")
+        assert "写真台帳.xlsx" in run(c, b, "photos")
+        with zipfile.ZipFile(io.BytesIO(download(c, b, "output/写真台帳.xlsx"))) as z:
+            pics = [n for n in z.namelist() if n.startswith("xl/media/")]
+        assert len(pics) == 6, pics
+        step(f"写真台帳：写真 {len(pics)} 枚")
         run(c, b, "check")
         download(c, b, "output/照査チェックリスト.xlsx")
 

@@ -6,6 +6,7 @@ import pytest
 
 pytest.importorskip("fastapi")
 from fastapi.testclient import TestClient  # noqa: E402
+from openpyxl import load_workbook  # noqa: E402
 
 
 @pytest.fixture()
@@ -171,6 +172,32 @@ def test_path_traversal_and_edit_limits(web):
     assert (out / "点検記録様式_[橋梁名].xlsx").exists() or list(out.glob("点検記録様式_*.xlsx"))
     r = taro.post(f"/p/{folder}/run/bridge", data={"csrf": csrf, "final": "1"}, follow_redirects=False)
     assert "%E7%A2%BA%E5%AE%9A" in r.headers["location"]  # 「確定」していないエラー
+
+
+def test_photobook_from_browser(web):
+    from io import BytesIO
+
+    from PIL import Image
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-003", "name": "写真", "kind": "設計"})
+    folder = "R8-003_写真"
+    buf = BytesIO()
+    Image.new("RGB", (400, 300), "white").save(buf, "JPEG")
+    taro.post(f"/p/{folder}/upload", data={"csrf": csrf, "area": "photos"}, files={"files": ("S001.jpg", buf.getvalue())})
+    r = taro.post(f"/p/{folder}/run/photos", data={"csrf": csrf}, follow_redirects=False)
+    assert r.status_code == 303 and "error" not in r.headers["location"]
+    p = store.projects_dir() / folder
+    assert (p / "output" / "写真台帳.xlsx").exists()
+    # 写真一覧は画面で編集できる
+    r = taro.post(f"/p/{folder}/edit", data={"csrf": csrf, "path": "photos/写真台帳.csv",
+                                             "text": "写真番号,ファイル,撮影日,撮影場所,説明,備考\n1,S001.jpg,2026-11-02,No.10付近,起点部の現況,\n"},
+                  follow_redirects=False)
+    assert r.status_code == 303
+    taro.post(f"/p/{folder}/run/photos", data={"csrf": csrf})
+    ws = load_workbook(p / "output" / "写真台帳.xlsx")["写真台帳"]
+    assert ws["D5"].value == "起点部の現況" and ws["D2"].value == "令和8年11月2日"
 
 
 def test_admin_only_pages_and_disable_user(web):

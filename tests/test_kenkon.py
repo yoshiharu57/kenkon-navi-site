@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from openpyxl import load_workbook
 
-from kenkon import bridge, bridge_mlit, check, env, ledger, project, quantity
+from kenkon import bridge, bridge_mlit, check, env, ledger, photobook, project, quantity
 from kenkon.docx_writer import docx_text, markdown_to_docx, wareki_month
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -120,6 +120,49 @@ def test_quantity_summary(sample, tmp_path):
     assert m3["桁"] == 2
     text = "\n".join(notes)
     assert "単位がそろっていません" in text and "丸めの桁" in text and "区間」が書かれていない" in text
+
+
+def test_photobook(sample):
+    p = sample("bridge")
+    (p / "photos" / photobook.LIST_NAME).unlink()
+    # 撮影情報（Exif）の撮影日を読む
+    from PIL import Image
+    exif = Image.Exif()
+    exif[306] = "2026:10:15 10:20:00"
+    (p / "photos" / "sub").mkdir()
+    Image.new("RGB", (640, 480), "gray").save(p / "photos" / "sub" / "Z900.jpg", exif=exif)
+    res = photobook.run(p)
+    assert res.photos == 7 and res.added[0] == "P000.jpg" and "sub/Z900.jpg" in res.added
+    rows = {r.file: r for r in photobook.read_list(p / "photos" / photobook.LIST_NAME)}
+    assert rows["sub/Z900.jpg"].date == "2026-10-15" and rows["sub/Z900.jpg"].number == "7"
+    # 橋梁点検では点検データの部材番号・変状を説明の初期値にする（記録の転記のみ）
+    assert rows["P001.jpg"].place == "第1径間" and rows["P001.jpg"].text.startswith("Mg0101 主桁 腐食")
+    assert rows["P000.jpg"].text.endswith("全景")
+    assert [n for n in res.notes if "説明が空" in n] == ["写真7：説明が空です（sub/Z900.jpg）"]
+    assert len([n for n in res.notes if "撮影日が空" in n]) == 6
+    wb = load_workbook(res.path)
+    ws = wb["写真台帳"]
+    assert len(ws._images) == 7 and ws["D1"].value == "写真1" and ws["D2"].value == "[要確認：撮影日]"
+    assert ws["D18"].value == "写真2" and ws["D103"].value == "写真7" and ws["D104"].value == "令和8年10月15日"
+    assert [b.id for b in ws.row_breaks.brk] == [51, 102]  # 3枚ごとに改ページ
+    assert "下書き" in ws.oddHeader.right.text
+    # 一覧の既存の行は書き換えず、手で直した説明・順序を使う。Shift_JIS の CSV も読む
+    path = p / "photos" / photobook.LIST_NAME
+    lines = path.read_text(encoding="utf-8-sig").splitlines()
+    lines[1] = "1,P000.jpg,2026-10-15,起点側,全景（手で直した説明）,"
+    lines.append("8,../ledger.json,,,外のファイル,")
+    path.write_bytes("\n".join(lines).encode("cp932"))
+    res = photobook.run(p, draft=False)
+    assert res.added == []
+    ws = load_workbook(res.path)["写真台帳"]
+    assert ws["D3"].value == "起点側" and ws["D5"].value == "全景（手で直した説明）"
+    assert ws.oddHeader.right.text in (None, "") and any("photos/ の外" in n for n in res.notes)
+    assert len(ws._images) == 7
+
+
+def test_photobook_without_photos(sample):
+    with pytest.raises(ValueError, match="写真"):
+        photobook.run(sample("design"))
 
 
 def test_quantity_parts(sample):

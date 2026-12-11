@@ -20,6 +20,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from . import bridge as bridge_mod
 from . import env as env_mod
 from . import ledger as ledger_mod
+from . import photobook as photobook_mod
 from . import quantity as quantity_mod
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -192,7 +193,7 @@ def _survey(c: _Context) -> Auto:
     hits = []
     if not c.docs("踏査"):
         hits.append("現地踏査報告書（ファイル名に「踏査」を含むもの）が見つかりません")
-    photos = [p for p in (c.project / "photos").glob("*") if p.is_file()] if (c.project / "photos").is_dir() else []
+    photos = photobook_mod.image_files(c.project / "photos")
     if not photos:
         hits.append("photos/ に写真がありません")
     return Auto(NG, hits) if hits else Auto(OK, [f"写真 {len(photos)}枚"])
@@ -263,6 +264,36 @@ def _deliverables(c: _Context) -> Auto:
 
 def _premise(c: _Context) -> Auto:
     return c.bridge_warnings("前提")
+
+
+def _photobook(c: _Context) -> Auto:
+    photos_dir = c.project / "photos"
+    files = photobook_mod.image_files(photos_dir)
+    if not files:
+        return Auto(NONE, ["photos/ に写真がありません"])
+    path = photos_dir / photobook_mod.LIST_NAME
+    if not path.exists():
+        return Auto(NG, [f"写真一覧（photos/{photobook_mod.LIST_NAME}）がありません。写真台帳を作ると一覧ができます"])
+    try:
+        listed = photobook_mod.read_list(path)
+    except Exception as e:
+        return Auto(NG, [f"写真一覧を読み込めません: {e}"])
+    hits = []
+    names = {p.file for p in listed}
+    hits += [f"写真一覧にない写真: {f}" for f in files if f not in names]
+    for p in listed:
+        label = f"写真{p.number or '?'}（{p.file}）"
+        if p.file not in files:
+            hits.append(f"{label}: 写真が photos/ にありません")
+        if not p.text:
+            hits.append(f"{label}: 説明が空です")
+        if not p.date:
+            hits.append(f"{label}: 撮影日が空です")
+    nums = [p.number for p in listed if p.number]
+    hits += [f"写真番号が重複しています: {n}" for n in sorted({n for n in nums if nums.count(n) > 1})]
+    if not (c.project / "output" / photobook_mod.OUT_NAME).exists():
+        hits.append(f"output/{photobook_mod.OUT_NAME} がありません（写真台帳を作る）")
+    return Auto(NG, hits) if hits else Auto(OK, [f"写真 {len(listed)}枚"])
 
 
 def _records(c: _Context) -> Auto:
@@ -373,7 +404,7 @@ AUTO_CHECKS = {
     "成果品構成": _deliverables,
     "点検の前提": _premise, "点検記録": _records, "変状の進行": _progress, "技術的な評価": _evaluation,
     "特定事象": _events, "区分": _soundness, "診断の確定": _final, "様式1": _form1,
-    "調査時期": _seasons, "確認種": _species, "重要種リスト": _redlist,
+    "調査時期": _seasons, "確認種": _species, "重要種リスト": _redlist, "写真台帳": _photobook,
     "書類と台帳": lambda c: c.by_kind("台帳との不一致"),
     "未確定": lambda c: c.by_kind("確認待ち"),
     "用語": lambda c: c.by_kind("用語", "表記ゆれ"),

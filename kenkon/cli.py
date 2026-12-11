@@ -9,7 +9,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import bridge, check, env, ledger, forms, pdftext, project, quantity, quantity_parts, redlist
+from . import bridge, check, env, ledger, forms, pdftext, photobook, project, quantity, quantity_parts, redlist
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -96,6 +96,15 @@ def cmd_redlist(a):
     out, n, notes = redlist.run(Path(a.source), Path(a.out) if a.out else redlist.REDLIST_FILE)
     print(f"重要種リストを作成しました: {out}（{n}種）。出典は {out.with_name(redlist.SOURCE_FILE.name)}")
     for w in notes:
+        print(f"  確認: {w}")
+
+
+def cmd_photos(a):
+    res = photobook.run(_project(a.project), draft=not a.final)
+    print(f"写真台帳を出力しました: {res.path}（{res.photos}枚）" + ("" if a.final else "（下書き表示つき）"))
+    if res.added:
+        print(f"  写真一覧（photos/{photobook.LIST_NAME}）に{len(res.added)}枚を追加しました。説明・撮影場所を確かめてください")
+    for w in res.notes:
         print(f"  確認: {w}")
 
 
@@ -219,6 +228,11 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--redlist", help="重要種リストCSV（省略時は standards/environment/redlist.csv）")
     s.set_defaults(func=cmd_env)
+
+    s = sub.add_parser("photos", help="photos/ の写真と写真一覧から写真台帳（Excel、A4に3枚）を作る")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_photos)
 
     s = sub.add_parser("check", help="業務台帳と書類の整合をチェックする")
     s.add_argument("project")
