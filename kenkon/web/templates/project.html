@@ -39,6 +39,17 @@
     <button class="span">Wordを作る</button>
   </form>
   {% else %}<p class="note">drafts/ に Markdown（.md）の下書きをアップロードすると選べます。下書きは「光AIで下書きを作る」か各自の Claude Code で作成します。</p>{% endif %}
+  <h3>発注者の様式（Excel）に差し込む</h3>
+  {% if form_defs %}
+  <form method="post" action="/p/{{ folder | urlencode }}/run/form" class="grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>様式<select name="form">{% for key, d, err in form_defs %}<option value="{{ key }}" {% if not d %}disabled{% endif %}>{{ d.name if d else key ~ '（読み込めません：' ~ err ~ '）' }}{% if key.startswith('業務:') %}（この業務）{% endif %}</option>{% endfor %}</select></label>
+    <label>差し込む下書き（任意。打合せ簿など）<select name="path"><option value="">（使わない）</option>{% for f in drafts %}<option value="{{ f.rel }}">{{ f.name }}</option>{% endfor %}</select></label>
+    <label class="check span"><input type="checkbox" name="final" value="1"> 技術者が内容を確認した（「下書き」表示と差し込みの記録シートを外す）</label>
+    <button class="span">様式に差し込む</button>
+  </form>
+  {% endif %}
+  <p class="note">業務台帳・会社情報・数量・点検データ・下書きの値を、発注者の様式のセルに書き込む（様式の罫線・書式はそのまま）。この業務だけの様式は、様式（.xlsx）と差し込み定義（YAML）を「発注者の様式」にアップロードするか、「新規作成」でひな形から作る。</p>
 </section>
 </div>
 
@@ -83,7 +94,7 @@
     </tr>
     {% endfor %}
     </table>
-    {% if a.key in ['drafts', 'quantities', 'bridge', 'env'] %}
+    {% if a.key in ['drafts', 'quantities', 'bridge', 'env', 'forms'] %}
     <form method="post" action="/p/{{ folder | urlencode }}/newfile" class="inline">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="area" value="{{ a.key }}">
       <input name="name" placeholder="新しいファイル名" required> <button class="secondary">新規作成</button>

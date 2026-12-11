@@ -9,7 +9,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import bridge, check, env, ledger, pdftext, project, quantity, quantity_parts
+from . import bridge, check, env, ledger, forms, pdftext, project, quantity, quantity_parts
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -84,6 +84,28 @@ def cmd_env(a):
     print(f"確認種リストを出力しました: {out}（{n_species}種、重要種 {n_important}種）")
     if not has_rl:
         print("  注意: 重要種リスト（standards/environment/redlist.csv）が未登録のため、照合していません。")
+
+
+def cmd_form(a):
+    p = _project(a.project)
+    kind = str(ledger.load(p).get("業務区分") or "")
+    defs = forms.available(p, kind)
+    if not a.definition:
+        print("使える様式（差し込み定義）:")
+        for key, d, err in defs:
+            print(f"  {key}　{d.name if d else '（読み込めません: ' + err + '）'}")
+        print("例: python -m kenkon form <業務フォルダ> " + (defs[0][0] if defs else "標準:standards/tochigi/様式/打合せ簿.yaml")
+              + " --draft drafts/打合せ記録簿.md")
+        return
+    path = Path(a.definition)
+    def_path = path if path.suffix == ".yaml" and path.exists() else forms.resolve(p, a.definition)
+    draft = (p / a.draft) if a.draft else None
+    if draft and not draft.is_file():
+        raise FileNotFoundError(f"下書きがありません: {a.draft}")
+    res = forms.fill(p, def_path, draft, final=a.final)
+    print(f"様式に差し込みました: {res.out}（{len(res.records)}箇所）" + ("" if a.final else "（下書き表示つき）"))
+    for w in res.warnings:
+        print(f"  確認: {w}")
 
 
 def cmd_check(a):
@@ -168,6 +190,13 @@ def main(argv=None):
     s = sub.add_parser("check", help="業務台帳と書類の整合をチェックする")
     s.add_argument("project")
     s.set_defaults(func=cmd_check)
+
+    s = sub.add_parser("form", help="発注者指定の様式（Excel）に台帳・数量・下書きの値を差し込む")
+    s.add_argument("project")
+    s.add_argument("definition", nargs="?", help="差し込み定義（省略すると一覧を表示）")
+    s.add_argument("--draft", help="差し込む下書き（drafts/*.md）")
+    s.add_argument("--final", action="store_true", help="下書き表示と記録シートを外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_form)
 
     s = sub.add_parser("serve", help="社内サーバーとしてブラウザ画面を起動する")
     s.add_argument("--host", default="127.0.0.1", help="待ち受けるアドレス（社内LANに公開するときは 0.0.0.0）")

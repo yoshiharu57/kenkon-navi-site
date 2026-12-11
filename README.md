@@ -62,6 +62,7 @@ python -m kenkon quantity projects/<業務フォルダ>                     # �
 python -m kenkon parts                                              # 数量計算の部品（よく使う式）の一覧
 python -m kenkon bridge  projects/<業務フォルダ>                      # 点検調書（下書き）
 python -m kenkon env     projects/<業務フォルダ>                      # 確認種リスト
+python -m kenkon form    projects/<業務フォルダ> [差し込み定義] [--draft drafts/打合せ記録簿.md]  # 発注者の様式（Excel）に差し込む
 python -m kenkon check   projects/<業務フォルダ>                      # 整合チェックと照査チェックリスト（Excel）
 ```
 
@@ -92,7 +93,7 @@ projects/                 実際の業務フォルダ（Gitの管理対象外）
 
 ## 今後の予定
 
-- フェーズ2：数量計算の部品（土工・擁壁・舗装）… 対応済み（`python -m kenkon parts`、画面の「数量計算の部品」）。照査チェックリスト … 対応済み（`python -m kenkon check` で `output/照査チェックリスト.xlsx`、標準項目は `standards/company/checklist.yaml`）。発注者指定様式への対応は今後
+- フェーズ2：数量計算の部品（土工・擁壁・舗装）… 対応済み（`python -m kenkon parts`、画面の「数量計算の部品」）。照査チェックリスト … 対応済み（`python -m kenkon check` で `output/照査チェックリスト.xlsx`、標準項目は `standards/company/checklist.yaml`）。発注者指定様式 … 対応済み（`python -m kenkon form`。発注者の様式（.xlsx）と差し込み定義（YAML）で、台帳・数量・点検データ・下書きの値をセルに書き込む。栃木県の打合せ簿（様式総－1）の定義を同梱、書き方は `templates/project/form_sample.yaml`）
 - フェーズ3：ブラウザからアップロードするだけで使える社内向け画面 … 対応済み（下記「社内サーバー」）
 
 ## 社内サーバー（ブラウザ画面）

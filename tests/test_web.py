@@ -191,6 +191,21 @@ def test_hikari_prompt_mask_and_paste_back(web):
     items = [row[2] for row in ws.iter_rows(min_row=9, values_only=True) if row[0]]
     assert any(i and i.endswith("指定の排水計算（業務固有）") and "〔" not in i for i in items)
 
+    # 発注者の様式（栃木県 打合せ簿）に差し込む
+    page = taro.get(f"/p/{folder}").text
+    assert "標準:standards/tochigi/様式/打合せ簿.yaml" in page
+    meeting = "# 打合せ記録簿\n\n打合年月日：令和8年6月12日\n打合場所：〔発注者〕会議室\n\n## 内容\n協議した。\n"
+    taro.post(f"/p/{folder}/hikari/save", data={"csrf": csrf, "name": "打合せ記録簿_第1回", "text": meeting}, follow_redirects=False)
+    form_key = "標準:standards/tochigi/様式/打合せ簿.yaml"
+    r = taro.post(f"/p/{folder}/run/form", data={"csrf": csrf, "form": form_key, "path": "drafts/打合せ記録簿_第1回.md"},
+                  follow_redirects=False)
+    assert "level=ok" in r.headers["location"]
+    ws = load_workbook(store.projects_dir() / folder / "output" / "打合せ簿_打合せ記録簿_第1回.xlsx")["工事打合簿"]
+    assert ws["D14"].value == "令和8年6月12日" and ws["F16"].value == "町道ひかり線設計" and ws["C21"].value == "協議した。"
+    for bad in ({"form": form_key, "path": "ledger.json"}, {"form": "標準:../../etc/x.yaml", "path": ""}):
+        r = taro.post(f"/p/{folder}/run/form", data={"csrf": csrf, **bad}, follow_redirects=False)
+        assert "level=err" in r.headers["location"]
+
     # 基準の要点は配布できるが、それ以外は不可
     assert taro.get("/standards/file", params={"path": "standards/tochigi/common-spec.md"}).status_code == 200
     assert taro.get("/standards/file", params={"path": "CLAUDE.md"}).status_code == 403

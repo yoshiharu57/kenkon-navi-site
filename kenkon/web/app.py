@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, bridge, check, env, hikari, ledger, pdftext, project, quantity, quantity_parts
+from .. import __version__, bridge, check, env, forms, hikari, ledger, pdftext, project, quantity, quantity_parts
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -34,8 +34,9 @@ UPLOAD_AREAS = {
     "quantities": "数量計算データ（YAML）",
     "bridge": "橋梁点検データ（YAML）",
     "env": "環境調査データ（CSV）",
+    "forms": "発注者の様式（Excel .xlsx）と差し込み定義（YAML）",
 }
-EDITABLE_AREAS = ("drafts", "quantities", "bridge", "env")
+EDITABLE_AREAS = ("drafts", "quantities", "bridge", "env", "forms")
 EDITABLE_SUFFIX = (".md", ".yaml", ".yml", ".csv", ".txt")
 MAX_UPLOAD = 200 * 1024 * 1024
 _BAD_NAME = re.compile(r"[\\/:*?\"<>|\x00-\x1f]")
@@ -252,6 +253,7 @@ def project_page(request: Request, folder: str):
         drafts=[f for f in _files(p, "drafts") if f["rel"].endswith(".md")],
         hikari_docs=hikari.docs_for(led.data.get("業務区分", "")), attachments=_attachments(p),
         members=store.members(p), all_users=[(u, v.get("表示名", u)) for u, v in users.items() if v.get("有効", True)],
+        form_defs=forms.available(p, str(led.data.get("業務区分", ""))),
         history=store.read_audit(30, folder)))
 
 
@@ -360,8 +362,8 @@ def new_file(request: Request, folder: str, csrf: str = Form(""), area: str = Fo
     if target.exists():
         raise NotAllowed("同じ名前のファイルがあります")
     target.parent.mkdir(parents=True, exist_ok=True)
-    template = project.TEMPLATE_DIR / "quantity_sample.yaml"
-    target.write_text(template.read_text(encoding="utf-8") if area == "quantities" else "", encoding="utf-8")
+    template = {"quantities": "quantity_sample.yaml", "forms": "form_sample.yaml"}.get(area)
+    target.write_text((project.TEMPLATE_DIR / template).read_text(encoding="utf-8") if template else "", encoding="utf-8")
     store.audit(_user(request), "新規作成", folder, f"{area}/{name}", _ip(request))
     return _redirect(f"/p/{quote(folder)}/edit?path={quote(area + '/' + name)}")
 
@@ -433,11 +435,11 @@ async def ledger_save(request: Request, folder: str):
 
 @app.post("/p/{folder}/run/{action}")
 def run_action(request: Request, folder: str, action: str, csrf: str = Form(""), path: str = Form(""),
-               title: str = Form(""), final: str = Form("")):
+               title: str = Form(""), final: str = Form(""), form: str = Form("")):
     _check_csrf(request, csrf)
     p = _project(request, folder)
     try:
-        msg = _run(p, action, path, title, final == "1")
+        msg = _run(p, action, path, title, final == "1", form)
         level = "ok"
     except (ValueError, FileNotFoundError, KeyError, OSError) as e:
         msg, level = f"エラー：{e}", "err"
@@ -447,7 +449,16 @@ def run_action(request: Request, folder: str, action: str, csrf: str = Form(""),
     return _redirect(f"/p/{quote(folder)}", msg, level)
 
 
-def _run(p: Path, action: str, path: str, title: str, final: bool) -> str:
+def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "") -> str:
+    if action == "form":
+        draft = None
+        if path:
+            draft = _safe_path(p, path)
+            if draft.suffix != ".md" or draft.parent.name != "drafts" or not draft.is_file():
+                raise ValueError("差し込む下書き（drafts/*.md）を選んでください")
+        res = forms.fill(p, forms.resolve(p, form), draft, final=final)
+        warn = f"。確認事項 {len(res.warnings)}件：" + "／".join(res.warnings[:3]) + ("…（「差し込みの記録」シート）" if len(res.warnings) > 3 else "") if res.warnings else ""
+        return f"{res.out.name} を作成しました（{len(res.records)}箇所に差し込み）{warn}"
     if action == "extract":
         res = pdftext.extract_dir(p / "input", p / "input" / "_text")
         if not res:

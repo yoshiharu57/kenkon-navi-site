@@ -342,3 +342,98 @@ def test_checklist_env(sample):
     assert rows["重要種の照合"][5].startswith("指摘あり")  # 標準の重要種リストは未登録
     assert rows["調査の実施時期"][5] == "参考" and "春季" in rows["調査の実施時期"][6]
     assert "赤黄チェック" not in rows
+
+
+# ---- 発注者指定の様式への差し込み ----
+
+TOCHIGI_FORM = Path(__file__).resolve().parent.parent / "standards" / "tochigi" / "様式" / "打合せ簿.yaml"
+
+MEETING = """# 打合せ記録簿
+
+発議年月日：令和8年6月10日
+発議事項：協議
+打合年月日：令和8年6月12日
+打合場所：〔発注者〕会議室
+出席者（発注者）：監督 一郎
+出席者（受注者）：〔主任技術者〕
+路線・河川名：[要確認]
+
+## 内容
+
+| No. | 協議事項 | 回答 |
+|---|---|---|
+| 1 | 擁壁の基礎形式 | 直接基礎で検討します。 |
+
+## 要確認事項
+- なし
+"""
+
+
+def test_form_tochigi_meeting(sample):
+    from kenkon import forms
+    p = sample("design")
+    (p / "drafts" / "打合せ記録簿_第1回.md").write_text(MEETING, encoding="utf-8")
+    res = forms.fill(p, TOCHIGI_FORM, p / "drafts" / "打合せ記録簿_第1回.md")
+    assert res.out.name == "打合せ簿_打合せ記録簿_第1回.xlsx"
+    wb = load_workbook(res.out)
+    ws = wb["工事打合簿"]
+    assert ws["F16"].value == "町道サンプル線道路詳細設計業務委託" and ws["D16"].value == "R8-サンプル-001"
+    assert ws["D18"].value == "　自　令和8年6月1日" and ws["D19"].value == "　至　令和9年2月26日"
+    assert "■ 請負者" in ws["D11"].value and "□ 発注者" in ws["D11"].value
+    assert "■ 協議" in ws["D13"].value and "□ 指示" in ws["D13"].value
+    assert ws["F14"].value == "架空県架空土木事務所会議室"  # 伏せ字は台帳の値に戻す
+    assert ws["J15"].value == "主任 太郎"
+    assert ws["C21"].value == "No.　協議事項　回答"
+    assert ws["A22"].value.startswith("1　擁壁の基礎形式")  # 結合セルは左上に書く
+    assert ws["A23"].value is None  # 「要確認事項」の見出しの後は入れない
+    assert ws.oddHeader.center.text.startswith("【下書き】") and "差し込みの記録" in wb.sheetnames
+    assert any("D17" in w and "未確定" in w for w in res.warnings)
+    res = forms.fill(p, TOCHIGI_FORM, p / "drafts" / "打合せ記録簿_第1回.md", final=True)
+    wb = load_workbook(res.out)
+    assert "差し込みの記録" not in wb.sheetnames and not wb["工事打合簿"].oddHeader.center.text
+
+
+def test_form_project_definition(sample, tmp_path):
+    from openpyxl import Workbook
+    from kenkon import forms
+    p = sample("design")
+    (p / "forms").mkdir()
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "総括"
+    ws.merge_cells("B2:D2")
+    ws["A5"] = "□ 当初　□ 変更"
+    wb.save(p / "forms" / "数量総括.xlsx")
+    (p / "forms" / "数量総括.yaml").write_text(
+        "名称: 数量総括（発注者様式）\n様式: 数量総括.xlsx\nシート: 総括\n区分: [設計]\n"
+        "差し込み:\n  C2: {台帳: 業務名}\n  B3: {数量: 掘削}\n  C3: {数量: 土工.yaml/盛土, 単位: true}\n"
+        "  B4: {台帳: 履行期間.着手, 和暦: false}\n  A5: {チェック: [当初]}\n  B6: {数量: 表層}\n"
+        "  B7: {下書き本文: 内容, 範囲: B7:B8}\n", encoding="utf-8")
+    keys = [k for k, d, e in forms.available(p, "設計")]
+    assert "業務:forms/数量総括.yaml" in keys
+    md = p / "drafts" / "m.md"
+    md.write_text("## 内容\n1行目\n2行目\n3行目\n", encoding="utf-8")
+    res = forms.fill(p, forms.resolve(p, "業務:forms/数量総括.yaml"), md)
+    ws = load_workbook(res.out)["総括"]
+    assert ws["B2"].value == "町道サンプル線道路詳細設計業務委託"  # 結合セルの中を指定しても左上に入る
+    assert ws["B3"].value == 518 and ws["C3"].value == "20m3"
+    assert ws["B4"].value == "2026-06-01" and ws["A5"].value == "■ 当初　□ 変更"
+    assert ws["B6"].value == 283
+    assert ws["B7"].value == "1行目" and ws["B8"].value == "2行目"
+    assert any("入りきりません" in w for w in res.warnings)
+    assert forms.available(p, "橋梁点検") and "業務:forms/数量総括.yaml" not in [k for k, d, e in forms.available(p, "橋梁点検")]
+
+
+@pytest.mark.parametrize("body, msg", [
+    ("名称: x\n様式: a.xls\n差し込み: {A1: {値: 1}}\n", "古い形式"),
+    ("名称: x\n様式: a.xlsx\n差し込み: {ZZ: {値: 1}}\n", "セル番地"),
+    ("名称: x\n様式: a.xlsx\n差し込み: {A1: {なにか: 1}}\n", "元のデータ"),
+    ("名称: x\n差し込み: {A1: {値: 1}}\n", "「様式」がありません"),
+    ("名称: x\n様式: a.xlsx\n差し込み: {A1: {値: 1}\n", "書き方に誤り"),
+])
+def test_form_definition_errors(tmp_path, body, msg):
+    from kenkon import forms
+    y = tmp_path / "f.yaml"
+    y.write_text(body, encoding="utf-8")
+    with pytest.raises(forms.FormError, match=msg):
+        forms.load_def(y)
