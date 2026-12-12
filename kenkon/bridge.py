@@ -17,11 +17,15 @@
   案どうしの食い違いや記録漏れを指摘する。確定欄は技術者が記入するまで空欄のままにする。
 
 入力の形式は templates/project/bridge_inspection.yaml を参照。
+複数の橋を点検する業務では、bridge/ に橋ごとの点検データ（例 bridge/01_○○橋.yaml）を置く。
+橋ごとの点検調書・国交省様式と、全橋の点検結果総括表（output/点検結果総括表.xlsx）を作る。
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
 import yaml
@@ -424,3 +428,154 @@ def run(project_dir: str | Path, final: bool = False) -> tuple[Path, Inspection]
                                        photos_dir=project / "photos")
     out = write_excel(insp, project / "output" / f"点検調書_{name}.xlsx", mlit=insp.mlit)
     return out, insp
+
+
+# ---- 複数の橋 ----
+
+SUMMARY_NAME = "点検結果総括表.xlsx"
+
+
+class BridgeError(ValueError):
+    pass
+
+
+def data_files(project: str | Path) -> list[Path]:
+    """bridge/ の点検データ（橋ごとに1ファイル）。名前の順。"""
+    d = Path(project) / "bridge"
+    if not d.is_dir():
+        return []
+    return sorted(f for f in d.iterdir() if f.is_file() and f.suffix.lower() in (".yaml", ".yml")
+                  and not f.name.startswith((".", "_", "~$")))
+
+
+@dataclass
+class RunAll:
+    results: list[tuple[Path, Inspection]]
+    summary: Path
+    notes: list[str] = field(default_factory=list)
+
+
+def _bridge_count(led) -> int | None:
+    """業務台帳の業務内容のうち単位が「橋」の数量の合計（なければ None）。"""
+    total, found = 0, False
+    for row in (led.get("業務内容") or []) if led else []:
+        if isinstance(row, dict) and str(row.get("単位") or "").strip() == "橋" and isinstance(row.get("数量"), (int, float)):
+            total += row["数量"]
+            found = True
+    return int(total) if found else None
+
+
+def _wareki_text(text: str) -> str:
+    from .forms import wareki
+    try:
+        return wareki(date.fromisoformat(str(text).strip()))
+    except ValueError:
+        return str(text or "")
+
+
+def wareki_fiscal_year(value) -> str:
+    """架設年度（西暦の4桁）を和暦の年度にする（4月始まり：1989年度＝平成元年度、2019年度＝令和元年度）。それ以外はそのまま。"""
+    text = str(value or "").strip()
+    m = re.fullmatch(r"(\d{4})(?:年度?)?", text)
+    if not m:
+        return text
+    y = int(m.group(1))
+    # 年度の始まり（4月1日）の元号による。2019年度は通例により令和元年度とする
+    for first, era, base in ((2019, "令和", 2018), (1989, "平成", 1988), (1927, "昭和", 1925), (1913, "大正", 1911),
+                             (1868, "明治", 1867)):
+        if y >= first:
+            n = y - base
+            return f"{era}{'元' if n == 1 else n}年度"
+    return text
+
+
+def write_summary(items: list[tuple[str, Inspection]], led, out: Path, notes: list[str]) -> Path:
+    """点検結果総括表。健全性の診断の区分は「診断（技術者記入）」の値だけを確定として示す。件数はプログラムで数える。"""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "点検結果総括表"
+    confirmed = [normalize_soundness(i.final.get("健全性の診断の区分")) if i.final.get("確定者") else None for _, i in items]
+    draft = not items or any(c is None for c in confirmed)
+    ws["A1"] = f"{(led.get('業務名') if led else '') or ''}　点検結果総括表"
+    ws["A1"].font = Font(name="游ゴシック", bold=True, size=14)
+    ws["A2"] = (("【下書き】健全性の診断の区分が確定していない橋がある。" if draft else "")
+                + f"準拠：{GUIDELINE}。区分は「診断（技術者記入）」の値（確定者のあるもの）だけを示す。")
+    ws["A2"].font = _WARN if draft else _F
+    heads = [("No.", 5), ("橋梁名", 18), ("路線名", 16), ("所在地", 18), ("橋長", 8), ("架設年度", 12),
+             ("定期点検実施年月日", 17), ("健全性の診断の区分（確定）", 14), ("確定者・確定日", 22),
+             ("区分（案）", 9), ("点検データ", 20)]
+    for c, (h, w) in enumerate(heads, 1):
+        cell = ws.cell(row=4, column=c, value=h)
+        cell.font, cell.fill, cell.border = _HFONT, _HF, _B
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        ws.column_dimensions[cell.column_letter].width = w
+    ws.row_dimensions[4].height = 42
+    for n, ((src, insp), fin) in enumerate(zip(items, confirmed), 1):
+        b = insp.bridge
+        vals = [n, b.get("橋梁名", ""), b.get("路線名", ""), b.get("所在地", ""), b.get("橋長", ""), wareki_fiscal_year(b.get("架設年度", "")),
+                _wareki_text(b.get("定期点検実施年月日", "")), fin or "未確定",
+                f"{insp.final.get('確定者') or ''}　{_wareki_text(insp.final.get('確定日') or '')}".strip() if fin else "",
+                insp.soundness_draft or "", src]
+        for c, v in enumerate(vals, 1):
+            cell = ws.cell(row=4 + n, column=c, value=v)
+            cell.font, cell.border, cell.alignment = _F, _B, _WRAP
+        if not fin:
+            ws.cell(row=4 + n, column=8).font = _WARN
+    r = 6 + len(items)
+    ws.cell(row=r, column=2, value="健全性の診断の区分（確定）の内訳").font = _BF
+    for k, key in enumerate(("I", "II", "III", "IV"), 1):
+        ws.cell(row=r + k, column=2, value=f"{key}（{SOUNDNESS[key][0]}）")
+        ws.cell(row=r + k, column=3, value=sum(1 for c in confirmed if c == key)).number_format = '0"橋"'
+    ws.cell(row=r + 5, column=2, value="未確定")
+    ws.cell(row=r + 5, column=3, value=sum(1 for c in confirmed if c is None)).number_format = '0"橋"'
+    ws.cell(row=r + 6, column=2, value="合計").font = _BF
+    ws.cell(row=r + 6, column=3, value=len(items)).number_format = '0"橋"'
+    for k in range(1, 7):
+        for c in (2, 3):
+            ws.cell(row=r + k, column=c).border = _B
+    for k, t in enumerate(notes, r + 8):
+        ws.cell(row=k, column=2, value=f"確認：{t}").font = _WARN
+    ws.freeze_panes = "A5"
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    out.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(str(out))
+    return out
+
+
+def run_all(project_dir: str | Path, final: bool = False) -> RunAll:
+    """bridge/ のすべての点検データから、橋ごとの点検調書・国交省様式と点検結果総括表を作る。"""
+    from . import bridge_mlit, ledger
+    project = Path(project_dir)
+    files = data_files(project)
+    if not files:
+        raise FileNotFoundError("bridge/ に点検データ（*.yaml）がありません")
+    loaded: list[tuple[str, Inspection]] = []
+    seen: dict[str, str] = {}
+    for f in files:
+        try:
+            insp = load(f)
+        except Exception as e:  # どのファイルの誤りかを示す
+            raise BridgeError(f"bridge/{f.name}: {e}") from None
+        name = str(insp.bridge.get("橋梁名") or "").strip() or f.stem
+        if re.search(r'[\\/:*?"<>|]', name):
+            raise BridgeError(f"bridge/{f.name}: 橋梁名「{name}」にファイル名に使えない文字があります")
+        if name in seen:
+            raise BridgeError(f"橋梁名「{name}」が bridge/{seen[name]} と bridge/{f.name} で重複しています")
+        seen[name] = f.name
+        loaded.append((f.name, insp))
+    results = []
+    for src, insp in loaded:
+        name = str(insp.bridge.get("橋梁名") or "").strip() or Path(src).stem
+        insp.mlit = bridge_mlit.write_mlit(insp, project / "output" / f"点検記録様式_{name}.xlsx", final=final,
+                                           photos_dir=project / "photos")
+        results.append((write_excel(insp, project / "output" / f"点検調書_{name}.xlsx", mlit=insp.mlit), insp))
+    led = ledger.load(project) if (project / ledger.LEDGER_FILE).exists() else None
+    notes = []
+    count = _bridge_count(led)
+    if count is not None and count != len(loaded):
+        notes.append(f"点検データは {len(loaded)}橋です（業務台帳の業務内容は {count}橋）")
+    summary = write_summary(loaded, led, project / "output" / SUMMARY_NAME, notes)
+    return RunAll(results, summary, notes)

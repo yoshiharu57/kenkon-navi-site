@@ -139,9 +139,16 @@ def steps(project: Path, led) -> list[Step]:
         else:
             s.append(Step("数量計算書・数量集計表", TODO, "quantities/ に数量計算データがありません", "quantity"))
     if kind == "橋梁点検":
-        data = _files(p / "bridge", "*.yaml")
-        s.append(_made(_files(out, "点検記録様式_*.xlsx"), data + _files(p / "photos", "*"), "点検調書・国交省の点検記録様式", "bridge",
-                       "" if data else "bridge/ に点検データ（inspection.yaml）がありません"))
+        from .bridge import SUMMARY_NAME, data_files
+        data = data_files(p)
+        st = _made(_files(out, "点検記録様式_*.xlsx") + _files(out, SUMMARY_NAME), data + _files(p / "photos", "*"),
+                   "点検調書・国交省様式・点検結果総括表", "bridge", "" if data else "bridge/ に点検データ（*.yaml）がありません")
+        made = len(_files(out, "点検記録様式_*.xlsx"))
+        if st.status == DONE:
+            st.detail = f"{len(data)}橋（国交省様式 {made}件、{SUMMARY_NAME}）"
+            if not _files(out, SUMMARY_NAME) or made < len(data):
+                st.status, st.detail = CHECK, f"点検データ {len(data)}橋のうち国交省様式 {made}件。作り直してください"
+        s.append(st)
     if kind == "環境調査":
         s.append(_made(_files(out, "確認種リスト*.xlsx"), _files(p / "env", "*"), "確認種リスト・重要種の照合", "env"))
 

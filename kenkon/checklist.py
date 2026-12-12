@@ -169,23 +169,31 @@ class _Context:
         hits = [f for f in self.findings if f.kind in kinds]
         return Auto(NG, [f"{f.file} {f.line or '-'}行: {f.message}" for f in hits]) if hits else Auto(OK)
 
-    def inspection(self):
-        if self._insp is None and self._insp_error is None:
-            path = self.project / "bridge" / "inspection.yaml"
-            if not path.exists():
-                self._insp_error = "bridge/inspection.yaml がありません"
-            else:
+    def inspections(self):
+        """[(ファイル名, 点検データ)] と、読めなかったときの指摘の一覧。橋ごとに1ファイル（bridge/*.yaml）。"""
+        if self._insp is None:
+            self._insp, self._insp_error = [], []
+            files = bridge_mod.data_files(self.project)
+            if not files:
+                self._insp_error.append("bridge/ に点検データ（*.yaml）がありません")
+            for path in files:
                 try:
-                    self._insp = bridge_mod.load(path)
+                    self._insp.append((path.name, bridge_mod.load(path)))
                 except Exception as e:  # 書き方の誤りは指摘として返す
-                    self._insp_error = f"bridge/inspection.yaml を読み込めません: {e}"
+                    self._insp_error.append(f"bridge/{path.name} を読み込めません: {e}")
         return self._insp, self._insp_error
 
+    def _label(self, name: str, insp) -> str:
+        """複数の橋があるときは指摘の頭に橋梁名をつける。"""
+        if len(self._insp or []) <= 1:
+            return ""
+        return f"{insp.bridge.get('橋梁名') or name}："
+
     def bridge_warnings(self, *patterns: str) -> Auto:
-        insp, err = self.inspection()
-        if err:
-            return Auto(NG, [err])
-        hits = [w for w in insp.warnings if any(re.search(p, w) for p in patterns)]
+        items, errs = self.inspections()
+        hits = list(errs)
+        for name, insp in items:
+            hits += [self._label(name, insp) + w for w in insp.warnings if any(re.search(p, w) for p in patterns)]
         return Auto(NG, hits) if hits else Auto(OK)
 
 
@@ -420,14 +428,16 @@ def _soundness(c: _Context) -> Auto:
 
 
 def _final(c: _Context) -> Auto:
-    insp, err = c.inspection()
-    if err:
-        return Auto(NG, [err])
-    f = insp.final or {}
-    missing = [k for k in ("健全性の診断の区分", "確定者", "確定日") if not f.get(k)]
-    if missing:
-        return Auto(NG, [f"診断（技術者記入）の未記入: {'、'.join(missing)}（技術者が記入する。AIは記入しない）"])
-    return Auto(OK, [f"確定: {f.get('健全性の診断の区分')}（{f.get('確定者')}、{f.get('確定日')}）"])
+    items, errs = c.inspections()
+    hits, oks = list(errs), []
+    for name, insp in items:
+        f = insp.final or {}
+        missing = [k for k in ("健全性の診断の区分", "確定者", "確定日") if not f.get(k)]
+        if missing:
+            hits.append(c._label(name, insp) + f"診断（技術者記入）の未記入: {'、'.join(missing)}（技術者が記入する。AIは記入しない）")
+        else:
+            oks.append(c._label(name, insp) + f"確定: {f.get('健全性の診断の区分')}（{f.get('確定者')}、{f.get('確定日')}）")
+    return Auto(NG, hits) if hits else Auto(OK, oks)
 
 
 def _form1(c: _Context) -> Auto:

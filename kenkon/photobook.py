@@ -3,7 +3,7 @@
 photos/ の写真と写真一覧（photos/写真台帳.csv）から写真台帳を作る。
 - 写真一覧がなければ作る。photos/ にあって一覧にない写真は末尾に足す（既存の行は書き換えない）。
 - 撮影日は写真の撮影情報（Exif）から読む。一覧に書いた値が優先。
-- 橋梁点検の業務では、点検データ（bridge/inspection.yaml）の部材番号・変状の種類を説明の初期値にする。
+- 橋梁点検の業務では、点検データ（bridge/*.yaml。橋ごとに1ファイル）の部材番号・変状の種類を説明の初期値にする。
 - 説明・撮影日が空の欄は [要確認：…] と表示し、確認事項シートに一覧にする。説明は技術者が確かめて書く。
 """
 
@@ -95,15 +95,20 @@ def exif_date(path: Path) -> str:
 
 def bridge_captions(project: Path) -> dict[str, tuple[str, str]]:
     """橋梁点検データから 写真ファイル → (撮影場所, 説明) の初期値を作る（記録の転記のみ）。"""
-    path = project / "bridge" / "inspection.yaml"
-    if not path.exists():
-        return {}
     import yaml
-    try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except yaml.YAMLError:
-        return {}
+    from .bridge import data_files
     out: dict[str, tuple[str, str]] = {}
+    for path in data_files(project):
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except yaml.YAMLError:
+            continue
+        if isinstance(data, dict):
+            _captions_of(data, out)
+    return out
+
+
+def _captions_of(data: dict, out: dict[str, tuple[str, str]]) -> None:
     br = data.get("橋梁") or {}
     if isinstance(br, dict) and br.get("全景写真"):
         out[str(br["全景写真"])] = ("", f"{br.get('橋梁名', '')} 全景".strip())
@@ -121,7 +126,6 @@ def bridge_captions(project: Path) -> dict[str, tuple[str, str]]:
                 text += f"（{str(rec['備考']).strip().rstrip('。')}）"
             for f in rec.get("写真") or []:
                 out.setdefault(str(f), (place, text))
-    return out
 
 
 def read_list(path: Path) -> list[Photo]:

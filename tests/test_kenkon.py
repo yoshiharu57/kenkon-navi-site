@@ -269,7 +269,7 @@ def test_progress(sample):
     # 業務区分ごとの手順
     b = sample("bridge")
     labels = [s.label for s in progress.steps(b, ledger.load(b))]
-    assert "点検調書・国交省の点検記録様式" in labels and "数量計算書・数量集計表" not in labels
+    assert "点検調書・国交省様式・点検結果総括表" in labels and "数量計算書・数量集計表" not in labels
 
 
 def test_deadlines(sample):
@@ -499,6 +499,50 @@ def test_summary_check(sample):
     # 進み具合
     st = next(x for x in progress.steps(p, ledger.load(p)) if x.label == "設計業務成果概要書")
     assert st.status == progress.DONE
+
+
+def test_bridge_many(sample):
+    from kenkon import checklist, photobook
+    p = sample("bridge")
+    shutil.rmtree(p / "output", ignore_errors=True)
+    src = (p / "bridge" / "inspection.yaml").read_text(encoding="utf-8")
+    name = bridge.load(p / "bridge" / "inspection.yaml").bridge["橋梁名"]
+    # 2橋目：別の橋梁名。診断を確定した橋とする
+    second = src.replace(name, "第二サンプル橋", 1)
+    data = __import__("yaml").safe_load(second)
+    data["診断（技術者記入）"] = {"技術的な評価": {}, "健全性の診断の区分": "II", "確定者": "点検 次郎", "確定日": "2026-10-30"}
+    data["橋梁"]["定期点検実施年月日"] = "2026-10-15"
+    (p / "bridge" / "02_第二サンプル橋.yaml").write_text(__import__("yaml").safe_dump(data, allow_unicode=True, sort_keys=False),
+                                                     encoding="utf-8")
+    assert [f.name for f in bridge.data_files(p)] == ["02_第二サンプル橋.yaml", "inspection.yaml"]
+    res = bridge.run_all(p)
+    assert len(res.results) == 2 and (p / "output" / f"点検記録様式_{name}.xlsx").exists()
+    assert (p / "output" / "点検記録様式_第二サンプル橋.xlsx").exists() and (p / "output" / "点検調書_第二サンプル橋.xlsx").exists()
+    assert res.notes == ["点検データは 2橋です（業務台帳の業務内容は 1橋）"]
+    ws = load_workbook(res.summary)["点検結果総括表"]
+    assert ws["A2"].value.startswith("【下書き】")
+    rows = {ws.cell(row=r, column=2).value: r for r in (5, 6)}
+    r2 = rows["第二サンプル橋"]
+    assert ws.cell(row=r2, column=8).value == "II" and ws.cell(row=r2, column=9).value == "点検 次郎　令和8年10月30日"
+    assert ws.cell(row=r2, column=7).value == "令和8年10月15日"
+    assert ws.cell(row=rows[name], column=8).value == "未確定"
+    got = {ws.cell(row=r, column=2).value: ws.cell(row=r, column=3).value for r in range(8, 15)}
+    assert got["II（予防保全段階）"] == 1 and got["未確定"] == 1 and got["合計"] == 2
+    # 照査チェックリストの自動チェックは橋ごとに見る
+    ctx = checklist._Context(p, ledger.load(p), [], [])
+    auto = checklist._final(ctx)
+    assert auto.status == checklist.NG and any(d.startswith(f"{name}：診断（技術者記入）の未記入") for d in auto.details)
+    # 写真台帳の説明の初期値は全橋から
+    assert photobook.bridge_captions(p)
+    # 進み具合
+    st = next(x for x in progress.steps(p, ledger.load(p)) if x.label.startswith("点検調書"))
+    assert st.status == progress.DONE and st.detail.startswith("2橋")
+    # 橋梁名の重複は誤り
+    (p / "bridge" / "03_重複.yaml").write_text(second, encoding="utf-8")
+    with pytest.raises(bridge.BridgeError, match="重複"):
+        bridge.run_all(p)
+    assert [bridge.wareki_fiscal_year(y) for y in ("1978", "1989", "2019年度", "1926", "1927", "不明")] == \
+        ["昭和53年度", "平成元年度", "令和元年度", "大正15年度", "昭和2年度", "不明"]
 
 
 def test_edelivery(sample):

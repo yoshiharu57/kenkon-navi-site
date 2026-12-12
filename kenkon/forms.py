@@ -250,7 +250,10 @@ class _Sources:
 
     def inspection(self) -> dict:
         if self._insp is None:
+            from .bridge import data_files
             p = self.project / "bridge" / "inspection.yaml"
+            if not p.exists():  # 複数の橋の業務では最初のファイル（橋ごとの様式は橋ごとに差し込む）
+                p = next(iter(data_files(self.project)), p)
             self._insp = (yaml.safe_load(p.read_text(encoding="utf-8")) or {}) if p.exists() else {}
         return self._insp
 

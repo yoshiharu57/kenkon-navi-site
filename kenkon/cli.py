@@ -89,16 +89,20 @@ def cmd_quantity(a):
 
 
 def cmd_bridge(a):
-    out, insp = bridge.run(_project(a.project), final=a.final)
-    print(f"点検調書（下書き）を出力しました: {out}")
-    for w in insp.warnings:
+    res = bridge.run_all(_project(a.project), final=a.final)
+    for out, insp in res.results:
+        m = insp.mlit
+        print(f"{insp.bridge.get('橋梁名') or out.stem}：点検調書（下書き）{out.name}、"
+              f"国交省の点検記録様式（様式1〜3）{m.path.name}{'' if m.final else '（下書き）'}")
+        for w in insp.warnings:
+            print(f"  確認: {w}")
+        print(f"  状況写真 {len(m.photos)}枚に写真番号を割り当て、photos/ の写真を {m.pictures}枚 貼りました"
+              "（対応は点検調書の「国交省様式への差し込み」シート）")
+        for w in m.warnings:
+            print(f"  様式の確認: {w}")
+    print(f"点検結果総括表を出力しました: {res.summary}（{len(res.results)}橋）")
+    for w in res.notes:
         print(f"  確認: {w}")
-    m = insp.mlit
-    print(f"国交省の点検記録様式（様式1〜3）を出力しました{'' if m.final else '（下書き）'}: {m.path}")
-    print(f"  状況写真 {len(m.photos)}枚に写真番号を割り当て、photos/ の写真を {m.pictures}枚 貼りました"
-          "（対応は点検調書の「国交省様式への差し込み」シート）")
-    for w in m.warnings:
-        print(f"  様式の確認: {w}")
 
 
 def cmd_env(a):

@@ -102,7 +102,7 @@ def main() -> int:
         b = new_project(c, "CI-001", "サンプル橋点検", "橋梁点検")
         upload(c, b, "bridge", [SAMPLE / "bridge" / "inspection.yaml"])
         upload(c, b, "photos", sorted((SAMPLE / "photos").glob("*.jpg")))
-        assert "国交省" in run(c, b, "bridge")
+        assert "点検結果総括表" in run(c, b, "bridge")
         data = download(c, b, "output/点検記録様式_サンプル橋.xlsx")
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             drawings = [n for n in z.namelist() if n.startswith("xl/drawings/kenkon_drawing")]
@@ -110,6 +110,7 @@ def main() -> int:
         assert drawings and len(media) == 6, (drawings, media)
         step(f"国交省様式：写真 {len(media)} 枚")
         download(c, b, "output/点検調書_サンプル橋.xlsx")
+        download(c, b, "output/点検結果総括表.xlsx")
         assert "写真台帳.xlsx" in run(c, b, "photos")
         with zipfile.ZipFile(io.BytesIO(download(c, b, "output/写真台帳.xlsx"))) as z:
             pics = [n for n in z.namelist() if n.startswith("xl/media/")]

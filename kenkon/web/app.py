@@ -510,9 +510,16 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         return (f"数量計算書を{len(outs) - 1}件と{quantity.SUMMARY_NAME}を作成しました" if outs
                 else "数量計算データ（quantities/*.yaml）がありません")
     if action == "bridge":
-        out, insp = bridge.run(p, final=final)
-        return (f"{out.name} と {insp.mlit.path.name}（国交省様式1〜3{'' if insp.mlit.final else '・下書き'}）を作成しました"
-                f"（確認事項 {len(insp.warnings)}件、様式の確認 {len(insp.mlit.warnings)}件。"
+        res = bridge.run_all(p, final=final)
+        warn = sum(len(i.warnings) for _, i in res.results)
+        mwarn = sum(len(i.mlit.warnings) for _, i in res.results)
+        if len(res.results) == 1:
+            out, insp = res.results[0]
+            head = f"{out.name} と {insp.mlit.path.name}（国交省様式1〜3{'' if insp.mlit.final else '・下書き'}）"
+        else:
+            head = f"{len(res.results)}橋の点検調書と国交省様式1〜3{'' if final else '（下書き）'}"
+        return (f"{head}、{res.summary.name} を作成しました（確認事項 {warn}件、様式の確認 {mwarn}件"
+                + (f"、{'／'.join(res.notes)}" if res.notes else "") + "。"
                 "点検調書の「確認事項」「国交省様式への差し込み」シートを確認してください）")
     if action == "env":
         out, n, imp, has_rl = env.run(p)
