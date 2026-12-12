@@ -47,6 +47,7 @@ BUTTONS = {
     "meetings": "打合せの協議・指示事項の処理一覧を作る",
     "report": "報告書をまとめる",
     "loans": "貸与資料の管理簿を作る",
+    "monthly": "履行状況報告書を作る",
     "check": "整合チェック・照査チェックリストを作る",
     "review": "照査報告書を作る",
     "delivery": "成果品をまとめる",
@@ -185,6 +186,16 @@ def steps(project: Path, led) -> list[Step]:
         if ng:
             ed.status, ed.detail = CHECK, f"要修正 {ng}件（電子納品_事前確認.xlsx）"
         s.append(ed)
+    reports = _files(out, "履行状況報告書_*.xlsx")
+    if not (p / "schedule" / "工程表.yaml").exists() and not reports:
+        s.append(Step("履行状況報告（毎月）", TODO, "先に業務工程表（工程データ）を作ります", "monthly"))
+    else:
+        st = _made(sorted(reports, key=lambda f: f.stat().st_mtime)[-1:], _files(p / "drafts", "履行状況.csv"),
+                   "履行状況報告（毎月）", "monthly", "まだ作っていません（第1134条）")
+        if reports and st.status == DONE:
+            st.detail = f"{len(reports)}か月分（最新 {sorted(reports, key=lambda f: f.stat().st_mtime)[-1].name}）"
+        s.append(st)
+
     names = loans.ledger_names(led)
     n_open = loans.open_count(p)
     if n_open is None:

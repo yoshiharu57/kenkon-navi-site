@@ -590,6 +590,50 @@ def test_bridge_list(tmp_path):
     assert any("09_別の橋.yaml" in w for w in bridge.sync_list(p).warnings)
 
 
+
+def test_monthly(sample):
+    from datetime import date
+    from kenkon import monthly
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)
+    res = monthly.run(p, month="2026-10")
+    assert res.added == 7 and res.actual_total is None and res.path.name == "履行状況報告書_令和8年10月分.xlsx"
+    plans = {x.task.name: x.plan for x in res.lines}
+    assert plans["計画準備"] == 100 and plans["報告書作成"] == 0
+    t = next(x.task for x in res.lines if x.task.name == "道路詳細設計")
+    assert monthly.planned(t, date(2026, 10, 31)) == int(123 * 100 / 153 + 0.5) == 80
+    assert monthly.planned(t, date(2026, 6, 30)) == 0 and monthly.planned(t, date(2026, 12, 1)) == 100
+    path = p / "drafts" / monthly.LIST_NAME
+    rows = monthly.read_list(path)
+    assert [r.task for r in rows][:2] == ["計画準備", "現地踏査"] and all(r.month == "2026-10" for r in rows)
+    # 9月の実績と10月の実績を書く（Excel の CSV 保存：Shift_JIS）
+    acts = {"計画準備": "100", "現地踏査": "100", "道路詳細設計": "60", "擁壁工詳細設計": "30", "照査": "25", "報告書作成": "0", "成果品納入": "0"}
+    new = [monthly.Row("2026/9", "道路詳細設計", "70", "線形検討")]
+    for r in rows:
+        r.actual, r.done = acts[r.task], ("" if r.task == "照査" else "作業")
+    with path.open("w", encoding="cp932", newline="") as f:
+        import csv
+        w = csv.writer(f)
+        w.writerow(monthly.COLUMNS)
+        for r in new + rows:
+            w.writerow(r.values())
+    res = monthly.run(p, month="2026-10", draft=False)
+    assert res.added == 0 and res.plan_total is not None and res.actual_total is not None
+    assert any("道路詳細設計：実績進捗率 60% が前の月までの 70%" in n for n in res.notes)
+    assert any("擁壁工詳細設計：実績 30% が予定" in n for n in res.notes)
+    assert any("照査：当月に進んだ作業の実施内容が空欄" in n for n in res.notes)
+    ws = load_workbook(res.path)["履行状況報告"]
+    text = [str(c.value) for row in ws.iter_rows() for c in row if c.value is not None]
+    assert "令和8年10月分（令和8年10月31日時点）" in text and not ws["A2"].value.startswith("【下書き】")
+    assert "・打合せ（中間）　令和8年10月20日" in text and "・道路詳細設計" in text
+    # 既定の報告月は今月（履行期間の外なら端の月）
+    assert monthly.default_month(date(2026, 6, 1), date(2027, 2, 26), date(2027, 5, 1)) == "2027-02"
+    with pytest.raises(monthly.MonthlyError, match="履行期間"):
+        monthly.run(p, month="2027-04")
+    with pytest.raises(monthly.MonthlyError, match="YYYY-MM"):
+        monthly.run(p, month="10月")
+
+
 def test_edelivery(sample):
     p = sample("design")
     res = edelivery.run(p)  # ひな形は業務台帳・会社情報から

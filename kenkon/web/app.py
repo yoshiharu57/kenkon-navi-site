@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, bridge, check, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, bridge, check, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -551,6 +551,13 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         notes = f"。確認事項 {len(res.notes)}件：" + "／".join(res.notes[:3]) + ("…" if len(res.notes) > 3 else "") if res.notes else ""
         return (f"{res.path.name} を作成しました（{len(res.chapters)}章、目次・ページ番号つき）"
                 + ("（下書き表示なし：技術者確認済み）" if final else "（下書き表示つき）") + notes)
+    if action == "monthly":
+        res = monthly.run(p, month=stage or None, draft=not final)
+        added = f"一覧（drafts/{monthly.LIST_NAME}）に {res.month} の作業 {res.added}件を追加しました。" if res.added else ""
+        pct = lambda v: "[要確認]" if v is None else f"{v}%"
+        return (f"{res.path.name} を作成しました（予定 {pct(res.plan_total)}、実績 {pct(res.actual_total)}、確認事項 {len(res.notes)}件）"
+                + ("" if final else "（下書き表示つき）") + f"。{added}"
+                "実績進捗率・実施内容は一覧を開いて技術者が書いてから、もう一度作ってください")
     if action == "loans":
         res = loans.run(p, draft=not final)
         added = f"管理簿（drafts/{loans.LIST_NAME}）に業務台帳の貸与資料 {res.added}件を追加しました。" if res.added else ""

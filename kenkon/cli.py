@@ -9,7 +9,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import bridge, check, loans, meeting_items, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import bridge, check, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -177,6 +177,17 @@ def cmd_loans(a):
           + ("" if a.final else "（下書き表示つき）"))
     if res.added:
         print(f"  管理簿（drafts/{loans.LIST_NAME}）に業務台帳の貸与資料 {res.added}件を追加しました。受領日・形態・保管場所を書いてください")
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
+def cmd_monthly(a):
+    res = monthly.run(_project(a.project), month=a.month, draft=not a.final)
+    act = "[要確認]" if res.actual_total is None else f"{res.actual_total}%"
+    print(f"履行状況報告書を出力しました: {res.path}（予定 {res.plan_total if res.plan_total is not None else '[要確認]'}%、実績 {act}）"
+          + ("" if a.final else "（下書き表示つき）"))
+    if res.added:
+        print(f"  一覧（drafts/{monthly.LIST_NAME}）に {res.month} の作業 {res.added}件を追加しました。実績進捗率と実施内容を書いてください")
     for w in res.notes:
         print(f"  確認: {w}")
 
@@ -354,6 +365,12 @@ def main(argv=None):
     s.add_argument("--title", help="書名（省略時は業務台帳の成果品の「…報告書」、なければ「報告書」）")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ。[要確認] が残っていると外せない）")
     s.set_defaults(func=cmd_report)
+
+    s = sub.add_parser("monthly", help="履行状況報告書（月ごとの予定と実績。共通仕様書 第1134条）を作る")
+    s.add_argument("project")
+    s.add_argument("--month", help="報告月（YYYY-MM）。省略時は今月（履行期間の外なら最初か最後の月）")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_monthly)
 
     s = sub.add_parser("loans", help="貸与資料の管理簿（受領から返却・消去まで。共通仕様書 第1130条）を作る")
     s.add_argument("project")

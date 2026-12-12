@@ -36,6 +36,7 @@
       ('env', '確認種リスト・重要種照合を作る（Excel）', ['環境調査']),
       ('report', '報告書をまとめる（章の下書きを順に、目次つきWord）', ['設計','橋梁点検','環境調査']),
       ('photos', '写真台帳を作る（Excel、A4に3枚）', ['設計','橋梁点検','環境調査']),
+      ('monthly', '履行状況報告書を作る（Excel、月ごと）', ['設計','橋梁点検','環境調査']),
       ('loans', '貸与資料の管理簿を作る（Excel）', ['設計','橋梁点検','環境調査']),
       ('meetings', '打合せの協議・指示事項の処理一覧を作る（Excel）', ['設計','橋梁点検','環境調査']),
       ('check', '整合チェック・照査チェックリストを作る', ['設計','橋梁点検','環境調査']),
@@ -43,7 +44,7 @@
       ('delivery', '成果品をまとめる（提出前の確認とZIP）', ['設計','橋梁点検','環境調査']),
       ('edelivery', '電子納品の事前確認（栃木県ガイドライン第11版）', ['設計','橋梁点検','環境調査'])] %}
     {% if led.get('業務区分') in kinds %}
-    <form method="post" action="/p/{{ folder | urlencode }}/run/{{ act }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ label }}</button>{% if act in ('schedule', 'quantity', 'photos', 'meetings', 'loans') %}<label class="check"><input type="checkbox" name="final" value="1"> 技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'report' %}<input name="title" placeholder="書名（空欄は台帳の成果品から）" size="22"><label class="check"><input type="checkbox" name="final" value="1"> 技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'review' %}<input name="stage" placeholder="段階（例: 2。空欄は全段階）" size="22"><label class="check"><input type="checkbox" name="final" value="1"> 照査技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'bridge' %}<label class="check"><input type="checkbox" name="final" value="1"> 技術者が診断を確定した（国交省様式の「下書き」表示を外す）</label>{% endif %}</form>
+    <form method="post" action="/p/{{ folder | urlencode }}/run/{{ act }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ label }}</button>{% if act in ('schedule', 'quantity', 'photos', 'meetings', 'loans') %}<label class="check"><input type="checkbox" name="final" value="1"> 技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'report' %}<input name="title" placeholder="書名（空欄は台帳の成果品から）" size="22"><label class="check"><input type="checkbox" name="final" value="1"> 技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'monthly' %}<input name="stage" placeholder="報告月（例: 2026-11。空欄は今月）" size="26"><label class="check"><input type="checkbox" name="final" value="1"> 技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'review' %}<input name="stage" placeholder="段階（例: 2。空欄は全段階）" size="22"><label class="check"><input type="checkbox" name="final" value="1"> 照査技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'bridge' %}<label class="check"><input type="checkbox" name="final" value="1"> 技術者が診断を確定した（国交省様式の「下書き」表示を外す）</label>{% endif %}</form>
     {% endif %}
   {% endfor %}
   </div>

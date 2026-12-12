@@ -149,6 +149,10 @@ def main() -> int:
         assert r.status_code == 303, r.status_code
         assert "ひな形" in run(c, d, "schedule")
         download(c, d, "output/業務工程表.xlsx")
+        # 履行状況報告：工程データから月ごとの予定を計算し、実績の記入欄を作る（ひな形の日付は空欄）
+        assert "履行状況報告書_令和8年10月分.xlsx" in run(c, d, "monthly", stage="2026-10")
+        download(c, d, "output/履行状況報告書_令和8年10月分.xlsx")
+        step("履行状況報告書：令和8年10月分")
         draft = ROOT / "tests" / "e2e" / "_下書き.md"
         draft.write_text("# 業務計画書\n\n本業務は {{業務名}} である。\n\n## 3 業務工程\n\n〔業務工程表〕\n\n### 照査計画\n\n〔照査計画〕\n",
                          encoding="utf-8")
