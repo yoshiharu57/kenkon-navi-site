@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import bridge, changes, check, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import bridge, changes, check, completion, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -213,6 +213,17 @@ def cmd_sitework(a):
     for c in res.cards:
         if c.due and not c.returned:
             print(f"  身分証明書の返却期限: {c.name} {c.due.isoformat()}")
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
+def cmd_completion(a):
+    res = completion.run(_project(a.project), draft=not a.final)
+    print(f"完了検査準備表を出力しました: {res.path}（{len(res.rows)}項目、要対応 {res.count(completion.ACTION)}件、"
+          f"技術者が確認 {res.count(completion.ENGINEER)}件）" + ("" if a.final else "（下書き表示つき）"))
+    for r in res.rows:
+        if r.state in (completion.ACTION, completion.ENGINEER):
+            print(f"  {r.state}: {r.name}（{r.basis}）{r.detail}")
     for w in res.notes:
         print(f"  確認: {w}")
 
@@ -428,6 +439,11 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_sitework)
+
+    s = sub.add_parser("completion", help="完了検査の準備表（成果品と管理状況の記録がそろっているか）を作る")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_completion)
 
     s = sub.add_parser("submittals", help="提出書類の管理簿（業務計画書・着手・テクリス登録・成果品の期限と提出日）を作る")
     s.add_argument("project")

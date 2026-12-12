@@ -203,6 +203,9 @@ def main() -> int:
         # （着手は打合せ記録簿の下書きの打合年月日から「済」になる）
         assert "（5件、未提出 4件" in run(c, d, "submittals")
         download(c, d, "output/提出書類管理簿.xlsx")
+        # 完了検査の準備表：成果品と管理状況の記録がそろっているかの一覧
+        assert "完了検査準備表.xlsx を作成しました" in run(c, d, "completion")
+        download(c, d, "output/完了検査準備表.xlsx")
         download(c, d, "output/貸与資料管理簿.xlsx")
         with zipfile.ZipFile(io.BytesIO(download(c, d, "output/報告書.docx"))) as z:
             body = z.read("word/document.xml").decode("utf-8")

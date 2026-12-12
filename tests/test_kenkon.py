@@ -1475,3 +1475,65 @@ def test_form_definition_errors(tmp_path, body, msg):
     y.write_text(body, encoding="utf-8")
     with pytest.raises(forms.FormError, match=msg):
         forms.load_def(y)
+
+
+def test_completion(sample):
+    import csv
+    from kenkon import completion, loans, submittals
+    p = sample("design")
+    today = date(2026, 12, 12)
+    # 報告月：着手 2026-06 から、終わった月（11月）まで。履行期限後は完了の月まで
+    assert completion.report_months(date(2026, 6, 1), date(2027, 2, 26), today)[-1] == (2026, 11)
+    assert completion.report_months(date(2026, 6, 1), date(2027, 2, 26), date(2027, 3, 5))[-1] == (2027, 2)
+    assert len(completion.report_months(date(2026, 6, 1), date(2027, 2, 26), date(2026, 11, 30))) == 6
+
+    res = completion.run(p, today=today)
+    rows = {r.name: r for r in res.rows}
+    assert res.path.name == completion.OUT_NAME and res.path.exists()
+    assert rows["成果品の構成と内容"].state == completion.ACTION
+    assert rows["照査報告書"].state == completion.ACTION  # 台帳に照査技術者がいる
+    assert rows["業務計画書"].state == completion.ACTION
+    assert rows["打合せ記録簿"].state == completion.ACTION
+    assert "6か月のうち報告書がない月 6か月" in rows["履行状況報告"].detail
+    assert rows["現地作業の記録"].state == completion.ENGINEER
+    assert rows["貸与資料の返却等"].state == completion.ACTION  # 台帳に貸与資料があるのに管理簿がない
+    assert "業務内容の変更" not in rows and "履行期間の変更" not in rows
+
+    # 記録を書くと「そろっている」になる
+    submittals.run(p, today=today)
+    path = p / "drafts" / submittals.LIST_NAME
+    rs = submittals.read_list(path)
+    for r in rs:
+        if r["書類"] in ("業務計画書", "テクリス登録（受注時）"):
+            r["提出日"] = "2026-06-05"
+    submittals.write_list(path, rs)
+    (p / "drafts" / "打合せ記録簿_第1回.md").write_text("打合年月日：令和8年6月1日\n", encoding="utf-8")
+    for y, m in completion.report_months(date(2026, 6, 1), date(2027, 2, 26), today):
+        (p / "output" / f"履行状況報告書_{completion.wareki_month(y, m)}分.xlsx").write_bytes(b"x")
+    loans.run(p, today=today)
+    lp = p / "drafts" / loans.LIST_NAME
+    with lp.open(encoding="utf-8-sig", newline="") as f:
+        lr = list(csv.DictReader(f))
+    for r in lr:
+        r["返却等の日"], r["返却等の方法"] = "2026-12-10", "返却"
+    with lp.open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=loans.COLUMNS)
+        w.writeheader()
+        w.writerows(lr)
+    (p / "delivery").mkdir(exist_ok=True)
+    (p / "output" / "報告書.md").write_text("本文\n", encoding="utf-8")
+    (p / "delivery" / "成果品.yaml").write_text("成果品:\n  - 名称: 報告書\n    ファイル: [output/報告書.md]\n", encoding="utf-8")
+
+    res = completion.run(p, today=today)
+    rows = {r.name: r for r in res.rows}
+    assert rows["業務計画書"].state == completion.READY and "令和8年6月5日" in rows["業務計画書"].detail
+    assert rows["業務の着手（着手時の打合せ）"].state == completion.READY  # 打合せ記録簿の下書きから
+    assert rows["打合せ記録簿"].state == completion.ENGINEER  # 台帳の打合せ回数 3回に足りない
+    assert rows["履行状況報告"].state == completion.READY
+    assert rows["貸与資料の返却等"].state == completion.READY
+    assert rows["成果品の構成と内容"].state == completion.READY
+    # 下書き表示が残ると要対応
+    (p / "output" / "報告書.md").write_text("【下書き】本文 [要確認：延長]\n", encoding="utf-8")
+    res = completion.run(p, today=today)
+    assert {r.name: r for r in res.rows}["成果品の構成と内容"].state == completion.ACTION
+    assert any(n.startswith("成果品：報告書：output/報告書.md: 「下書き」") for n in res.notes)

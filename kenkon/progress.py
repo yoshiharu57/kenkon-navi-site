@@ -56,6 +56,7 @@ BUTTONS = {
     "review": "照査報告書を作る",
     "delivery": "成果品をまとめる",
     "edelivery": "電子納品の事前確認",
+    "completion": "完了検査の準備表を作る",
 }
 
 
@@ -240,6 +241,12 @@ def steps(project: Path, led) -> list[Step]:
         if st.status == DONE and n_open:
             st.status, st.detail = TODO, f"返却・消去の記録なし {n_open}件（業務完了時に返却・消去・破棄。第1130条）"
         s.append(st)
+
+    from .completion import OUT_NAME as _CP
+    s.append(_made(_files(out, _CP), _files(p / "drafts", "*") + _files(p / "review", "*") + _files(p / "delivery", "*")
+                   + _files(out, "成果品_*.zip") + _files(out, "履行状況報告書_*.xlsx"),
+                   "完了検査の準備（成果品と管理状況の記録）", "completion",
+                   "業務の終わりに作る（第1117条・第1119条。検査の前に記録がそろっているか）"))
 
     zips = _files(out, "成果品_*.zip")
     if zips:
