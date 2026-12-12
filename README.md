@@ -71,6 +71,7 @@ python -m kenkon delivery projects/<業務フォルダ>                     # �
 python -m kenkon edelivery projects/<業務フォルダ>                    # 電子納品の事前確認（栃木県 電子納品運用ガイドライン 第11版）
 python -m kenkon report projects/<業務フォルダ>                       # 報告書のとりまとめ（drafts/報告書_第n章*.md を順につなぎ、表紙・目次・ページ番号つきWord）
 python -m kenkon monthly projects/<業務フォルダ> [--month 2026-10]     # 履行状況報告書（工程表から予定の進捗率を計算。実績は drafts/履行状況.csv に技術者が記入）
+python -m kenkon changes projects/<業務フォルダ>                      # 業務内容の変更対比表（当初と変更の数量・増減。drafts/業務内容の変更.csv に記入）
 python -m kenkon loans projects/<業務フォルダ>                        # 貸与資料管理簿（受領から返却・消去まで。drafts/貸与資料管理簿.csv に記録）
 python -m kenkon meetings projects/<業務フォルダ>                     # 打合せの協議・指示事項の処理一覧（drafts/協議事項一覧.csv に対応状況を書く）
 python -m kenkon status projects/<業務フォルダ>                       # 業務の進み具合（手順ごとの 済／要確認／未、次に使うボタン、期限）

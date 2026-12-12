@@ -189,6 +189,9 @@ def main() -> int:
             "打合せ時期": "着手時, 中間, 成果品納入時", "貸与資料": "路線測量成果"})
         assert r.status_code == 303, r.status_code
         assert "記録なし 1件" in run(c, d, "loans")
+        # 業務内容の変更対比表：台帳の業務内容から一覧を作る（変更はまだない）
+        assert "変更 0項目" in run(c, d, "changes")
+        download(c, d, "output/業務内容変更対比表.xlsx")
         download(c, d, "output/貸与資料管理簿.xlsx")
         with zipfile.ZipFile(io.BytesIO(download(c, d, "output/報告書.docx"))) as z:
             body = z.read("word/document.xml").decode("utf-8")

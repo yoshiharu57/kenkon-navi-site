@@ -9,7 +9,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import bridge, check, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import bridge, changes, check, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -177,6 +177,16 @@ def cmd_loans(a):
           + ("" if a.final else "（下書き表示つき）"))
     if res.added:
         print(f"  管理簿（drafts/{loans.LIST_NAME}）に業務台帳の貸与資料 {res.added}件を追加しました。受領日・形態・保管場所を書いてください")
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
+def cmd_changes(a):
+    res = changes.run(_project(a.project), draft=not a.final)
+    print(f"業務内容変更対比表を出力しました: {res.path}（{len(res.lines)}項目、変更 {len(res.changed)}項目）"
+          + ("" if a.final else "（下書き表示つき）"))
+    if res.added:
+        print(f"  一覧（drafts/{changes.LIST_NAME}）に業務台帳の業務内容 {res.added}件を追加しました。変更数量・変更理由・根拠を書いてください")
     for w in res.notes:
         print(f"  確認: {w}")
 
@@ -365,6 +375,11 @@ def main(argv=None):
     s.add_argument("--title", help="書名（省略時は業務台帳の成果品の「…報告書」、なければ「報告書」）")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ。[要確認] が残っていると外せない）")
     s.set_defaults(func=cmd_report)
+
+    s = sub.add_parser("changes", help="業務内容の変更対比表（当初と変更の数量。共通仕様書 第1121条・第1122条）を作る")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_changes)
 
     s = sub.add_parser("monthly", help="履行状況報告書（月ごとの予定と実績。共通仕様書 第1134条）を作る")
     s.add_argument("project")

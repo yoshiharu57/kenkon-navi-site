@@ -48,6 +48,7 @@ BUTTONS = {
     "report": "報告書をまとめる",
     "loans": "貸与資料の管理簿を作る",
     "monthly": "履行状況報告書を作る",
+    "changes": "業務内容の変更対比表を作る",
     "check": "整合チェック・照査チェックリストを作る",
     "review": "照査報告書を作る",
     "delivery": "成果品をまとめる",
@@ -195,6 +196,12 @@ def steps(project: Path, led) -> list[Step]:
         if reports and st.status == DONE:
             st.detail = f"{len(reports)}か月分（最新 {sorted(reports, key=lambda f: f.stat().st_mtime)[-1].name}）"
         s.append(st)
+
+    if (p / "drafts" / "業務内容の変更.csv").exists():
+        s.append(_made(_files(out, "業務内容変更対比表.xlsx"), [p / "drafts" / "業務内容の変更.csv", p / "ledger.json"],
+                       "業務内容の変更対比表", "changes"))
+    else:
+        s.append(Step("業務内容の変更対比表", NA, "業務内容の変更がなければ不要です（変更契約の協議に使う）", "changes"))
 
     names = loans.ledger_names(led)
     n_open = loans.open_count(p)

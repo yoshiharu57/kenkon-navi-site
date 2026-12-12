@@ -634,6 +634,53 @@ def test_monthly(sample):
         monthly.run(p, month="10月")
 
 
+
+def test_changes(sample):
+    import csv
+    from decimal import Decimal
+    from kenkon import changes
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)
+    res = changes.run(p)
+    assert res.added == 3 and not res.changed and not res.notes
+    path = p / "drafts" / changes.LIST_NAME
+    items = changes.read_list(path)
+    assert [(x.name, x.unit, x.before) for x in items] == [("道路詳細設計", "km", "0.8"), ("現地踏査", "式", "1"),
+                                                           ("擁壁工詳細設計", "基", "2")]
+    items[0].after, items[0].reason, items[0].basis = "0.95", "取付道路の追加", "令和8年10月20日 打合せ簿 No.3"
+    items[2].after = "0"
+    items.append(changes.Item("排水構造物設計", "箇所", "", "3", "側溝の追加", "令和8年10月20日 打合せ簿 No.4"))
+    with path.open("w", encoding="cp932", newline="") as f:  # Excel の CSV 保存
+        w = csv.writer(f)
+        w.writerow(changes.COLUMNS)
+        for x in items:
+            w.writerow(x.values())
+    res = changes.run(p, draft=False)
+    kinds = {x.item.name: (x.kind, x.diff) for x in res.lines}
+    assert kinds["道路詳細設計"] == ("増", Decimal("0.15"))  # 10進数で計算（0.95−0.8 の浮動小数の誤差なし）
+    assert kinds["擁壁工詳細設計"] == ("削除", Decimal("-2")) and kinds["排水構造物設計"] == ("追加", Decimal("3"))
+    assert kinds["現地踏査"] == ("変更なし", Decimal("0"))
+    assert any("擁壁工詳細設計：変更理由が空欄" in n for n in res.notes)
+    assert any("擁壁工詳細設計：根拠" in n and "第1121条第2項" in n for n in res.notes)
+    assert not any(n.startswith("道路詳細設計") for n in res.notes)
+    ws = load_workbook(res.path)["変更対比表"]
+    row = {ws.cell(row=r, column=2).value: r for r in range(5, 9)}
+    r = row["道路詳細設計"]
+    assert ws.cell(row=r, column=6).value == 0.15 and ws.cell(row=r, column=6).number_format == "+0.00;-0.00;0"
+    assert ws.cell(row=row["擁壁工詳細設計"], column=8).value == "[要確認：変更理由]"
+    assert not ws["A2"].value.startswith("【下書き】")
+    # 変更契約の後に台帳を変更数量に直しても、当初・変更のどちらかと合えば知らせない。どちらとも違えば知らせる
+    led = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    led["業務内容"][0]["数量"] = 0.95
+    led["業務内容"][1]["数量"] = 2
+    (p / "ledger.json").write_text(json.dumps(led, ensure_ascii=False), encoding="utf-8")
+    notes = changes.run(p).notes
+    assert not any(n.startswith("道路詳細設計：業務台帳") for n in notes)
+    assert any(n.startswith("現地踏査：業務台帳の数量 2") for n in notes)
+    st = next(x for x in progress.steps(p, ledger.load(p)) if x.label == "業務内容の変更対比表")
+    assert st.status == progress.DONE
+
+
 def test_edelivery(sample):
     p = sample("design")
     res = edelivery.run(p)  # ひな形は業務台帳・会社情報から
