@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, bridge, changes, check, extension, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, bridge, changes, check, extension, sitework, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -564,6 +564,13 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         return (f"{made}{res.path.name}{' と ' + res.plan.name if res.plan else ''} を作成しました（延長 {days}、"
                 f"確認事項 {len(res.notes)}件）" + ("" if final else "（下書き表示つき）")
                 + "。延長理由・影響日数・変更後の日付は元データを開いて技術者が書いてから、もう一度作ってください")
+    if action == "sitework":
+        res = sitework.run(p, draft=not final)
+        made = f"記録の表（{'、'.join('drafts/' + n for n in res.created)}）を作りました。" if res.created else ""
+        dues = [f"{c.name} {c.due.isoformat()}" for c in res.cards if c.due and not c.returned]
+        return (f"{made}{res.path.name} を作成しました（{len(res.works)}日、休日等・夜間 {len(res.off_hours)}日、"
+                f"確認事項 {len(res.notes)}件" + (f"、身分証明書の返却期限 {'／'.join(dues)}" if dues else "") + "）"
+                + ("" if final else "（下書き表示つき）") + "。記録は表を開いて技術者が書いてから、もう一度作ってください")
     if action == "monthly":
         res = monthly.run(p, month=stage or None, draft=not final)
         added = f"一覧（drafts/{monthly.LIST_NAME}）に {res.month} の作業 {res.added}件を追加しました。" if res.added else ""

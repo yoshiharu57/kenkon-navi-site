@@ -196,6 +196,9 @@ def main() -> int:
         assert "変更工程表.xlsx" in run(c, d, "extension")
         download(c, d, "output/履行期間変更理由書.xlsx")
         download(c, d, "output/変更工程表.xlsx")
+        # 現地作業の管理表：記録の表（見出しだけ）を作る
+        assert "現地作業管理表.xlsx" in run(c, d, "sitework")
+        download(c, d, "output/現地作業管理表.xlsx")
         download(c, d, "output/貸与資料管理簿.xlsx")
         with zipfile.ZipFile(io.BytesIO(download(c, d, "output/報告書.docx"))) as z:
             body = z.read("word/document.xml").decode("utf-8")

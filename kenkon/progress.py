@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import loans, meeting_items, report
+from . import loans, meeting_items, report, sitework
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
 PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
@@ -50,6 +50,7 @@ BUTTONS = {
     "monthly": "履行状況報告書を作る",
     "changes": "業務内容の変更対比表を作る",
     "extension": "履行期間の変更を整理する",
+    "sitework": "現地作業の管理表を作る",
     "check": "整合チェック・照査チェックリストを作る",
     "review": "照査報告書を作る",
     "delivery": "成果品をまとめる",
@@ -204,6 +205,12 @@ def steps(project: Path, led) -> list[Step]:
     else:
         s.append(Step("業務内容の変更対比表", NA, "業務内容の変更がなければ不要です（変更契約の協議に使う）", "changes"))
 
+    site = [p / "drafts" / sitework.WORK_NAME, p / "drafts" / sitework.ID_NAME]
+    if any(f.exists() for f in site):
+        s.append(_made(_files(out, sitework.OUT_NAME), [f for f in site if f.exists()], "現地作業の管理（休日・夜間、身分証明書）", "sitework"))
+    else:
+        s.append(Step("現地作業の管理（休日・夜間、身分証明書）", TODO, "現地作業の記録がまだありません", "sitework"))
+
     ext = p / "drafts" / "履行期間の変更.yaml"
     if ext.exists():
         s.append(_made(_files(out, "履行期間変更理由書.xlsx"), [ext, p / "ledger.json"] + _files(p / "schedule", "工程表.yaml"),
@@ -298,6 +305,10 @@ def deadlines(project: Path, led, today: date | None = None) -> list[Deadline]:
                               note=f"記録なし {n_open}件" if n_open else "管理簿がまだありません"))
     elif end and n_open == 0:
         items.append(Deadline("貸与資料の返却・消去（業務完了時）", end, (end - today).days, True, "すべて記録済み"))
+
+    for name, due in sitework.id_deadlines(p, today):
+        items.append(Deadline(f"身分証明書の返却（{name}）", due, (due - today).days,
+                              note="立入作業の完了後10日以内（休日等を除く）。第1116条第4項"))
 
     if end:
         zips = _files(out, "成果品_*.zip")

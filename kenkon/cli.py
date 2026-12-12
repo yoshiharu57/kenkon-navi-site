@@ -9,7 +9,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import bridge, changes, check, extension, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import bridge, changes, check, extension, sitework, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -199,6 +199,19 @@ def cmd_extension(a):
     print(f"履行期間変更理由書を出力しました: {res.path}（延長 {days}）" + ("" if a.final else "（下書き表示つき）"))
     if res.plan:
         print(f"変更工程表を出力しました: {res.plan}")
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
+def cmd_sitework(a):
+    res = sitework.run(_project(a.project), draft=not a.final)
+    for name in res.created:
+        print(f"記録の表（drafts/{name}）を作りました。現地作業の日ごと・身分証明書の人ごとに書いてください")
+    print(f"現地作業管理表を出力しました: {res.path}（{len(res.works)}日、休日等・夜間 {len(res.off_hours)}日、身分証明書 {len(res.cards)}人）"
+          + ("" if a.final else "（下書き表示つき）"))
+    for c in res.cards:
+        if c.due and not c.returned:
+            print(f"  身分証明書の返却期限: {c.name} {c.due.isoformat()}")
     for w in res.notes:
         print(f"  確認: {w}")
 
@@ -397,6 +410,11 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_extension)
+
+    s = sub.add_parser("sitework", help="現地作業の管理表（休日・夜間作業の届出、身分証明書の返却期限。共通仕様書 第1135条・第1116条）を作る")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_sitework)
 
     s = sub.add_parser("monthly", help="履行状況報告書（月ごとの予定と実績。共通仕様書 第1134条）を作る")
     s.add_argument("project")

@@ -719,6 +719,63 @@ def test_extension(sample):
     assert any("業務台帳の完了（2027-03-31）" in n for n in extension.run(p).notes)
 
 
+
+def test_holidays():
+    from kenkon import holidays as hd
+    h = hd.holidays(2026)
+    assert h[date(2026, 5, 6)] == "振替休日" and h[date(2026, 9, 22)] == "国民の休日" and h[date(2026, 3, 20)] == "春分の日"
+    assert hd.holidays(2027)[date(2027, 3, 22)] == "振替休日" and hd.holidays(2021)[date(2021, 7, 23)] == "スポーツの日"
+    assert len(h) == 18
+    assert hd.closed_reason(date(2026, 12, 29)) == "年末年始" and hd.closed_reason(date(2026, 12, 12)) == "土曜日"
+    assert hd.closed_reason(date(2026, 12, 14)) is None
+    # 12/25(金) 完了 → 12/28 が1日目、年末年始・土日・成人の日（1/11）を除いて10日目は 1/15
+    assert hd.add_business_days(date(2026, 12, 25), 10) == date(2027, 1, 15)
+
+
+def test_sitework(sample):
+    import csv
+    from kenkon import sitework
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)
+    res = sitework.run(p, today=date(2026, 7, 1))
+    assert res.created == [sitework.WORK_NAME, sitework.ID_NAME] and not res.works and not res.notes
+    rows = [["2026-06-16", "9:00", "16:30", "架空市一町", "現地踏査", "設計 太郎、点検 次郎", "有", "", ""],
+            ["2026-06-20", "9:00", "15:00", "架空市一町", "現地踏査（補足）", "設計 太郎", "有", "2026-06-18", "土曜日"],
+            ["2026/6/23", "19:00", "21:30", "架空市二町", "交通量の確認", "設計 太郎", "無", "", ""],
+            ["2026-06-24", "9:00", "12:00", "架空市二町", "写真撮影", "測量 三郎", "有", "", ""]]
+    with (p / "drafts" / sitework.WORK_NAME).open("w", encoding="cp932", newline="") as f:  # Excel の CSV 保存
+        w = csv.writer(f)
+        w.writerow(sitework.WORK_COLUMNS)
+        w.writerows(rows)
+    with (p / "drafts" / sitework.ID_NAME).open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(sitework.ID_COLUMNS)
+        w.writerow(["設計 太郎", "2026-06-05", "2026-06-10", "", "", ""])
+        w.writerow(["点検 次郎", "2026-06-05", "2026-06-17", "", "2026-06-22", ""])
+    res = sitework.run(p, today=date(2026, 7, 10))
+    off = {w.day: (w.closed, w.night) for w in res.off_hours}
+    assert off == {date(2026, 6, 20): ("土曜日", False), date(2026, 6, 23): (None, True)}
+    n = "\n".join(res.notes)
+    assert "2026-06-23（架空市二町）：夜間の作業です。事前に理由を監督職員に提出" in n
+    assert "2026-06-20" not in n  # 理由を事前に提出済み
+    assert "2026-06-16 点検 次郎：身分証明書の交付日（2026-06-17）が立ち入りの日より後です" in n
+    assert "2026-06-24 測量 三郎：第三者の土地に立ち入る作業者の身分証明書の記録がありません" in n
+    cards = {c.name: c for c in res.cards}
+    # 完了日は記録から 6/20（土）→ 休日等を除き10日目は 7/3（金）
+    assert cards["設計 太郎"].finished == date(2026, 6, 20) and cards["設計 太郎"].derived
+    assert cards["設計 太郎"].due == date(2026, 7, 3)
+    assert "設計 太郎：身分証明書の返却期限（2026-07-03）を過ぎています" in n
+    assert cards["点検 次郎"].due == date(2026, 6, 30) and "点検 次郎：身分証明書の返却期限" not in n
+    ws = load_workbook(res.path)["現地作業記録"]
+    assert ws["D7"].value == "夜間" and ws["I7"].value == "[要確認：理由の提出日]" and ws["C7"].value == "19:00〜21:30"
+    st = load_workbook(res.path)["身分証明書"]
+    assert st["E5"].value == "令和8年6月20日（記録から）" and st["H5"].value == "返却期限を過ぎている"
+    assert sitework.id_deadlines(p, date(2026, 7, 1)) == [("設計 太郎", date(2026, 7, 3))]
+    dl = progress.deadlines(p, ledger.load(p), date(2026, 7, 1))
+    assert any(d.label == "身分証明書の返却（設計 太郎）" and d.day == date(2026, 7, 3) for d in dl)
+    assert sitework.is_night(sitework.time(22, 0), sitework.time(2, 0)) and not sitework.is_night(sitework.time(8, 0), sitework.time(17, 0))
+
+
 def test_edelivery(sample):
     p = sample("design")
     res = edelivery.run(p)  # ひな形は業務台帳・会社情報から
