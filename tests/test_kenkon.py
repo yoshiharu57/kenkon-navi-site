@@ -818,6 +818,14 @@ def test_submittals(sample):
     assert dl["業務計画書の提出（契約締結後14日以内）"].done and "提出書類管理簿" in dl["業務計画書の提出（契約締結後14日以内）"].note
     assert dl["業務の着手（契約締結後15日以内・休日等を除く）"].day == date(2026, 6, 18)
     assert dl["テクリス登録（変更時）の提出"].day == date(2026, 12, 25)
+    # 業務完了（成果品・業務完了報告書の提出日）を書くと、テクリス登録（完了時）はその日から数える（2/23 天皇誕生日を除く）
+    rows = submittals.read_list(path)
+    for r in rows:
+        if r["書類"] == "成果品・業務完了報告書":
+            r["提出日"] = "2027-02-18"
+    submittals.write_list(path, rows)
+    its = {x.name: x for x in submittals.run(p, today=date(2027, 2, 19)).items}
+    assert its["テクリス登録（完了時）"].due == date(2027, 3, 12) and "提出日から数えた" in its["テクリス登録（完了時）"].how
     # 契約金額が100万円未満ならテクリス登録の行は作らない
     data["契約金額"] = 800_000
     (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")

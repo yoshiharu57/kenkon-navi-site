@@ -8,7 +8,7 @@
 | 業務の着手（着手時の打合せ） | 契約締結後15日（休日等を除く）以内 | 第1104条 |
 | テクリス登録（受注時） | 契約締結後15日（休日等を除く）以内 | 第1110条第3項（契約金額100万円以上） |
 | 成果品・業務完了報告書 | 履行期限 | 第1117条 |
-| テクリス登録（完了時） | 業務完了後15日（休日等を除く）以内 | 第1110条第3項（契約金額100万円以上） |
+| テクリス登録（完了時） | 業務完了後15日（休日等を除く）以内 | 第1110条第3項（契約金額100万円以上）。業務完了は成果品・業務完了報告書の提出日（記録がなければ履行期限で目安） |
 
 - 記録は drafts/提出書類管理簿.csv。なければ上の書類で作り、記入済みの行は書き換えない。
   提出日は技術者が書く。特記仕様書で期限が違うときは「期限」の欄に書くと、計算した期限より優先する。
@@ -100,7 +100,7 @@ def standard(led) -> list[Item]:
     items.append(Item(PRODUCTS, "第1117条", end, "履行期限（照査報告書を含む）", standard=True))
     if tecris:
         items.append(Item(TECRIS_DONE, "第1110条第3項", add_business_days(end, 15) if end else None,
-                          "業務完了後15日（休日等を除く）以内。履行期限から数えた目安", note=t_note, standard=True))
+                          "業務完了後15日（休日等を除く）以内。成果品・業務完了報告書の提出日を書くまでは履行期限から数えた目安", note=t_note, standard=True))
     return items
 
 
@@ -132,7 +132,11 @@ def merge(std: list[Item], rows: list[dict], notes: list[str] | None = None) -> 
     notes = notes if notes is not None else []
     by_name = {r["書類"]: r for r in rows}
     out = []
+    done_day = _day((by_name.get(PRODUCTS) or {}).get("提出日"))
     for it in std:
+        if it.name == TECRIS_DONE and done_day:  # 業務完了（成果品・業務完了報告書の提出日）から数える
+            it.due = add_business_days(done_day, 15)
+            it.how = "業務完了後15日（休日等を除く）以内。成果品・業務完了報告書の提出日から数えた"
         r = by_name.get(it.name)
         if r:
             _apply(it, r, notes)
