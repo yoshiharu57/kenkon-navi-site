@@ -11,7 +11,7 @@
   {% for d in deadlines %}<tr><td>{{ d.label }}</td><td class="nowrap">{{ d.day.isoformat() }}</td><td class="nowrap"><span class="tag {{ d.level or 'todo' }}">{{ d.text }}</span></td><td>{{ d.note }}</td></tr>
   {% endfor %}</table>{% endif %}
   <table class="list small progress">
-  {% for s in progress %}<tr><td class="nowrap"><span class="tag {{ {'済': 'ok', '要確認': 'warn', '未': 'todo', '対象外': 'na'}[s.status] }}">{{ s.status }}</span></td><td class="nowrap">{{ s.label }}</td><td>{{ s.detail }}{% if s.status in ('要確認', '未') and s.button %}<br><span class="next">→ 「{{ s.button }}」</span>{% endif %}</td></tr>
+  {% for s in progress %}<tr><td class="nowrap"><span class="tag {{ {'済': 'ok', '要確認': 'warn', '未': 'todo', '対象外': 'na'}[s.status] }}">{{ s.status }}</span></td><td class="nowrap">{{ s.label }}</td><td>{{ s.detail }}{% if s.status in ('要確認', '未') and s.button %}<br><span class="next">→ <a href="#act-{{ s.action }}">「{{ s.button }}」</a></span>{% endif %}</td></tr>
   {% endfor %}</table>
   <p class="note">ファイルの有無と更新日時から機械的に調べた目安である。内容の良し悪しは判断しない（照査は照査技術者が行う）。「要確認」は、元のデータが成果より新しい・照査技術者の記入待ち・提出前の指摘が残っている、などの状態。</p>
 </section>
@@ -27,31 +27,41 @@
 
 <section class="card">
   <h2>② 計算・様式・チェック</h2>
+  {% set all3 = ['設計','橋梁点検','環境調査'] %}
+  {% set final_plain = ('schedule', 'quantity', 'photos', 'meetings', 'loans', 'changes', 'extension', 'sitework', 'submittals') %}
+  {% for group, acts in [
+      ('書類をつくる', [
+        ('extract', '発注者資料（PDF）から文字を取り出す', all3),
+        ('schedule', '業務工程表を作る（Excel）', all3),
+        ('quantity', '数量計算書を作る（Excel）', all3),
+        ('bridge', '点検調書と国交省の点検記録様式1〜3を作る（Excel）', ['橋梁点検']),
+        ('env', '確認種リスト・重要種照合を作る（Excel）', ['環境調査']),
+        ('report', '報告書をまとめる（章の下書きを順に、目次つきWord）', all3),
+        ('photos', '写真台帳を作る（Excel、A4に3枚）', all3)]),
+      ('発注者との手続き・業務の管理', [
+        ('submittals', '提出書類の管理簿を作る（期限と提出日）', all3),
+        ('meetings', '打合せの協議・指示事項の処理一覧を作る（Excel）', all3),
+        ('monthly', '履行状況報告書を作る（Excel、月ごと）', all3),
+        ('sitework', '現地作業の管理表を作る（休日・夜間の届出、身分証明書）', all3),
+        ('loans', '貸与資料の管理簿を作る（Excel）', all3),
+        ('changes', '業務内容の変更対比表を作る（Excel、変更契約の協議用）', all3),
+        ('extension', '履行期間の変更を整理する（延長理由書・変更工程表）', all3)]),
+      ('照査・成果品の提出', [
+        ('check', '整合チェック・照査チェックリストを作る', all3),
+        ('review', '照査報告書を作る（Word）', all3),
+        ('delivery', '成果品をまとめる（提出前の確認とZIP）', all3),
+        ('edelivery', '電子納品の事前確認（栃木県ガイドライン第11版）', all3)])] %}
+  <h3>{{ group }}</h3>
   <div class="actions">
-  {% for act, label, kinds in [
-      ('extract', '発注者資料（PDF）から文字を取り出す', ['設計','橋梁点検','環境調査']),
-      ('schedule', '業務工程表を作る（Excel）', ['設計','橋梁点検','環境調査']),
-      ('quantity', '数量計算書を作る（Excel）', ['設計','橋梁点検','環境調査']),
-      ('bridge', '点検調書と国交省の点検記録様式1〜3を作る（Excel）', ['橋梁点検']),
-      ('env', '確認種リスト・重要種照合を作る（Excel）', ['環境調査']),
-      ('report', '報告書をまとめる（章の下書きを順に、目次つきWord）', ['設計','橋梁点検','環境調査']),
-      ('photos', '写真台帳を作る（Excel、A4に3枚）', ['設計','橋梁点検','環境調査']),
-      ('submittals', '提出書類の管理簿を作る（期限と提出日）', ['設計','橋梁点検','環境調査']),
-      ('sitework', '現地作業の管理表を作る（休日・夜間の届出、身分証明書）', ['設計','橋梁点検','環境調査']),
-      ('monthly', '履行状況報告書を作る（Excel、月ごと）', ['設計','橋梁点検','環境調査']),
-      ('changes', '業務内容の変更対比表を作る（Excel、変更契約の協議用）', ['設計','橋梁点検','環境調査']),
-      ('extension', '履行期間の変更を整理する（延長理由書・変更工程表）', ['設計','橋梁点検','環境調査']),
-      ('loans', '貸与資料の管理簿を作る（Excel）', ['設計','橋梁点検','環境調査']),
-      ('meetings', '打合せの協議・指示事項の処理一覧を作る（Excel）', ['設計','橋梁点検','環境調査']),
-      ('check', '整合チェック・照査チェックリストを作る', ['設計','橋梁点検','環境調査']),
-      ('review', '照査報告書を作る（Word）', ['設計','橋梁点検','環境調査']),
-      ('delivery', '成果品をまとめる（提出前の確認とZIP）', ['設計','橋梁点検','環境調査']),
-      ('edelivery', '電子納品の事前確認（栃木県ガイドライン第11版）', ['設計','橋梁点検','環境調査'])] %}
+  {% for act, label, kinds in acts %}
     {% if led.get('業務区分') in kinds %}
-    <form method="post" action="/p/{{ folder | urlencode }}/run/{{ act }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ label }}</button>{% if act in ('schedule', 'quantity', 'photos', 'meetings', 'loans', 'changes', 'extension', 'sitework', 'submittals') %}<label class="check"><input type="checkbox" name="final" value="1"> 技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'report' %}<input name="title" placeholder="書名（空欄は台帳の成果品から）" size="22"><label class="check"><input type="checkbox" name="final" value="1"> 技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'monthly' %}<input name="stage" placeholder="報告月（例: 2026-11。空欄は今月）" size="26"><label class="check"><input type="checkbox" name="final" value="1"> 技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'review' %}<input name="stage" placeholder="段階（例: 2。空欄は全段階）" size="22"><label class="check"><input type="checkbox" name="final" value="1"> 照査技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'bridge' %}<label class="check"><input type="checkbox" name="final" value="1"> 技術者が診断を確定した（国交省様式の「下書き」表示を外す）</label>{% endif %}</form>
+    <form id="act-{{ act }}" method="post" action="/p/{{ folder | urlencode }}/run/{{ act }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ label }}</button>{% if act in final_plain %}<label class="check"><input type="checkbox" name="final" value="1"> 技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'report' %}<input name="title" placeholder="書名（空欄は台帳の成果品から）" size="22"><label class="check"><input type="checkbox" name="final" value="1"> 技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'monthly' %}<input name="stage" placeholder="報告月（例: 2026-11。空欄は今月）" size="26"><label class="check"><input type="checkbox" name="final" value="1"> 技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'review' %}<input name="stage" placeholder="段階（例: 2。空欄は全段階）" size="22"><label class="check"><input type="checkbox" name="final" value="1"> 照査技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'bridge' %}<label class="check"><input type="checkbox" name="final" value="1"> 技術者が診断を確定した（国交省様式の「下書き」表示を外す）</label>{% endif %}</form>
     {% endif %}
   {% endfor %}
   </div>
+  {% endfor %}
+  <p class="note">記録の表（drafts/*.csv・*.yaml）は、初めて押すと業務台帳からできる。「④ 資料・データ」の「編集」で技術者が記録を書いてから、もう一度押す。記入済みの行は書き換えない。</p>
+  <details><summary>ボタンごとの説明</summary>
   {% if led.get('業務区分') == '橋梁点検' %}<p class="note">国交省の点検記録様式（道路橋データベース登録用）には、健全性の診断の区分と技術的な評価（A/B/C）は「診断（技術者記入）」の値だけを差し込む。写真は「写真」に入れた画像を自動で貼る（全景写真は点検データの「全景写真」で指定）。貼れなかった写真は点検調書の「国交省様式への差し込み」シートに「未貼付」と出る。複数の橋は「橋梁点検データ」の橋梁一覧.csv（Excel で開ける）に橋を書いてボタンを押すと、1橋1つの点検データ（例 01_○○橋.yaml）ができる（記入済みのものは上書きしない）。1橋1ファイルにすると、橋ごとの調書・様式と、全橋の点検結果総括表（区分は確定したものだけ。未確定の橋は「未確定」。前回点検の区分と並べる）ができる。</p>{% endif %}
   <p class="note">成果品をまとめるときは、初めて押すと業務台帳の「成果品」から成果品の構成（delivery/成果品.yaml）ができる。ファイルを確かめて直し、もう一度押す。「下書き」の表示や [要確認] が残っているファイル、ファイルのない成果品があると ZIP は作らず、成果品一覧.xlsx に理由を出す。図面のPDF・CADなど建コンナビで作らないものは「成果品の構成」にアップロードして構成に書く。</p>
   <p class="note">照査チェックリストは、照査技術者が記入したものを「照査」にアップロードする。整合チェックを作り直しても、記入した照査結果・指摘事項・対応・所見は引き継がれる（項目がなくなった記入は「前回の記入」シートに残る）。照査報告書はその記入を集計して作る。段階を入れると節目ごとの照査報告書になる。</p>
@@ -61,6 +71,7 @@
   <p class="note">協議・指示事項の処理一覧は、打合せ記録簿の下書き（drafts/ のファイル名に「打合せ」を含む .md）の「## 内容」の表から事項を拾い、一覧（drafts/協議事項一覧.csv）に足していく。対応状況（未／対応中／済／対象外）と対応内容・反映先は、一覧の「編集」で技術者が書く。未・対応中が残っていると、進み具合と照査チェックリストに出る。</p>
   <p class="note">写真台帳は「写真」の画像を写真一覧（photos/写真台帳.csv）の順に並べる。一覧がなければ作り、新しい写真は末尾に足す。撮影日は写真の撮影情報から読む。説明・撮影場所は一覧の「編集」で書いてから、もう一度作る。</p>
   <p class="note">数量計算データ（quantities/*.yaml）では、式の代わりに<a href="/parts">数量計算の部品</a>（平均断面法・台形柱・長方形面積など）が使える。</p>
+  </details>
   <h3>下書き（Markdown）をWordにする</h3>
   {% if drafts %}
   <form method="post" action="/p/{{ folder | urlencode }}/run/docx" class="grid">
