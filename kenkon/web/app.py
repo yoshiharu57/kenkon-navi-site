@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, bridge, changes, check, extension, sitework, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, bridge, changes, check, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -446,6 +446,9 @@ async def ledger_save(request: Request, folder: str):
     d["履行期間"] = {"着手": f.get("着手", "").strip(), "完了": f.get("完了", "").strip()}
     if "契約日" in f:
         d["契約日"] = f["契約日"].strip()
+    if "契約金額" in f:
+        raw = f["契約金額"].replace(",", "").replace("円", "").strip()
+        d["契約金額"] = _num(raw) if raw else None
     work = []
     for line in _lines(f.get("業務内容", "")):
         cols = [c.strip() for c in re.split(r"[,，、\t]", line, maxsplit=3)] + ["", "", ""]
@@ -571,6 +574,12 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         return (f"{made}{res.path.name} を作成しました（{len(res.works)}日、休日等・夜間 {len(res.off_hours)}日、"
                 f"確認事項 {len(res.notes)}件" + (f"、身分証明書の返却期限 {'／'.join(dues)}" if dues else "") + "）"
                 + ("" if final else "（下書き表示つき）") + "。記録は表を開いて技術者が書いてから、もう一度作ってください")
+    if action == "submittals":
+        res = submittals.run(p, draft=not final)
+        added = f"管理簿（drafts/{submittals.LIST_NAME}）に書類 {res.added}件を追加しました。" if res.added else ""
+        left = sum(1 for x in res.items if not x.submitted)
+        return (f"{res.path.name} を作成しました（{len(res.items)}件、未提出 {left}件、確認事項 {len(res.notes)}件）"
+                + ("" if final else "（下書き表示つき）") + f"。{added}提出日は管理簿を開いて技術者が書いてください")
     if action == "monthly":
         res = monthly.run(p, month=stage or None, draft=not final)
         added = f"一覧（drafts/{monthly.LIST_NAME}）に {res.month} の作業 {res.added}件を追加しました。" if res.added else ""

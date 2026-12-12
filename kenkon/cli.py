@@ -6,10 +6,11 @@ Claude Code（専門AI担当）からも、人が直接でも使える。
 from __future__ import annotations
 
 import argparse
+from datetime import date
 import sys
 from pathlib import Path
 
-from . import bridge, changes, check, extension, sitework, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import bridge, changes, check, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -216,6 +217,18 @@ def cmd_sitework(a):
         print(f"  確認: {w}")
 
 
+def cmd_submittals(a):
+    res = submittals.run(_project(a.project), draft=not a.final)
+    left = [x for x in res.items if not x.submitted]
+    print(f"提出書類管理簿を出力しました: {res.path}（{len(res.items)}件、未提出 {len(left)}件）" + ("" if a.final else "（下書き表示つき）"))
+    if res.added:
+        print(f"  管理簿（drafts/{submittals.LIST_NAME}）に書類 {res.added}件を追加しました。提出したら提出日を書いてください")
+    for x in sorted(left, key=lambda i: i.due or date.max):
+        print(f"  {x.name}: 期限 {x.due.isoformat() if x.due else '[要確認]'}（{x.state(res.today)}）")
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
 def cmd_monthly(a):
     res = monthly.run(_project(a.project), month=a.month, draft=not a.final)
     act = "[要確認]" if res.actual_total is None else f"{res.actual_total}%"
@@ -415,6 +428,11 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_sitework)
+
+    s = sub.add_parser("submittals", help="提出書類の管理簿（業務計画書・着手・テクリス登録・成果品の期限と提出日）を作る")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_submittals)
 
     s = sub.add_parser("monthly", help="履行状況報告書（月ごとの予定と実績。共通仕様書 第1134条）を作る")
     s.add_argument("project")

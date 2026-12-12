@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import loans, meeting_items, report, sitework
+from . import loans, meeting_items, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
 PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
@@ -51,6 +51,7 @@ BUTTONS = {
     "changes": "業務内容の変更対比表を作る",
     "extension": "履行期間の変更を整理する",
     "sitework": "現地作業の管理表を作る",
+    "submittals": "提出書類の管理簿を作る",
     "check": "整合チェック・照査チェックリストを作る",
     "review": "照査報告書を作る",
     "delivery": "成果品をまとめる",
@@ -205,6 +206,16 @@ def steps(project: Path, led) -> list[Step]:
     else:
         s.append(Step("業務内容の変更対比表", NA, "業務内容の変更がなければ不要です（変更契約の協議に使う）", "changes"))
 
+    sub = p / "drafts" / submittals.LIST_NAME
+    if sub.exists():
+        st = _made(_files(out, submittals.OUT_NAME), [sub, p / "ledger.json"], "提出書類の管理（期限と提出日）", "submittals")
+        late = [x.name for x in submittals.items(p, led) if not x.submitted and x.due and x.due < date.today()]
+        if st.status == DONE and late:
+            st.status, st.detail = CHECK, f"期限を過ぎた未提出 {len(late)}件（{'、'.join(late[:2])}{' ほか' if len(late) > 2 else ''}）"
+        s.append(st)
+    else:
+        s.append(Step("提出書類の管理（期限と提出日）", TODO, "管理簿がまだありません", "submittals"))
+
     site = [p / "drafts" / sitework.WORK_NAME, p / "drafts" / sitework.ID_NAME]
     if any(f.exists() for f in site):
         s.append(_made(_files(out, sitework.OUT_NAME), [f for f in site if f.exists()], "現地作業の管理（休日・夜間、身分証明書）", "sitework"))
@@ -276,14 +287,25 @@ def deadlines(project: Path, led, today: date | None = None) -> list[Deadline]:
 
     raw = led.get("契約日")
     signed = date.fromisoformat(raw) if isinstance(raw, str) and _is_date(raw) else None
-    base = signed or start
-    if base:
-        due = base + timedelta(days=PLAN_DAYS)
-        made = bool(_files(out, "*計画書*.docx"))
-        note = "" if signed else "契約日が台帳にないため、着手日から数えた目安"
-        if made:
-            note = "Word を作成済み（提出したかは技術者が確かめる）"
-        items.append(Deadline(f"業務計画書の提出（契約締結後{PLAN_DAYS}日以内）", due, (due - today).days, made, note))
+    for it in submittals.items(p, led):
+        if it.due is None or it.name == submittals.PRODUCTS:  # 成果品は下の「履行期限」で示す
+            continue
+        done, note = bool(it.submitted), ""
+        if it.submitted:
+            note = f"{it.submitted.isoformat()} に提出（提出書類管理簿）"
+        if it.name == submittals.PLAN:
+            label = f"業務計画書の提出（契約締結後{PLAN_DAYS}日以内）"
+            if not signed:
+                note = note or "契約日が台帳にないため、着手日から数えた目安"
+            if not done and _files(out, "*計画書*.docx"):
+                done, note = True, "Word を作成済み（提出したかは技術者が確かめる）"
+        elif it.name == submittals.START:
+            label = "業務の着手（契約締結後15日以内・休日等を除く）"
+            note = note or "着手時の打合せ。第1104条"
+        else:
+            label = it.name + ("" if it.standard else "の提出")
+            note = note or it.basis
+        items.append(Deadline(label, it.due, (it.due - today).days, done, note))
 
     if (p / schedule.FILE).exists() and start and end:
         try:

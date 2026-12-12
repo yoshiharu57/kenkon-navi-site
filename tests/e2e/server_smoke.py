@@ -145,7 +145,7 @@ def main() -> int:
         r = c.post(f"/p/{d}/ledger", data={
             "csrf": csrf(c, f"/p/{d}/ledger"), "業務番号": "CI-002", "業務名": "町道サンプル線道路設計", "業務区分": "設計",
             "着手": "2026-06-01", "完了": "2027-02-26", "業務内容": "道路詳細設計, 0.8, km", "打合せ回数": "3",
-            "打合せ時期": "着手時, 中間, 成果品納入時"})
+            "打合せ時期": "着手時, 中間, 成果品納入時", "契約日": "2026-05-28", "契約金額": "9,350,000"})
         assert r.status_code == 303, r.status_code
         assert "ひな形" in run(c, d, "schedule")
         download(c, d, "output/業務工程表.xlsx")
@@ -199,6 +199,9 @@ def main() -> int:
         # 現地作業の管理表：記録の表（見出しだけ）を作る
         assert "現地作業管理表.xlsx" in run(c, d, "sitework")
         download(c, d, "output/現地作業管理表.xlsx")
+        # 提出書類の管理簿：契約日・契約金額から着手・テクリス登録の期限を計算する
+        assert "（5件、未提出 5件" in run(c, d, "submittals")
+        download(c, d, "output/提出書類管理簿.xlsx")
         download(c, d, "output/貸与資料管理簿.xlsx")
         with zipfile.ZipFile(io.BytesIO(download(c, d, "output/報告書.docx"))) as z:
             body = z.read("word/document.xml").decode("utf-8")

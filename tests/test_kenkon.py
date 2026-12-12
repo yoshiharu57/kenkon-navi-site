@@ -776,6 +776,56 @@ def test_sitework(sample):
     assert sitework.is_night(sitework.time(22, 0), sitework.time(2, 0)) and not sitework.is_night(sitework.time(8, 0), sitework.time(17, 0))
 
 
+
+def test_submittals(sample):
+    import csv
+    from kenkon import submittals
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    data["契約日"] = "2026-05-28"
+    data["契約金額"] = 9_350_000
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    assert ledger.load(p).issues == []
+    res = submittals.run(p, today=date(2026, 6, 12))
+    due = {x.name: x.due for x in res.items}
+    # 5/28(木) から休日等を除いて15日目：5/29,6/1〜5,6/8〜12,6/15〜18 → 6/18
+    assert due == {"業務計画書": date(2026, 6, 11), "業務の着手（着手時の打合せ）": date(2026, 6, 18),
+                   "テクリス登録（受注時）": date(2026, 6, 18), "成果品・業務完了報告書": date(2027, 2, 26),
+                   "テクリス登録（完了時）": date(2027, 3, 19)}  # 2/26(金)の後、休日等を除いて15日目
+    assert res.added == 5 and any("業務計画書：期限（2026-06-11）を過ぎています" in n for n in res.notes)
+    path = p / "drafts" / submittals.LIST_NAME
+    rows = submittals.read_list(path)
+    for r in rows:
+        if r["書類"] == "業務計画書":
+            r["提出日"] = "2026-06-12"
+        if r["書類"] == "成果品・業務完了報告書":
+            r["期限"] = "2027-02-19"  # 特記仕様書で早い
+    rows.append({"書類": "テクリス登録（変更時）", "根拠": "第1110条第3項", "期限": "2026-12-25", "提出日": "", "提出先": "監督職員"})
+    rows.append({"書類": "事故報告書", "根拠": "第1132条第8項", "期限": "", "提出日": ""})
+    with path.open("w", encoding="cp932", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=submittals.COLUMNS, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+    res = submittals.run(p, today=date(2026, 6, 12))
+    its = {x.name: x for x in res.items}
+    assert its["業務計画書"].state(date(2026, 6, 12)) == "提出済み（期限後）"
+    assert its["成果品・業務完了報告書"].due == date(2027, 2, 19) and "2027-02-26" in its["成果品・業務完了報告書"].how
+    assert its["テクリス登録（変更時）"].due == date(2026, 12, 25) and any("事故報告書：期限が空欄" in n for n in res.notes)
+    ws = load_workbook(res.path).active
+    assert ws["B5"].value == "業務計画書" and ws["G5"].value == "提出済み（期限後）"
+    dl = {d.label: d for d in progress.deadlines(p, ledger.load(p), today=date(2026, 6, 12))}
+    assert dl["業務計画書の提出（契約締結後14日以内）"].done and "提出書類管理簿" in dl["業務計画書の提出（契約締結後14日以内）"].note
+    assert dl["業務の着手（契約締結後15日以内・休日等を除く）"].day == date(2026, 6, 18)
+    assert dl["テクリス登録（変更時）の提出"].day == date(2026, 12, 25)
+    # 契約金額が100万円未満ならテクリス登録の行は作らない
+    data["契約金額"] = 800_000
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    assert not any(x.name.startswith("テクリス登録（受") for x in submittals.standard(ledger.load(p)))
+    data["契約金額"] = "九百万円"
+    assert any(i.item == "契約金額" for i in ledger.validate(data))
+
+
 def test_edelivery(sample):
     p = sample("design")
     res = edelivery.run(p)  # ひな形は業務台帳・会社情報から

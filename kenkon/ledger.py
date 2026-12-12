@@ -113,6 +113,10 @@ def validate(data: dict) -> list[Issue]:
         elif start and signed > start:
             issues.append(Issue("警告", "契約日", "契約日が着手日より後になっています。契約書で確認してください"))
 
+    amount = data.get("契約金額")  # 任意（円、税込）。テクリス登録の要否（100万円以上。第1110条第3項）に使う
+    if amount not in (None, "") and (isinstance(amount, bool) or not isinstance(amount, (int, float)) or amount < 0):
+        issues.append(Issue("エラー", "契約金額", f"契約金額は円の数値で入力してください: {amount}"))
+
     for i, row in enumerate(data.get("業務内容") or [], 1):
         if not isinstance(row, dict):
             issues.append(Issue("エラー", f"業務内容[{i}]", "項目・数量・単位をもつ形式で入力してください"))
