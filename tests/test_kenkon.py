@@ -545,6 +545,51 @@ def test_bridge_many(sample):
         ["昭和53年度", "平成元年度", "令和元年度", "大正15年度", "昭和2年度", "不明"]
 
 
+
+def test_bridge_list(tmp_path):
+    import csv
+    import yaml
+    from kenkon import project as proj
+    p = proj.create("B-01", "橋梁点検", "橋梁点検", base=tmp_path)
+    lst = p / "bridge" / bridge.LIST_NAME
+    assert lst.read_text(encoding="utf-8-sig").startswith("No.,橋梁名,")
+    rows = [["1", "一の橋", "いちのはし", "町道一号線", "架空市一町", "", "", "", "", "1975", "12.0", "", "RC床版橋", "2021-10-01", "Ⅱ"],
+            ["2", "二の橋", "", "町道二号線", "架空市二町", "", "", "", "", "", "30.5", "", "", "", "5"],
+            ["3", "一の橋", "", "", "", "", "", "", "", "", "", "", "", "", ""],
+            ["4", "", "", "x", "", "", "", "", "", "", "", "", "", "", ""]]
+    with lst.open("w", encoding="cp932", newline="") as f:  # Excel の CSV 保存（Shift_JIS）
+        w = csv.writer(f)
+        w.writerow(bridge.LIST_COLUMNS)
+        w.writerows(rows)
+    res = bridge.sync_list(p)
+    assert res.created == ["01_一の橋.yaml", "02_二の橋.yaml"]
+    assert any("重複" in w for w in res.warnings) and any("橋梁名がありません" in w for w in res.warnings)
+    assert any("前回の区分「5」" in w for w in res.warnings)
+    one = bridge.load(p / "bridge" / "01_一の橋.yaml")
+    assert one.bridge["路線名"] == "町道一号線" and one.bridge["架設年度"] == "1975" and one.bridge["橋梁形式"] == "RC床版橋"
+    assert one.previous == {"実施年月日": "2021-10-01", "健全性の診断の区分": "Ⅱ"}
+    assert "# 状態把握を行った末日" in (p / "bridge" / "01_一の橋.yaml").read_text(encoding="utf-8")  # 説明のコメントは残す
+    # 記入済みの点検データは上書きしない
+    data = yaml.safe_load((p / "bridge" / "01_一の橋.yaml").read_text(encoding="utf-8"))
+    data["診断（技術者記入）"] = {"技術的な評価": {}, "健全性の診断の区分": "III", "確定者": "点検 太郎", "確定日": "2026-11-20"}
+    (p / "bridge" / "01_一の橋.yaml").write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    all_ = bridge.run_all(p)
+    assert all_.created == [] and len(all_.results) == 2  # 記入前のひな形 inspection.yaml は除く
+    assert any("inspection.yaml は除きました" in n for n in all_.notes)
+    assert bridge.load(p / "bridge" / "01_一の橋.yaml").final["確定者"] == "点検 太郎"
+    ws = load_workbook(all_.summary)["点検結果総括表"]
+    heads = [ws.cell(row=4, column=c).value for c in range(1, 15)]
+    row = {ws.cell(row=r, column=2).value: r for r in (5, 6)}["一の橋"]
+    got = {h: ws.cell(row=row, column=c).value for c, h in enumerate(heads, 1)}
+    assert got["前回の区分"] == "II" and got["前回点検年月日"] == "令和3年10月1日"
+    assert got["前回からの変化"] == "II→III（上がった）" and got["架設年度"] == "昭和50年度"
+    assert bridge._change("III", "III") == "変化なし" and bridge._change("III", None) == ""
+    # 一覧にない点検データは知らせる
+    (p / "bridge" / "09_別の橋.yaml").write_text((p / "bridge" / "02_二の橋.yaml").read_text(encoding="utf-8")
+                                              .replace("二の橋", "別の橋"), encoding="utf-8")
+    assert any("09_別の橋.yaml" in w for w in bridge.sync_list(p).warnings)
+
+
 def test_edelivery(sample):
     p = sample("design")
     res = edelivery.run(p)  # ひな形は業務台帳・会社情報から

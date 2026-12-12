@@ -16,7 +16,7 @@ PROJECTS_DIR = ROOT / "projects"
 COMMON_DIRS = ("input", "drafts", "output", "photos")
 TYPE_FILES = {
     "設計": {"quantities/sample.yaml": "quantity_sample.yaml"},
-    "橋梁点検": {"bridge/inspection.yaml": "bridge_inspection.yaml"},
+    "橋梁点検": {"bridge/inspection.yaml": "bridge_inspection.yaml", "bridge/橋梁一覧.csv": "bridge_list.csv"},
     "環境調査": {"env/observations.csv": "env_observations.csv"},
 }
 

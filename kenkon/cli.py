@@ -90,6 +90,8 @@ def cmd_quantity(a):
 
 def cmd_bridge(a):
     res = bridge.run_all(_project(a.project), final=a.final)
+    if res.created:
+        print(f"橋梁一覧から点検データを {len(res.created)}件 作りました: {'、'.join('bridge/' + n for n in res.created)}")
     for out, insp in res.results:
         m = insp.mlit
         print(f"{insp.bridge.get('橋梁名') or out.stem}：点検調書（下書き）{out.name}、"

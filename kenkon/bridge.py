@@ -78,6 +78,13 @@ def normalize_soundness(value) -> str | None:
     return v
 
 
+def _try_soundness(value) -> str | None:
+    try:
+        return normalize_soundness(value)
+    except BridgeError:
+        return None
+
+
 def normalize_eval(value, where: str = "") -> str | None:
     if value in (None, "", "-", "－", "対象外"):
         return None
@@ -126,6 +133,7 @@ class Inspection:
     final: dict
     warnings: list[str] = field(default_factory=list)
     mlit: object = None  # 国交省様式の出力結果（bridge_mlit.MlitResult）
+    previous: dict = field(default_factory=dict)  # 前回点検（実施年月日・健全性の診断の区分）
 
     def bridge_evaluation_draft(self) -> dict[str, str | None]:
         """橋（全体として）の評価案。記入がなければ、参考として構成要素の最も厳しい評価を示す。"""
@@ -221,7 +229,11 @@ def load(path: str | Path) -> Inspection:
         premise=str(doc.get("健全性の診断の区分の前提") or ""), special_notes=str(doc.get("特記事項") or ""),
         soundness_draft=soundness, reason=str(doc.get("区分の理由（案）") or ""),
         measures=str(doc.get("措置の方針（案）") or ""), final=doc.get("診断（技術者記入）") or {}, warnings=warnings,
+        previous=doc.get("前回点検") if isinstance(doc.get("前回点検"), dict) else {},
     )
+    prev = insp.previous.get("健全性の診断の区分")
+    if prev not in (None, "") and _try_soundness(prev) is None:
+        warnings.append(f"前回点検の健全性の診断の区分「{prev}」は I / II / III / IV のいずれかで書いてください")
 
     any_c = [c.name for c in components if "C" in c.evaluation.values()]
     if soundness is None:
@@ -433,10 +445,11 @@ def run(project_dir: str | Path, final: bool = False) -> tuple[Path, Inspection]
 # ---- 複数の橋 ----
 
 SUMMARY_NAME = "点検結果総括表.xlsx"
-
-
-class BridgeError(ValueError):
-    pass
+LIST_NAME = "橋梁一覧.csv"
+LIST_COLUMNS = ("No.", "橋梁名", "フリガナ", "路線名", "所在地", "緯度", "経度", "施設ID", "管理者名",
+                "架設年度", "橋長", "幅員", "橋梁形式", "前回点検年月日", "前回の区分")
+PLACEHOLDER = "[橋梁名]"
+_BAD_FILE_CHARS = re.compile(r'[\\/:*?"<>|]')
 
 
 def data_files(project: str | Path) -> list[Path]:
@@ -453,6 +466,110 @@ class RunAll:
     results: list[tuple[Path, Inspection]]
     summary: Path
     notes: list[str] = field(default_factory=list)
+    created: list[str] = field(default_factory=list)  # 橋梁一覧から作った点検データ
+
+
+@dataclass
+class ListSync:
+    created: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    rows: int = 0
+
+
+def read_list(path: Path) -> list[dict]:
+    """橋梁一覧（CSV）。Excel で保存した Shift_JIS も読む。橋梁名のない行は飛ばす。"""
+    import csv
+    raw = path.read_bytes()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("cp932")
+    rows = []
+    for r in csv.DictReader(text.splitlines()):
+        r = {(k or "").strip(): (v or "").strip() for k, v in r.items() if k}
+        if any(r.values()):
+            rows.append(r)
+    return rows
+
+
+def _bridge_name_of(path: Path) -> str:
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = yaml.safe_load(f) or {}
+        return str(((doc.get("橋梁") or {}).get("橋梁名")) or "").strip()
+    except Exception:  # 読めないファイルは run_all で誤りとして示す
+        return ""
+
+
+def _fill_template(row: dict) -> str:
+    """点検データのひな形に、橋梁一覧の諸元と前回点検を差し込む（コメントは残す）。"""
+    import json
+    from .project import TEMPLATE_DIR
+    text = (TEMPLATE_DIR / "bridge_inspection.yaml").read_text(encoding="utf-8")
+    q = lambda v: json.dumps(v, ensure_ascii=False)  # JSON の文字列は YAML の二重引用符の文字列として読める
+    values = {k: row.get(k, "") for k in BRIDGE_FIELDS if row.get(k)}
+    lines, block = [], ""
+    for line in text.splitlines():
+        m = re.match(r"^(\S[^:#]*):", line)
+        if m:
+            block = m.group(1).strip()
+        m = re.match(r"^(  )([^:#\s]+):\s*(\"[^\"]*\"|null)?(\s*#.*)?$", line)
+        if m and block == "橋梁" and m.group(2) in values:
+            line = f"{m.group(1)}{m.group(2)}: {q(values[m.group(2)])}{m.group(4) or ''}"
+        elif m and block == "前回点検":
+            key = {"実施年月日": "前回点検年月日", "健全性の診断の区分": "前回の区分"}.get(m.group(2))
+            if key and row.get(key):
+                line = f"{m.group(1)}{m.group(2)}: {q(row[key])}{m.group(4) or ''}"
+        lines.append(line)
+    return "\n".join(lines) + "\n"
+
+
+def sync_list(project: str | Path) -> ListSync:
+    """bridge/橋梁一覧.csv の橋ごとに点検データ（bridge/<No>_<橋梁名>.yaml）を作る。
+
+    すでに同じ橋梁名の点検データがあれば何もしない（記入済みの点検データを上書きしない）。"""
+    project = Path(project)
+    path = project / "bridge" / LIST_NAME
+    res = ListSync()
+    if not path.is_file():
+        return res
+    rows = read_list(path)
+    res.rows = len(rows)
+    existing = {n: f.name for f in data_files(project) if (n := _bridge_name_of(f))}
+    listed: set[str] = set()
+    for i, row in enumerate(rows, 1):
+        name = row.get("橋梁名", "")
+        where = f"{LIST_NAME} {i}行目"
+        if not name:
+            res.warnings.append(f"{where}: 橋梁名がありません")
+            continue
+        if _BAD_FILE_CHARS.search(name):
+            res.warnings.append(f"{where}: 橋梁名「{name}」にファイル名に使えない文字があります")
+            continue
+        if name in listed:
+            res.warnings.append(f"{where}: 橋梁名「{name}」が一覧の中で重複しています")
+            continue
+        listed.add(name)
+        prev = row.get("前回の区分", "")
+        if prev and _try_soundness(prev) is None:
+            res.warnings.append(f"{where}（{name}）: 前回の区分「{prev}」は I / II / III / IV のいずれかで書いてください")
+        if name in existing:
+            continue
+        no = row.get("No.", "")
+        no = f"{int(no):02d}" if no.isdigit() else (no or f"{i:02d}")
+        out = path.parent / f"{no}_{name}.yaml"
+        if _BAD_FILE_CHARS.search(no) or out.exists():
+            out = path.parent / f"{i:02d}_{name}.yaml"
+        if out.exists():
+            res.warnings.append(f"{where}: bridge/{out.name} がすでにあるため作っていません")
+            continue
+        out.write_text(_fill_template(row), encoding="utf-8")
+        existing[name] = out.name
+        res.created.append(out.name)
+    extra = sorted(f for n, f in existing.items() if n not in listed and n != PLACEHOLDER)
+    if listed and extra:
+        res.warnings.append(f"橋梁一覧にない点検データがあります: {'、'.join('bridge/' + f for f in extra)}")
+    return res
 
 
 def _bridge_count(led) -> int | None:
@@ -489,6 +606,18 @@ def wareki_fiscal_year(value) -> str:
     return text
 
 
+_RANK = {"I": 1, "II": 2, "III": 3, "IV": 4}
+
+
+def _change(prev: str | None, now: str | None) -> str:
+    """前回の区分と今回の確定区分の比較（両方あるときだけ）。"""
+    if not prev or not now:
+        return ""
+    if prev == now:
+        return "変化なし"
+    return f"{prev}→{now}（{'上がった' if _RANK[now] > _RANK[prev] else '下がった'}）"
+
+
 def write_summary(items: list[tuple[str, Inspection]], led, out: Path, notes: list[str]) -> Path:
     """点検結果総括表。健全性の診断の区分は「診断（技術者記入）」の値だけを確定として示す。件数はプログラムで数える。"""
     wb = Workbook()
@@ -502,8 +631,8 @@ def write_summary(items: list[tuple[str, Inspection]], led, out: Path, notes: li
                 + f"準拠：{GUIDELINE}。区分は「診断（技術者記入）」の値（確定者のあるもの）だけを示す。")
     ws["A2"].font = _WARN if draft else _F
     heads = [("No.", 5), ("橋梁名", 18), ("路線名", 16), ("所在地", 18), ("橋長", 8), ("架設年度", 12),
-             ("定期点検実施年月日", 17), ("健全性の診断の区分（確定）", 14), ("確定者・確定日", 22),
-             ("区分（案）", 9), ("点検データ", 20)]
+             ("定期点検実施年月日", 17), ("健全性の診断の区分（確定）", 16), ("確定者・確定日", 22),
+             ("区分（案）", 11), ("前回の区分", 11), ("前回点検年月日", 17), ("前回からの変化", 11), ("点検データ", 20)]
     for c, (h, w) in enumerate(heads, 1):
         cell = ws.cell(row=4, column=c, value=h)
         cell.font, cell.fill, cell.border = _HFONT, _HF, _B
@@ -512,15 +641,19 @@ def write_summary(items: list[tuple[str, Inspection]], led, out: Path, notes: li
     ws.row_dimensions[4].height = 42
     for n, ((src, insp), fin) in enumerate(zip(items, confirmed), 1):
         b = insp.bridge
+        prev = _try_soundness(insp.previous.get("健全性の診断の区分"))
         vals = [n, b.get("橋梁名", ""), b.get("路線名", ""), b.get("所在地", ""), b.get("橋長", ""), wareki_fiscal_year(b.get("架設年度", "")),
                 _wareki_text(b.get("定期点検実施年月日", "")), fin or "未確定",
                 f"{insp.final.get('確定者') or ''}　{_wareki_text(insp.final.get('確定日') or '')}".strip() if fin else "",
-                insp.soundness_draft or "", src]
+                insp.soundness_draft or "", prev or "", _wareki_text(str(insp.previous.get("実施年月日") or "")),
+                _change(prev, fin), src]
         for c, v in enumerate(vals, 1):
             cell = ws.cell(row=4 + n, column=c, value=v)
             cell.font, cell.border, cell.alignment = _F, _B, _WRAP
         if not fin:
             ws.cell(row=4 + n, column=8).font = _WARN
+        if prev and fin and _RANK[fin] > _RANK[prev]:
+            ws.cell(row=4 + n, column=13).font = _WARN
     r = 6 + len(items)
     ws.cell(row=r, column=2, value="健全性の診断の区分（確定）の内訳").font = _BF
     for k, key in enumerate(("I", "II", "III", "IV"), 1):
@@ -549,9 +682,16 @@ def run_all(project_dir: str | Path, final: bool = False) -> RunAll:
     """bridge/ のすべての点検データから、橋ごとの点検調書・国交省様式と点検結果総括表を作る。"""
     from . import bridge_mlit, ledger
     project = Path(project_dir)
+    synced = sync_list(project)
+    notes = list(synced.warnings)
     files = data_files(project)
+    if len(files) > 1:  # 記入前のひな形（橋梁名が [橋梁名] のまま）は、ほかに点検データがあれば除く
+        blank = [f for f in files if _bridge_name_of(f) == PLACEHOLDER]
+        if blank and len(blank) < len(files):
+            files = [f for f in files if f not in blank]
+            notes.append(f"記入前のひな形 {'、'.join('bridge/' + f.name for f in blank)} は除きました（不要なら消してください）")
     if not files:
-        raise FileNotFoundError("bridge/ に点検データ（*.yaml）がありません")
+        raise FileNotFoundError("bridge/ に点検データ（*.yaml）がありません（橋梁一覧.csv に橋を書くと点検データを作ります）")
     loaded: list[tuple[str, Inspection]] = []
     seen: dict[str, str] = {}
     for f in files:
@@ -560,7 +700,7 @@ def run_all(project_dir: str | Path, final: bool = False) -> RunAll:
         except Exception as e:  # どのファイルの誤りかを示す
             raise BridgeError(f"bridge/{f.name}: {e}") from None
         name = str(insp.bridge.get("橋梁名") or "").strip() or f.stem
-        if re.search(r'[\\/:*?"<>|]', name):
+        if _BAD_FILE_CHARS.search(name):
             raise BridgeError(f"bridge/{f.name}: 橋梁名「{name}」にファイル名に使えない文字があります")
         if name in seen:
             raise BridgeError(f"橋梁名「{name}」が bridge/{seen[name]} と bridge/{f.name} で重複しています")
@@ -573,9 +713,8 @@ def run_all(project_dir: str | Path, final: bool = False) -> RunAll:
                                            photos_dir=project / "photos")
         results.append((write_excel(insp, project / "output" / f"点検調書_{name}.xlsx", mlit=insp.mlit), insp))
     led = ledger.load(project) if (project / ledger.LEDGER_FILE).exists() else None
-    notes = []
     count = _bridge_count(led)
     if count is not None and count != len(loaded):
         notes.append(f"点検データは {len(loaded)}橋です（業務台帳の業務内容は {count}橋）")
     summary = write_summary(loaded, led, project / "output" / SUMMARY_NAME, notes)
-    return RunAll(results, summary, notes)
+    return RunAll(results, summary, notes, synced.created)

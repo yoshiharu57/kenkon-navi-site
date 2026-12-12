@@ -34,7 +34,7 @@ UPLOAD_AREAS = {
     "drafts": "下書き（Markdown・メモ）",
     "schedule": "工程データ（YAML）",
     "quantities": "数量計算データ（YAML）",
-    "bridge": "橋梁点検データ（YAML）",
+    "bridge": "橋梁点検データ（1橋1つの YAML）と橋梁一覧（CSV）",
     "env": "環境調査データ（CSV）",
     "forms": "発注者の様式（Excel .xlsx）と差し込み定義（YAML）",
     "review": "照査（照査技術者が記入した照査チェックリスト .xlsx）",
@@ -518,7 +518,8 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
             head = f"{out.name} と {insp.mlit.path.name}（国交省様式1〜3{'' if insp.mlit.final else '・下書き'}）"
         else:
             head = f"{len(res.results)}橋の点検調書と国交省様式1〜3{'' if final else '（下書き）'}"
-        return (f"{head}、{res.summary.name} を作成しました（確認事項 {warn}件、様式の確認 {mwarn}件"
+        made = f"橋梁一覧から点検データを {len(res.created)}件 作りました（bridge/）。" if res.created else ""
+        return (f"{made}{head}、{res.summary.name} を作成しました（確認事項 {warn}件、様式の確認 {mwarn}件"
                 + (f"、{'／'.join(res.notes)}" if res.notes else "") + "。"
                 "点検調書の「確認事項」「国交省様式への差し込み」シートを確認してください）")
     if action == "env":
