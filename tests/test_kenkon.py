@@ -681,6 +681,44 @@ def test_changes(sample):
     assert st.status == progress.DONE
 
 
+
+def test_extension(sample):
+    from kenkon import extension
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)
+    res = extension.run(p)
+    assert res.created and res.days is None and res.plan.name == "変更工程表.xlsx"
+    raw = (p / extension.FILE).read_text(encoding="utf-8")
+    assert "当初の完了: 2027-02-26" in raw and "{名称: 擁壁工詳細設計, 変更後の開始: , 変更後の終了: }" in raw
+    assert any("変更後の完了が空欄" in n for n in res.notes)
+    raw = raw.replace("変更後の完了:            #", "変更後の完了: 2027-03-19  #")
+    raw = raw.replace("  - 理由:                #", "  - 理由: 関係機関協議の遅れ  #").replace("    根拠:                #", "    根拠: 打合せ簿 No.3  #")
+    raw = raw.replace("    影響日数:            #", "    影響日数: 14日  #")
+    raw = raw.replace("{名称: 成果品納入, 変更後の開始: , 変更後の終了: }", "{名称: 成果品納入, 変更後の開始: 2027-03-08, 変更後の終了: 2027-03-19}")
+    raw = raw.replace("{名称: 報告書作成, 変更後の開始: , 変更後の終了: }", "{名称: 報告書作成, 変更後の開始: , 変更後の終了: 2027-03-25}")
+    raw += "  - {名称: 存在しない作業, 変更後の終了: 2027-03-01}\n"
+    (p / extension.FILE).write_text(raw, encoding="utf-8")
+    res = extension.run(p, draft=False)
+    assert not res.created and res.days == 21 and res.reason_days == 14  # 2/26 → 3/19 は暦日で21日
+    assert any("影響日数の合計（14日）と延長日数（21日）が違います" in n for n in res.notes)
+    assert any("報告書作成：変更後の終了（2027-03-25）が変更後の完了より後" in n for n in res.notes)
+    assert any("存在しない作業" in n for n in res.notes)
+    ch = {t.name: t for t in res.tasks}
+    assert ch["成果品納入"].after == (date(2027, 3, 8), date(2027, 3, 19)) and ch["計画準備"].after == ch["計画準備"].before
+    ws = load_workbook(res.path).active
+    text = [str(c.value) for row in ws.iter_rows() for c in row if c.value is not None]
+    assert "21日間（暦日）" in text and "令和8年6月1日〜令和9年3月19日" in text and "+21日" in text
+    plan = load_workbook(res.plan).active
+    assert plan.title == "変更工程表" and "令和9年3月19日" in plan["A2"].value and plan["A3"].value is None
+    st = next(x for x in progress.steps(p, ledger.load(p)) if x.label.startswith("履行期間の変更"))
+    assert st.status == progress.DONE
+    # 台帳の完了が当初・変更のどちらとも違えば知らせる
+    led = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    led["履行期間"]["完了"] = "2027-03-31"
+    (p / "ledger.json").write_text(json.dumps(led, ensure_ascii=False), encoding="utf-8")
+    assert any("業務台帳の完了（2027-03-31）" in n for n in extension.run(p).notes)
+
+
 def test_edelivery(sample):
     p = sample("design")
     res = edelivery.run(p)  # ひな形は業務台帳・会社情報から

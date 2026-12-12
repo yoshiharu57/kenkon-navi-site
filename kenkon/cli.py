@@ -9,7 +9,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import bridge, changes, check, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import bridge, changes, check, extension, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -187,6 +187,18 @@ def cmd_changes(a):
           + ("" if a.final else "（下書き表示つき）"))
     if res.added:
         print(f"  一覧（drafts/{changes.LIST_NAME}）に業務台帳の業務内容 {res.added}件を追加しました。変更数量・変更理由・根拠を書いてください")
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
+def cmd_extension(a):
+    res = extension.run(_project(a.project), draft=not a.final)
+    if res.created:
+        print(f"履行期間の変更の元データ（{extension.FILE.as_posix()}）を業務台帳・工程データから作りました。延長理由・影響日数・変更後の日付を書いてください")
+    days = f"{res.days}日" if res.days is not None else "[要確認]"
+    print(f"履行期間変更理由書を出力しました: {res.path}（延長 {days}）" + ("" if a.final else "（下書き表示つき）"))
+    if res.plan:
+        print(f"変更工程表を出力しました: {res.plan}")
     for w in res.notes:
         print(f"  確認: {w}")
 
@@ -380,6 +392,11 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_changes)
+
+    s = sub.add_parser("extension", help="履行期間の変更（延長理由・延長日数の算定根拠・変更工程表。共通仕様書 第1123条）を整理する")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_extension)
 
     s = sub.add_parser("monthly", help="履行状況報告書（月ごとの予定と実績。共通仕様書 第1134条）を作る")
     s.add_argument("project")

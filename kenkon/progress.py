@@ -49,6 +49,7 @@ BUTTONS = {
     "loans": "貸与資料の管理簿を作る",
     "monthly": "履行状況報告書を作る",
     "changes": "業務内容の変更対比表を作る",
+    "extension": "履行期間の変更を整理する",
     "check": "整合チェック・照査チェックリストを作る",
     "review": "照査報告書を作る",
     "delivery": "成果品をまとめる",
@@ -202,6 +203,13 @@ def steps(project: Path, led) -> list[Step]:
                        "業務内容の変更対比表", "changes"))
     else:
         s.append(Step("業務内容の変更対比表", NA, "業務内容の変更がなければ不要です（変更契約の協議に使う）", "changes"))
+
+    ext = p / "drafts" / "履行期間の変更.yaml"
+    if ext.exists():
+        s.append(_made(_files(out, "履行期間変更理由書.xlsx"), [ext, p / "ledger.json"] + _files(p / "schedule", "工程表.yaml"),
+                       "履行期間の変更（延長理由書・変更工程表）", "extension"))
+    else:
+        s.append(Step("履行期間の変更（延長理由書・変更工程表）", NA, "履行期間を変更しなければ不要です（第1123条）", "extension"))
 
     names = loans.ledger_names(led)
     n_open = loans.open_count(p)

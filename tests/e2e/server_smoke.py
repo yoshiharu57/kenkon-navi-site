@@ -192,6 +192,10 @@ def main() -> int:
         # 業務内容の変更対比表：台帳の業務内容から一覧を作る（変更はまだない）
         assert "変更 0項目" in run(c, d, "changes")
         download(c, d, "output/業務内容変更対比表.xlsx")
+        # 履行期間の変更：業務台帳と工程データから元データを作り、延長理由書と変更工程表を出す
+        assert "変更工程表.xlsx" in run(c, d, "extension")
+        download(c, d, "output/履行期間変更理由書.xlsx")
+        download(c, d, "output/変更工程表.xlsx")
         download(c, d, "output/貸与資料管理簿.xlsx")
         with zipfile.ZipFile(io.BytesIO(download(c, d, "output/報告書.docx"))) as z:
             body = z.read("word/document.xml").decode("utf-8")

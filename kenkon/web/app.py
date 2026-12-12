@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, bridge, changes, check, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, bridge, changes, check, extension, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -557,6 +557,13 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         return (f"{res.path.name} を作成しました（{len(res.lines)}項目、変更 {len(res.changed)}項目、確認事項 {len(res.notes)}件）"
                 + ("" if final else "（下書き表示つき）") + f"。{added}"
                 "変更数量・変更理由・根拠（打合せ簿）は一覧を開いて技術者が書いてから、もう一度作ってください")
+    if action == "extension":
+        res = extension.run(p, draft=not final)
+        made = f"元データ（{extension.FILE.as_posix()}）を業務台帳・工程データから作りました。" if res.created else ""
+        days = f"{res.days}日" if res.days is not None else "[要確認]"
+        return (f"{made}{res.path.name}{' と ' + res.plan.name if res.plan else ''} を作成しました（延長 {days}、"
+                f"確認事項 {len(res.notes)}件）" + ("" if final else "（下書き表示つき）")
+                + "。延長理由・影響日数・変更後の日付は元データを開いて技術者が書いてから、もう一度作ってください")
     if action == "monthly":
         res = monthly.run(p, month=stage or None, draft=not final)
         added = f"一覧（drafts/{monthly.LIST_NAME}）に {res.month} の作業 {res.added}件を追加しました。" if res.added else ""
