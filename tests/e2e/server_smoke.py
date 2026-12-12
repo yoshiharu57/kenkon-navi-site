@@ -200,7 +200,8 @@ def main() -> int:
         assert "現地作業管理表.xlsx" in run(c, d, "sitework")
         download(c, d, "output/現地作業管理表.xlsx")
         # 提出書類の管理簿：契約日・契約金額から着手・テクリス登録の期限を計算する
-        assert "（5件、未提出 5件" in run(c, d, "submittals")
+        # （着手は打合せ記録簿の下書きの打合年月日から「済」になる）
+        assert "（5件、未提出 4件" in run(c, d, "submittals")
         download(c, d, "output/提出書類管理簿.xlsx")
         download(c, d, "output/貸与資料管理簿.xlsx")
         with zipfile.ZipFile(io.BytesIO(download(c, d, "output/報告書.docx"))) as z:

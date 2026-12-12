@@ -293,6 +293,8 @@ def deadlines(project: Path, led, today: date | None = None) -> list[Deadline]:
         done, note = bool(it.submitted), ""
         if it.submitted:
             note = f"{it.submitted.isoformat()} に提出（提出書類管理簿）"
+            if it.source:
+                note = f"{it.submitted.isoformat()}（{it.source}）"
         if it.name == submittals.PLAN:
             label = f"業務計画書の提出（契約締結後{PLAN_DAYS}日以内）"
             if not signed:

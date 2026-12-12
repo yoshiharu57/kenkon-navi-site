@@ -10,6 +10,9 @@
 | 成果品・業務完了報告書 | 履行期限 | 第1117条 |
 | テクリス登録（完了時） | 業務完了後15日（休日等を除く）以内 | 第1110条第3項（契約金額100万円以上）。業務完了は成果品・業務完了報告書の提出日（記録がなければ履行期限で目安） |
 
+着手の提出日が書かれていなければ、打合せ記録簿の下書き（drafts/*打合せ*.md）の
+いちばん早い打合年月日を着手の日とする（どの記録簿から求めたかを表に出す）。
+
 - 記録は drafts/提出書類管理簿.csv。なければ上の書類で作り、記入済みの行は書き換えない。
   提出日は技術者が書く。特記仕様書で期限が違うときは「期限」の欄に書くと、計算した期限より優先する。
   ほかの書類（変更時のテクリス登録、事故報告書など）は行を足し、期限を書く。
@@ -51,6 +54,7 @@ class Item:
     to: str = ""
     note: str = ""
     standard: bool = False
+    source: str = ""     # 提出日を記録以外から求めたとき、その出どころ
 
     def state(self, today: date) -> str:
         if self.submitted:
@@ -176,6 +180,49 @@ def _apply(it: Item, r: dict, notes: list[str]) -> None:
         it.basis = r["根拠"]
 
 
+_ERAS = {"令和": 2018, "平成": 1988}
+
+
+def wareki_day(text: str) -> date | None:
+    """「令和8年6月3日」「2026-06-03」などを日付にする。読めなければ None。"""
+    import re
+    import unicodedata
+    t = unicodedata.normalize("NFKC", text or "").replace(" ", "")
+    m = re.search(r"(令和|平成)(元|\d+)年(\d+)月(\d+)日", t)
+    try:
+        if m:
+            y = _ERAS[m.group(1)] + (1 if m.group(2) == "元" else int(m.group(2)))
+            return date(y, int(m.group(3)), int(m.group(4)))
+        m = re.search(r"(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})", t)
+        return date(int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
+    except ValueError:
+        return None
+
+
+def first_meeting(project: Path) -> tuple[date, str] | None:
+    """打合せ記録簿の下書き（drafts/*打合せ*.md）のうち、いちばん早い打合年月日。"""
+    from . import meeting_items
+    found = []
+    for f in meeting_items.minutes(project):
+        try:
+            day = wareki_day(meeting_items.parse(f)[0])
+        except (OSError, UnicodeDecodeError):
+            continue
+        if day:
+            found.append((day, f.name))
+    return min(found) if found else None
+
+
+def _start_from_minutes(project: Path, its: list[Item]) -> None:
+    """着手（主任技術者と監督職員の打合せ）の日は、記録がなければ打合せ記録簿の下書きから求める。"""
+    it = next((x for x in its if x.name == START), None)
+    if it is None or it.submitted:
+        return
+    first = first_meeting(project)
+    if first:
+        it.submitted, it.source = first[0], f"打合せ記録簿（drafts/{first[1]}）の打合年月日"
+
+
 def items(project: Path, led) -> list[Item]:
     """進み具合の期限に使う一覧（管理簿がなければ計算した期限だけ）。"""
     path = Path(project) / "drafts" / LIST_NAME
@@ -185,7 +232,9 @@ def items(project: Path, led) -> list[Item]:
             rows = read_list(path)
         except (OSError, UnicodeDecodeError, csv.Error):
             rows = []
-    return merge(standard(led), rows)
+    its = merge(standard(led), rows)
+    _start_from_minutes(Path(project), its)
+    return its
 
 
 _HEAD = PatternFill("solid", fgColor="14305A")
@@ -217,7 +266,8 @@ def write_excel(res: Result, led, out: Path, draft: bool) -> Path:
     for n, x in enumerate(sorted(res.items, key=lambda i: (i.due or date.max)), 1):
         state = x.state(res.today)
         vals = [n, x.name, x.basis, wareki(x.due) if x.due else "[要確認：期限]", x.how,
-                wareki(x.submitted) if x.submitted else "", state, x.to, x.note]
+                (wareki(x.submitted) + ("（" + x.source + "）" if x.source else "")) if x.submitted else "",
+                state, x.to, x.note]
         for c, v in enumerate(vals, 1):
             cell = ws.cell(row=4 + n, column=c, value=v)
             cell.font, cell.border, cell.alignment = _F, _BOX, Alignment(wrap_text=True, vertical="top")
@@ -263,6 +313,7 @@ def run(project_dir: str | Path, draft: bool = True, today: date | None = None) 
         write_list(path, rows)
     notes: list[str] = []
     its = merge(std, rows, notes)
+    _start_from_minutes(project, its)
     for x in its:
         if x.submitted and x.due and x.submitted > x.due:
             notes.append(f"{x.name}：期限（{x.due.isoformat()}）より後に提出しています（{x.submitted.isoformat()}）")

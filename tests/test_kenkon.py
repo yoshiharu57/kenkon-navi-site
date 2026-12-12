@@ -818,6 +818,16 @@ def test_submittals(sample):
     assert dl["業務計画書の提出（契約締結後14日以内）"].done and "提出書類管理簿" in dl["業務計画書の提出（契約締結後14日以内）"].note
     assert dl["業務の着手（契約締結後15日以内・休日等を除く）"].day == date(2026, 6, 18)
     assert dl["テクリス登録（変更時）の提出"].day == date(2026, 12, 25)
+    # 着手の日は、記録がなければ打合せ記録簿の下書きの打合年月日から求める
+    assert its["業務の着手（着手時の打合せ）"].submitted is None
+    (p / "drafts" / "第1回打合せ記録簿.md").write_text(MINUTES.replace("令和8年6月3日", "令和８年６月１日"), encoding="utf-8")
+    (p / "drafts" / "第2回打合せ記録簿.md").write_text(MINUTES.replace("令和8年6月3日", "令和8年10月20日"), encoding="utf-8")
+    its = {x.name: x for x in submittals.run(p, today=date(2026, 6, 12)).items}
+    st = its["業務の着手（着手時の打合せ）"]
+    assert st.submitted == date(2026, 6, 1) and "第1回打合せ記録簿.md" in st.source
+    dl = {d.label: d for d in progress.deadlines(p, ledger.load(p), today=date(2026, 6, 12))}
+    assert dl["業務の着手（契約締結後15日以内・休日等を除く）"].done
+    assert submittals.wareki_day("令和元年5月1日") == date(2019, 5, 1) and submittals.wareki_day("令和8年2月30日") is None
     # 業務完了（成果品・業務完了報告書の提出日）を書くと、テクリス登録（完了時）はその日から数える（2/23 天皇誕生日を除く）
     rows = submittals.read_list(path)
     for r in rows:
