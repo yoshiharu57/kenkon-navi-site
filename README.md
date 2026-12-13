@@ -94,7 +94,7 @@ python -m kenkon conditions projects/<業務フォルダ>                  # 設
 python -m kenkon basis projects/<業務フォルダ>                        # 使用する技術基準の一覧（監督職員の承諾の記録。drafts/使用する技術基準.csv に記録）
 python -m kenkon thirdparty projects/<業務フォルダ>                  # 第三者被害のおそれと応急措置の記録（橋梁点検。drafts/第三者被害の記録.csv に記録。区分（案）IV の橋の報告の確認）
 python -m kenkon inquiries projects/<業務フォルダ>                   # 質疑応答の記録（質問・問合せと回答までの日数。ワンデーレスポンス。drafts/質疑応答.csv に記録）
-python -m kenkon loans projects/<業務フォルダ>                        # 貸与資料管理簿（受領から返却・消去まで。drafts/貸与資料管理簿.csv に記録）
+python -m kenkon loans projects/<業務フォルダ>                        # 貸与資料管理簿（受領から返却・消去まで、守秘義務の資料の複写・損傷の修復・着手後の貸与。第1113条・第1130条。drafts/貸与資料管理簿.csv に記録）
 python -m kenkon meetings projects/<業務フォルダ>                     # 打合せの協議・指示事項の処理一覧（drafts/協議事項一覧.csv に対応状況を書く）
 python -m kenkon status projects/<業務フォルダ>                       # 業務の進み具合（手順ごとの 済／要確認／未、次に使うボタン、期限）
 python -m kenkon review  projects/<業務フォルダ> [--stage 2] [--final] # 照査報告書（記入済みの照査チェックリストを集計、Word）

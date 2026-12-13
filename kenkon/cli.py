@@ -766,7 +766,7 @@ def main(argv=None):
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_thirdparty)
 
-    s = sub.add_parser("loans", help="貸与資料の管理簿（受領から返却・消去まで。共通仕様書 第1130条）を作る")
+    s = sub.add_parser("loans", help="貸与資料の管理簿（受領から返却・消去まで、着手後の貸与・損傷・守秘資料の複写。共通仕様書 第1113条・第1130条）を作る")
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_loans)

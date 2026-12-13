@@ -494,6 +494,30 @@ def test_loans(sample):
     assert step().status == progress.DONE
     dl = {d.label: d for d in progress.deadlines(p, ledger.load(p), today=date(2027, 2, 20))}
     assert dl["貸与資料の返却・消去（業務完了時）"].done
+    # 第1113条：着手後の受領（貸与時期の協議）、守秘義務の資料の複写、損傷の修復
+    a, b = loans.read_list(path)
+    b.received, b.returned, b.checker = "2026-07-10", "2027-02-25", "建設 太郎"
+    b.secret, b.copied, b.damage = "○", "あり（作業用に1部）", "表紙の破れ"
+    loans.write_list(path, [a, b])
+    res = loans.run(p, today=date(2027, 3, 1))
+    n = "\n".join(res.notes)
+    assert "既設道路台帳図: 業務着手（令和8年6月1日）から7日を過ぎて受領しています" in n and "第1113条第1項" in n
+    assert "既設道路台帳図: 守秘義務が求められる資料は複写してはならない（第1113条第4項）" in n
+    assert "既設道路台帳図: 貸与資料を損傷した場合は、受注者の責任と費用負担で修復する（第1113条第3項）" in n
+    assert "路線測量成果: 業務着手" not in n and "路線測量成果: 守秘" not in n
+    ws = load_workbook(res.path)["貸与資料管理簿"]
+    assert ws["I4"].value == "守秘義務" and ws["J6"].fill.fgColor.rgb.endswith("FDE2E2")
+    b.note, b.copied, b.damage = "貸与時期を第1回打合せで協議", "なし", "表紙の破れ（補修テープで修復し、監督職員に報告）"
+    loans.write_list(path, [a, b])
+    n = "\n".join(loans.run(p, today=date(2027, 3, 1)).notes)
+    assert "第1113条" not in n
+    # 前の版の管理簿（第1113条の列がない）には列を足す。書いた記録はそのまま
+    with path.open("w", encoding="utf-8-sig", newline="") as f:
+        f.write("資料名,受領日,形態,保管場所,返却等の日,返却等の方法,確認者,備考\n路線測量成果,2026-06-02,電子,社内サーバー,,,,前の版\n既設道路台帳図,2026-06-02,紙,,,,,\n")
+    res = loans.run(p, today=date(2027, 3, 1))
+    assert res.notes[0].startswith("管理簿に「守秘義務」「複写」「損傷・修復」の列を足しました")
+    assert loans._header(path) == list(loans.COLUMNS) and loans.read_list(path)[0].note == "前の版"
+    assert not loans.run(p, today=date(2027, 3, 1)).notes[0].startswith("管理簿に")
     # 貸与資料のない業務
     data["貸与資料"] = []
     (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
