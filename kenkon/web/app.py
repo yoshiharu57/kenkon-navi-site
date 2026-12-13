@@ -12,6 +12,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import tempfile
 import zipfile
 from pathlib import Path
@@ -22,7 +23,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, agenda, basis, conditions, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, agenda, references, basis, conditions, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -876,6 +877,130 @@ def standards_file(request: Request, path: str):
     if path not in allowed:
         raise NotAllowed("このファイルは配布していません")
     return FileResponse(hikari.ROOT / path, filename=Path(path).name)
+
+
+# ---- 参考報告書（過去の業務の報告書 PDF。業務の種類ごとに 1〜2 業務） ----
+
+def _ref_dir(kind: str, name: str) -> Path:
+    if kind not in references.KINDS:
+        raise NotAllowed("業務の種類が正しくありません")
+    if "/" in name or "\\" in name:
+        raise NotAllowed(f"名前に / や \\ は使えません: {name}")
+    name = _safe_name(name)
+    if name.startswith("_"):
+        raise NotAllowed(f"名前が使えません: {name}")
+    return references.root(store.projects_dir()) / kind / name
+
+
+@app.get("/references", response_class=HTMLResponse)
+def references_page(request: Request):
+    if not _user(request):
+        return _redirect("/login")
+    references.ensure_root(store.projects_dir())
+    return templates.TemplateResponse(request, "references.html", _ctx(
+        request, refs=references.summary(store.projects_dir()), kinds=references.KINDS))
+
+
+@app.post("/references/new")
+def references_new(request: Request, csrf: str = Form(""), kind: str = Form(...), name: str = Form(...)):
+    _check_csrf(request, csrf)
+    me = _admin(request)
+    d = _ref_dir(kind, name.strip())
+    if d.exists():
+        return _redirect("/references", f"{kind}／{d.name} はもうあります", "err")
+    d.mkdir(parents=True)
+    store.audit(me, "参考報告書の追加", detail=f"{kind}/{d.name}", ip=_ip(request))
+    return _redirect("/references", f"{kind}／{d.name} を作りました。PDF をアップロードしてください")
+
+
+@app.post("/references/upload")
+async def references_upload(request: Request, csrf: str = Form(""), kind: str = Form(...), name: str = Form(...),
+                            files: list[UploadFile] = File(...)):
+    _check_csrf(request, csrf)
+    me = _admin(request)
+    d = _ref_dir(kind, name)
+    if not d.is_dir():
+        raise NotAllowed("参考報告書が見つかりません")
+    saved = []
+    for up in files:
+        if not up.filename:
+            continue
+        fname = _safe_name(up.filename)
+        if not fname.lower().endswith(".pdf"):
+            raise NotAllowed(f"{fname}: PDF だけをアップロードできます")
+        dest = d / fname
+        tmp = d / f".upload-{secrets.token_hex(6)}"
+        size = 0
+        try:
+            with tmp.open("wb") as f:
+                while chunk := await up.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > MAX_UPLOAD:
+                        raise NotAllowed(f"{fname}: 1ファイル200MBまでです")
+                    f.write(chunk)
+            os.replace(tmp, dest)
+        finally:
+            tmp.unlink(missing_ok=True)
+        saved.append(fname)
+    store.audit(me, "参考報告書のアップロード", detail=f"{kind}/{d.name}: {', '.join(saved)}", ip=_ip(request))
+    return _redirect("/references", f"{len(saved)}件をアップロードしました。「読み込む」を押してください")
+
+
+@app.post("/references/delete")
+def references_delete(request: Request, csrf: str = Form(""), kind: str = Form(...), name: str = Form(...),
+                      file: str = Form("")):
+    _check_csrf(request, csrf)
+    me = _admin(request)
+    d = _ref_dir(kind, name)
+    if not d.is_dir():
+        raise NotAllowed("参考報告書が見つかりません")
+    if file:
+        target = d / _safe_name(file)
+        if not target.is_file() or not target.name.lower().endswith(".pdf"):
+            raise NotAllowed("ファイルが見つかりません")
+        target.unlink()
+        done = f"{kind}／{d.name} の {target.name} を削除しました"
+    else:
+        shutil.rmtree(d)
+        done = f"参考報告書 {kind}／{d.name} を削除しました"
+    store.audit(me, "参考報告書の削除", detail=f"{kind}/{d.name}" + (f": {file}" if file else ""), ip=_ip(request))
+    return _redirect("/references", done)
+
+
+@app.post("/references/run")
+def references_run(request: Request, csrf: str = Form(""), force: str = Form("")):
+    _check_csrf(request, csrf)
+    me = _admin(request)
+    res = references.prepare(store.projects_dir(), force=bool(force))
+    store.audit(me, "参考報告書の読み込み", detail=f"{len(res.refs)}業務", ip=_ip(request))
+    made = [f"{r.kind}／{r.name}" for r in res.refs if r.words_created]
+    msg = f"参考報告書 {len(res.refs)}業務を読み込みました（確認事項 {len(res.notes)}件）" + (
+        f"。写さない言葉の候補を作りました（{'、'.join(made)}）。見直してください" if made else "")
+    return _redirect("/references", msg, "warn" if res.notes else "ok")
+
+
+@app.get("/references/words", response_class=HTMLResponse)
+def references_words(request: Request, kind: str, name: str):
+    _admin(request)
+    d = _ref_dir(kind, name)
+    path = d / references.WORDS_NAME
+    if not d.is_dir():
+        raise NotAllowed("参考報告書が見つかりません")
+    text = path.read_text(encoding="utf-8-sig") if path.exists() else ""
+    return templates.TemplateResponse(request, "reference_words.html", _ctx(request, kind=kind, name=d.name, text=text))
+
+
+@app.post("/references/words")
+def references_words_save(request: Request, csrf: str = Form(""), kind: str = Form(...), name: str = Form(...),
+                          text: str = Form("")):
+    _check_csrf(request, csrf)
+    me = _admin(request)
+    d = _ref_dir(kind, name)
+    if not d.is_dir():
+        raise NotAllowed("参考報告書が見つかりません")
+    (d / references.WORDS_NAME).write_text(text.replace("\r\n", "\n").strip("\n") + "\n", encoding="utf-8-sig")
+    store.audit(me, "写さない言葉の編集", detail=f"{kind}/{d.name}", ip=_ip(request))
+    return _redirect("/references", f"{kind}／{d.name} の写さない言葉を保存しました")
 
 
 # ---- 管理者 ----

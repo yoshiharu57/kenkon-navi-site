@@ -400,3 +400,58 @@ def test_staff_page(web):
     r = taro.get("/staff.xlsx")
     assert r.status_code == 200 and r.content[:2] == b"PK"
     assert TestClient(app).get("/staff", follow_redirects=False).headers["location"] == "/login"
+
+
+def test_references_page(web):
+    import io
+    from pypdf import PdfWriter
+    from kenkon import references
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    page = taro.get("/references")
+    assert page.status_code == 200 and "参考報告書" in page.text and "/references/new" not in page.text
+    csrf = _csrf(taro, "/references")
+    assert taro.post("/references/new", data={"csrf": csrf, "kind": "設計", "name": "参考A"}).status_code == 403
+    admin = _login(app, "admin", "admin-password-1")
+    csrf = _csrf(admin, "/references")
+    r = admin.post("/references/new", data={"csrf": csrf, "kind": "設計", "name": "令和5年度 道路詳細設計（参考A）"}, follow_redirects=True)
+    assert "を作りました" in r.text
+    assert admin.post("/references/new", data={"csrf": csrf, "kind": "測量", "name": "x"}).status_code == 403
+    assert admin.post("/references/new", data={"csrf": csrf, "kind": "設計", "name": "../x"}).status_code == 403
+    assert admin.post("/references/new", data={"csrf": csrf, "kind": "設計", "name": "_text"}).status_code == 403
+    d = references.root(store.projects_dir()) / "設計" / "令和5年度 道路詳細設計（参考A）"
+    assert d.is_dir()
+    buf = io.BytesIO()
+    w = PdfWriter()
+    w.add_blank_page(width=595, height=842)
+    w.write(buf)
+    name = "令和5年度 道路詳細設計（参考A）"
+    r = admin.post("/references/upload", data={"csrf": csrf, "kind": "設計", "name": name},
+                   files=[("files", ("報告書.pdf", buf.getvalue(), "application/pdf"))], follow_redirects=True)
+    assert "1件をアップロードしました" in r.text and "まだ読み込んでいません" in r.text
+    r = admin.post("/references/upload", data={"csrf": csrf, "kind": "設計", "name": name},
+                   files=[("files", ("報告書.docx", b"x", "application/octet-stream"))])
+    assert r.status_code == 403
+    r = admin.post("/references/run", data={"csrf": csrf}, follow_redirects=True)
+    assert "参考報告書 1業務を読み込みました（確認事項 1件）" in r.text and "まだ読み込んでいません" not in r.text
+    assert (d / references.INDEX_NAME).exists() and "_text/報告書.txt" in r.text
+    # 写さない言葉の編集（スキャンした PDF なので候補はない。管理者が書く）
+    assert "写さない言葉を見直す" not in r.text
+    (d / references.WORDS_NAME).write_text("# 説明\n", encoding="utf-8-sig")
+    assert taro.get("/references/words", params={"kind": "設計", "name": name}).status_code == 403
+    form = admin.get("/references/words", params={"kind": "設計", "name": name})
+    assert form.status_code == 200 and "# 説明" in form.text
+    r = admin.post("/references/words", data={"csrf": csrf, "kind": "設計", "name": name, "text": "# 説明\r\n架空川大橋\r\n"},
+                   follow_redirects=True)
+    assert "写さない言葉を保存しました" in r.text and "写さない言葉 1" in r.text
+    assert references.read_words(d / references.WORDS_NAME) == ["架空川大橋"]
+    # 削除（PDF・参考報告書）
+    r = admin.post("/references/delete", data={"csrf": csrf, "kind": "設計", "name": name, "file": "報告書.pdf"}, follow_redirects=True)
+    assert "報告書.pdf を削除しました" in r.text and not (d / "報告書.pdf").exists()
+    assert admin.post("/references/delete", data={"csrf": csrf, "kind": "設計", "name": name, "file": "目次.md"}).status_code == 403
+    r = admin.post("/references/delete", data={"csrf": csrf, "kind": "設計", "name": name}, follow_redirects=True)
+    assert "を削除しました" in r.text and not d.exists()
+    # 業務一覧には出ない
+    assert "_参考報告書" not in taro.get("/").text
+    acts = [a["操作"] for a in store.read_audit(20)]
+    assert "参考報告書の読み込み" in acts and "写さない言葉の編集" in acts and "参考報告書の削除" in acts

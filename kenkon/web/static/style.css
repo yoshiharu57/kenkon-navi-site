@@ -62,3 +62,4 @@ pre.code { font-family: "BIZ UDGothic", "MS Gothic", monospace; font-size: 14px;
 .nowrap { white-space: nowrap; }
 .summary .tag { margin-right: 4px; }
 details.na summary { font-weight: normal; color: #555; font-size: 0.9em; }
+button.small { padding: 2px 8px; font-size: 12px; }

@@ -288,6 +288,24 @@ def main() -> int:
         r = c.get("/staff/roster")
         assert r.status_code == 200 and "氏名,資格" in r.text, "技術者名簿の編集画面が出ません"
         print("- 技術者の配置（画面・Excel・名簿）: OK")
+        # 参考報告書：追加・PDF のアップロード・読み込み・削除（試験用の名前で作って最後に消す）
+        from pypdf import PdfWriter
+        buf = io.BytesIO()
+        w = PdfWriter()
+        w.add_blank_page(width=595, height=842)
+        w.write(buf)
+        name = "通し確認用（削除してよい）"
+        t = csrf(c, "/references")
+        r = c.post("/references/new", data={"csrf": t, "kind": "設計", "name": name}, follow_redirects=True)
+        assert "を作りました" in r.text or "もうあります" in r.text, message(r)
+        r = c.post("/references/upload", data={"csrf": t, "kind": "設計", "name": name},
+                   files=[("files", ("試験.pdf", buf.getvalue(), "application/pdf"))], follow_redirects=True)
+        assert "1件をアップロードしました" in r.text, message(r)
+        r = c.post("/references/run", data={"csrf": t}, follow_redirects=True)
+        assert "業務を読み込みました" in r.text and "_text/試験.txt" in r.text, message(r)
+        r = c.post("/references/delete", data={"csrf": t, "kind": "設計", "name": name}, follow_redirects=True)
+        assert "を削除しました" in r.text, message(r)
+        print("- 参考報告書（追加・アップロード・読み込み・削除）: OK")
         download(c, d, "output/貸与資料管理簿.xlsx")
         with zipfile.ZipFile(io.BytesIO(download(c, d, "output/報告書.docx"))) as z:
             body = z.read("word/document.xml").decode("utf-8")

@@ -10,6 +10,7 @@ tools: Read, Write, Edit, Glob, Grep, Bash
 - `standards/tochigi/common-spec.md`（記載事項）、業種別の要点（`standards/design/` など）
 - 業務フォルダの `CLAUDE.md`、`ledger.json`、`input/_text/`（特記仕様書）
 - 過去の業務計画書の文例があれば `standards/company/文例/`
+- 参考報告書（過去の業務の業務計画書・報告書）があれば `projects/_参考報告書/<業務区分>/*/目次.md` から近い章を選んで読む。使い方と写さないもの（数値・業務名・地名・氏名・条件など）は `standards/company/参考報告書の使い方.md` に従う
 
 ## 手順
 1. `ledger.json` を読み、エラーがあれば先に ledger-extractor で直すよう報告して止まる。

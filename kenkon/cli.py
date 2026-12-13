@@ -86,6 +86,23 @@ def cmd_deadlines(a):
     print(f"出力しました: {x}、{c}（予定表に取り込める）")
 
 
+def cmd_references(a):
+    from . import references
+    root = Path(a.root)
+    if not root.is_dir():
+        sys.exit(f"フォルダがありません: {root}")
+    res = references.prepare(root, force=a.force)
+    print(f"参考報告書の置き場所: {res.root}")
+    if not res.refs:
+        print("  参考報告書がまだありません。種類のフォルダ（" + "・".join(references.KINDS) + "）の中に業務ごとのフォルダを作り、PDF を入れてください")
+    for r in res.refs:
+        chs = sum(len(d.chapters) for d in r.docs)
+        print(f"  {r.kind}／{r.name}：PDF {len(r.docs)}件、章 {chs}、写さない言葉 {len(r.words)}"
+              + ("（候補を作りました。技術者が見直してください）" if r.words_created else ""))
+    for n in res.notes:
+        print(f"  確認: {n}")
+
+
 def cmd_staff(a):
     root = Path(a.root)
     if not root.is_dir():
@@ -571,6 +588,11 @@ def main(argv=None):
     s.add_argument("--days", type=int, default=agenda.DAYS, help=f"今日から何日先までの期限を載せるか（既定: {agenda.DAYS}）")
     s.add_argument("--out", help="出力先のフォルダ（既定: --root と同じ）")
     s.set_defaults(func=cmd_deadlines)
+
+    s = sub.add_parser("references", help="参考報告書（過去の業務の報告書 PDF）から章ごとの文字と目次・写さない言葉を作る")
+    s.add_argument("--root", default="projects", help="業務フォルダの置き場所（既定: projects。参考報告書は その中の _参考報告書/ に置く）")
+    s.add_argument("--force", action="store_true", help="文字を取り出し直す（PDF を差し替えたときは自動で取り出し直す）")
+    s.set_defaults(func=cmd_references)
 
     s = sub.add_parser("staff", help="技術者の配置（業務ごとの体制）と資格の有効期限の一覧を作る（共通仕様書 第1107条〜第1109条）")
     s.add_argument("--root", default="projects", help="業務フォルダの置き場所（既定: projects。技術者名簿.csv もここに置く）")

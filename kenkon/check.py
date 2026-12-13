@@ -118,6 +118,11 @@ def run(project_dir: str | Path) -> tuple[Path, list[ledger_mod.Issue], list[Fin
         documents.append((rel, text))
         findings += check_text(rel, text, led, terms)
 
+    from . import references
+    for x in references.leftovers(project, led, documents):  # 参考報告書の業務名・地名・氏名などの写し残し
+        findings.append(Finding(x.file, x.line, "参考報告書の言葉",
+                                f"参考報告書（{x.ref}）の「{x.word}」が残っています。今回の業務の台帳・資料から書いてください"))
+
     out = project / "output" / "照査チェック結果.md"
     out.parent.mkdir(parents=True, exist_ok=True)
     lines = [

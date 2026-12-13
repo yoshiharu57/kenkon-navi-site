@@ -83,6 +83,7 @@ python -m kenkon subcontract projects/<業務フォルダ>                  # �
 python -m kenkon liaison projects/<業務フォルダ>                      # 関係官公庁・地元関係者との協議記録（監督職員への報告・承諾。第1114条・第1115条。記録は drafts/関係者との協議.csv）
 python -m kenkon incidents projects/<業務フォルダ>                    # 事故・臨機の措置・一時中止・不当介入の記録と屋外作業の安全確認表（第1124条・第1132条・第1133条・第1137条。記録は drafts/事故・中止等の記録.csv）
 python -m kenkon privacy projects/<業務フォルダ>                      # 個人情報の管理台帳（資料の複製・承諾・返却等、従事者への周知。第1131条。記録は drafts/個人情報管理台帳.csv・個人情報_周知.csv）
+python -m kenkon references [--force]                                 # 参考報告書（過去の業務の報告書 PDF。projects/_参考報告書/<種類>/<業務>/）を章ごとの文字・目次・写さない言葉にする
 python -m kenkon staff [--days 90]                                    # 技術者の配置（業務ごとの体制）と資格の有効期限。会社の技術者名簿は projects/技術者名簿.csv
 python -m kenkon deadlines [--days 30]                               # すべての業務の期限の一覧（過ぎたもの・近いもの）。期限一覧.xlsx と予定表に取り込める 期限一覧.ics も出す
 python -m kenkon planchange projects/<業務フォルダ>                   # 提出した業務計画書から業務台帳が変わった項目（変更業務計画書。drafts/変更業務計画書.csv に提出・判断を記録）
@@ -112,7 +113,7 @@ python -m kenkon env samples/env
 ```
 CLAUDE.md                 会社全体のルール（レベル1）
 standards/
-  company/                会社名、用語統一表（terms.csv）、文例集
+  company/                会社名、用語統一表（terms.csv）、文例集、参考報告書の使い方
   tochigi/                栃木県 業務委託共通仕様書の要点（レベル2）
   design/ bridge/ environment/   業種別の要点（レベル3）
 .claude/agents/           専門AI担当（8名）
@@ -121,7 +122,7 @@ templates/project/        業務フォルダのひな形
 kenkon/                   ツール本体（Python）
 samples/                  架空の業務サンプル
 tests/                    テスト（python -m pytest）
-projects/                 実際の業務フォルダ（Gitの管理対象外）
+projects/                 実際の業務フォルダ（Gitの管理対象外）。_参考報告書/ に過去の業務の報告書 PDF
 ```
 
 ## 今後の予定

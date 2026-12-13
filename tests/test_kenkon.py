@@ -1799,6 +1799,111 @@ def test_incidents(sample):
     assert row.basis.endswith("第1137条") and "通報" in row.detail
 
 
+
+REF_TEXT = """===== 報告書.pdf p.1 =====
+令和5年度 県道架空線 道路詳細設計業務委託
+報告書
+栃木県架空土木事務所
+===== 報告書.pdf p.2 =====
+目 次
+第1章 業務概要 ………… 1
+第2章 設計条件 ………… 5
+===== 報告書.pdf p.3 =====
+第1章 業務概要
+本業務は一級河川架空川に架かる架空川大橋の詳細設計である。架空川大橋は架空市にある。
+管理技術者 架空 一郎
+===== 報告書.pdf p.4 =====
+1. 位置
+架空川大橋は栃木県架空市にあり、道路橋である。点検対象橋。
+===== 報告書.pdf p.5 =====
+第2章 設計条件
+2.1 道路規格
+第3種第3級
+===== 報告書.pdf p.6 =====
+===== 報告書.pdf p.7 =====
+第三章 比較検討
+"""
+
+
+def test_references(sample, monkeypatch):
+    import os
+    from kenkon import check, pdftext, references
+    p = sample("design")
+    projects = p.parent
+    res = references.prepare(projects)
+    assert not res.refs and (projects / references.ROOT_NAME / "設計").is_dir()
+    assert (projects / references.ROOT_NAME / references.README_NAME).exists()
+    assert check.run(p)[2] == check.run(p)[2]  # 参考報告書がなくても動く
+    d = projects / references.ROOT_NAME / "設計" / "参考A"
+    d.mkdir()
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    calls = []
+
+    def fake(path):
+        calls.append(path)
+        return REF_TEXT, [6]
+    monkeypatch.setattr(pdftext, "extract", fake)
+    res = references.prepare(projects)
+    (ref,) = res.refs
+    assert ref.kind == "設計" and ref.words_created
+    doc = ref.docs[0]
+    assert [(c.no, c.title, c.first_page, c.last_page) for c in doc.chapters] == [
+        (1, "業務概要", 3, 4), (2, "設計条件", 5, 5), (3, "比較検討", 7, 7)]
+    ch1 = (d / doc.chapters[0].file).read_text(encoding="utf-8")
+    assert ch1.startswith("===== p.3 =====\n第1章 業務概要") and "===== p.4 =====" in ch1 and "第2章" not in ch1
+    idx = (d / references.INDEX_NAME).read_text(encoding="utf-8")
+    assert "| 第2章 | 設計条件 | p.5 | _text/報告書_第2章.txt |" in idx and "文字が取れないページ：p.6" in idx
+    assert "令和5年度県道架空線道路詳細設計業務委託" in ref.words and "架空川大橋" in ref.words
+    assert "架空土木事務所" in ref.words and "架空 一郎" in ref.words and "架空市" in ref.words
+    assert "道路橋" not in ref.words and "点検対象橋" not in ref.words and "報告書" not in ref.words
+    assert any("文字が取れないページがあります（p.6" in n for n in res.notes)
+    # 2回目は PDF が新しくなければ取り出し直さない。写さない言葉は技術者の編集を残す
+    words = d / references.WORDS_NAME
+    words.write_text("# 説明\n架空川大橋\n架空 一郎\n架空市\n", encoding="utf-8-sig")
+    res = references.prepare(projects)
+    assert len(calls) == 1 and not res.refs[0].words_created and res.refs[0].words == ["架空川大橋", "架空 一郎", "架空市"]
+    os.utime(d / "報告書.pdf", (2e9, 2e9))
+    references.prepare(projects)
+    assert len(calls) == 2
+    # 整合チェック：下書きに残った言葉を知らせる（いまの業務の台帳・資料にある言葉は除く）
+    (p / "drafts").mkdir(exist_ok=True)
+    (p / "drafts" / "報告書_第1章_業務概要.md").write_text("# 第1章 業務概要\n\n本業務は架空川大橋の設計である。\n管理技術者は架空一郎とする（空白の有無は問わない）。\n", encoding="utf-8")
+    led = ledger.load(p)
+    led.data["業務名"] = str(led.data.get("業務名")) + "（架空市）"
+    (p / "ledger.json").write_text(json.dumps(led.data, ensure_ascii=False), encoding="utf-8")
+    out, _, findings = check.run(p)
+    hits = [f for f in findings if f.kind == "参考報告書の言葉"]
+    assert [(f.line, f.message.split("」")[0]) for f in hits] == [(3, "参考報告書（設計/参考A）の「架空川大橋"), (4, "参考報告書（設計/参考A）の「架空 一郎")]
+    assert "参考報告書の言葉" in out.read_text(encoding="utf-8")
+    # スキャンした PDF・読めない PDF・PDF のない参考報告書
+    monkeypatch.setattr(pdftext, "extract", lambda path: ("===== b.pdf p.1 =====\n\n===== b.pdf p.2 =====\n", [1, 2]))
+    e = projects / references.ROOT_NAME / "橋梁点検" / "参考B"
+    e.mkdir()
+    (e / "b.pdf").write_bytes(b"x")
+    (projects / references.ROOT_NAME / "環境調査" / "参考C").mkdir()
+    res = references.prepare(projects)
+    n = "\n".join(res.notes)
+    assert "橋梁点検/参考B/b.pdf：文字が取れません（スキャンした画像の PDF）" in n and "環境調査/参考C：PDF がありません" in n
+    assert not (e / references.WORDS_NAME).exists()
+
+    def broken(path):
+        raise ValueError("bad")
+    monkeypatch.setattr(pdftext, "extract", broken)
+    res = references.prepare(projects, force=True)
+    assert any("読めませんでした（ValueError）" in x for x in res.notes)
+    s = {(x["kind"], x["name"]): x for x in references.summary(projects)}
+    assert s[("設計", "参考A")]["pdfs"] == ["報告書.pdf"] and s[("設計", "参考A")]["words"] == 3
+
+
+def test_reference_numbered_headings():
+    from kenkon import references
+    text = ("===== a.pdf p.1 =====\n点検業務報告書\n===== a.pdf p.2 =====\n1. 業務概要\n本業務は…\n"
+            "===== a.pdf p.3 =====\n2. 点検結果\n表 1. 橋長 25 m\n3. 所見\n")
+    chs, bodies = references.chapters(text)
+    assert [(c.no, c.title, c.first_page) for c in chs] == [(1, "業務概要", 2), (2, "点検結果", 3), (3, "所見", 3)]
+    assert references._num("十二") == 12 and references._num("２") == 2 and references._num("十") == 10
+
+
 def test_privacy(sample):
     import csv
     from kenkon import completion, privacy, progress
