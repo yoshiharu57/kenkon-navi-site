@@ -325,3 +325,35 @@ def test_hikari_tokens_in_docx_and_check(tmp_path):
     assert hikari.fill_tokens("〔業務名〕", d) == "テスト業務委託"
     # 1文字の値は伏せ字にしない（誤置換を防ぐ）
     assert hikari.mask("県の業務", {"発注者": "県"}) == "県の業務"
+
+
+def test_deadlines_page(web):
+    from datetime import date, timedelta
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-009", "name": "期限テスト線設計", "kind": "設計"})
+    folder = "R8-009_期限テスト線設計"
+    end = date.today() + timedelta(days=10)
+    p = store.projects_dir() / folder / "ledger.json"
+    d = json.loads(p.read_text(encoding="utf-8"))
+    d["履行期間"] = {"着手": (date.today() - timedelta(days=100)).isoformat(), "完了": end.isoformat()}
+    p.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    page = taro.get("/deadlines")
+    assert page.status_code == 200 and "期限テスト線設計" in page.text and "履行期限（成果品の納入）" in page.text
+    assert "あと10日" in page.text
+    assert "履行期限（成果品の納入）" not in taro.get("/deadlines", params={"days": 7}).text
+    # 担当者でない人には出ない
+    hanako = _login(app, "hanako", "hanako-password-1")
+    assert "期限テスト線設計" not in hanako.get("/deadlines").text
+    # Excel と予定表（.ics）
+    r = taro.get("/deadlines.xlsx")
+    assert r.status_code == 200 and r.content[:2] == b"PK"
+    import io
+    ws = load_workbook(io.BytesIO(r.content))["期限一覧"]
+    assert any(c.value == "履行期限（成果品の納入）" for c in ws["F"])
+    r = taro.get("/deadlines.ics")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/calendar")
+    text = r.content.decode("utf-8")
+    assert text.startswith("BEGIN:VCALENDAR\r\n") and f"DTSTART;VALUE=DATE:{end.strftime('%Y%m%d')}" in text
+    assert TestClient(app).get("/deadlines", follow_redirects=False).headers["location"] == "/login"

@@ -1537,3 +1537,29 @@ def test_completion(sample):
     res = completion.run(p, today=today)
     assert {r.name: r for r in res.rows}["成果品の構成と内容"].state == completion.ACTION
     assert any(n.startswith("成果品：報告書：output/報告書.md: 「下書き」") for n in res.notes)
+
+
+def test_agenda(sample, tmp_path):
+    from kenkon import agenda
+    design = sample("design")
+    root = design.parent
+    res = agenda.collect(agenda.project_dirs(root), today=date(2027, 2, 10), days=30)
+    labels = [(r.number, r.deadline.label, r.deadline.text) for r in res.rows]
+    assert all(not r.deadline.done for r in res.rows)
+    assert [r.deadline.day for r in res.rows] == sorted(r.deadline.day for r in res.rows)
+    end = [x for x in labels if x[1] == "履行期限（成果品の納入）"]
+    assert end and end[0][2] == "あと16日"  # 2027-02-26 まで
+    assert len(res.overdue) == sum(1 for r in res.rows if r.deadline.left < 0)
+    # 7日以内にすると履行期限は載らない（過ぎたものは残る）
+    short = agenda.collect(agenda.project_dirs(root), today=date(2027, 2, 10), days=7)
+    assert not any(r.deadline.label == "履行期限（成果品の納入）" for r in short.rows)
+    assert len(short.overdue) == len(res.overdue)
+
+    x = agenda.write_excel(res, tmp_path / "out" / agenda.XLSX_NAME)
+    assert x.exists()
+    text = agenda.ics_text(res)
+    assert text.count("BEGIN:VEVENT") == len(res.rows) and "DTSTART;VALUE=DATE:20270226" in text
+    assert all(len(line.encode("utf-8")) <= 75 for line in text.split("\r\n"))
+    uids = [line for line in text.split("\r\n") if line.startswith("UID:")]
+    assert uids == [line for line in agenda.ics_text(res).split("\r\n") if line.startswith("UID:")]  # 毎回同じ
+    assert agenda._esc("a,b;c\nd") == r"a\,b\;c\nd"

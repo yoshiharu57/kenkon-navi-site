@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import bridge, changes, check, completion, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import agenda, bridge, changes, check, completion, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -62,6 +62,23 @@ def cmd_status(a):
         print("期限")
         for d in dl:
             print(f"  {d.day.isoformat()}　{d.label}：{d.text}" + (f"（{d.note}）" if d.note else ""))
+
+
+def cmd_deadlines(a):
+    root = Path(a.root)
+    if not root.is_dir():
+        sys.exit(f"フォルダがありません: {root}")
+    res = agenda.collect(agenda.project_dirs(root), days=a.days)
+    out = Path(a.out) if a.out else root
+    x = agenda.write_excel(res, out / agenda.XLSX_NAME)
+    c = agenda.write_ics(res, out / agenda.ICS_NAME)
+    print(f"期限の一覧（過ぎたもの {len(res.overdue)}件、{a.days}日以内 {len(res.rows) - len(res.overdue)}件）")
+    for r in res.rows:
+        d = r.deadline
+        print(f"  {d.day.isoformat()}　{d.text}　[{r.number}] {r.name}：{d.label}")
+    for name in res.skipped:
+        print(f"  確認: {name} の業務台帳を読めません")
+    print(f"出力しました: {x}、{c}（予定表に取り込める）")
 
 
 def cmd_docx(a):
@@ -363,6 +380,12 @@ def main(argv=None):
     s = sub.add_parser("status", help="業務の進み具合（手順ごとの 済／要確認／未）を表示する")
     s.add_argument("project")
     s.set_defaults(func=cmd_status)
+
+    s = sub.add_parser("deadlines", help="すべての業務の期限の一覧（過ぎたもの・近いもの）を表示し、Excel とカレンダーに出す")
+    s.add_argument("--root", default="projects", help="業務フォルダの置き場所（既定: projects）")
+    s.add_argument("--days", type=int, default=agenda.DAYS, help=f"今日から何日先までの期限を載せるか（既定: {agenda.DAYS}）")
+    s.add_argument("--out", help="出力先のフォルダ（既定: --root と同じ）")
+    s.set_defaults(func=cmd_deadlines)
 
     s = sub.add_parser("docx", help="Markdownの下書きをWordにする")
     s.add_argument("project")

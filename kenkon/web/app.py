@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, bridge, changes, check, completion, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, agenda, bridge, changes, check, completion, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -249,6 +249,44 @@ def index(request: Request):
     return templates.TemplateResponse(request, "index.html", _ctx(
         request, projects=rows, kinds=ledger.BUSINESS_TYPES, soon=progress.SOON_DAYS,
         all_users=[(u, v.get("表示名", u)) for u, v in users.items() if v.get("有効", True)]))
+
+
+# ---- 期限の一覧（業務をまたいで） ----
+
+def _agenda(request: Request, days: int) -> agenda.Result | None:
+    username = _user(request)
+    if not username:
+        return None
+    dirs = [p for p in agenda.project_dirs(store.projects_dir()) if store.can_access(username, p)]
+    return agenda.collect(dirs, days=max(0, min(days, 366)))
+
+
+@app.get("/deadlines", response_class=HTMLResponse)
+def deadlines_page(request: Request, days: int = agenda.DAYS):
+    res = _agenda(request, days)
+    if res is None:
+        return _redirect("/login")
+    return templates.TemplateResponse(request, "deadlines.html", _ctx(request, res=res, choices=(7, 14, 30, 60, 90)))
+
+
+@app.get("/deadlines.xlsx")
+def deadlines_xlsx(request: Request, days: int = agenda.DAYS):
+    res = _agenda(request, days)
+    if res is None:
+        return _redirect("/login")
+    with tempfile.TemporaryDirectory() as tmp:
+        data = agenda.write_excel(res, Path(tmp) / agenda.XLSX_NAME).read_bytes()
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(agenda.XLSX_NAME)}"})
+
+
+@app.get("/deadlines.ics")
+def deadlines_ics(request: Request, days: int = agenda.DAYS):
+    res = _agenda(request, days)
+    if res is None:
+        return _redirect("/login")
+    return Response(agenda.ics_text(res).encode("utf-8"), media_type="text/calendar; charset=utf-8",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(agenda.ICS_NAME)}"})
 
 
 @app.post("/projects")

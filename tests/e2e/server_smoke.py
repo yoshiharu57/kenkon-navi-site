@@ -206,6 +206,14 @@ def main() -> int:
         # 完了検査の準備表：成果品と管理状況の記録がそろっているかの一覧
         assert "完了検査準備表.xlsx を作成しました" in run(c, d, "completion")
         download(c, d, "output/完了検査準備表.xlsx")
+        # 期限の一覧（業務をまたいで）：画面・Excel・予定表（.ics）
+        r = c.get("/deadlines", params={"days": 400})
+        assert r.status_code == 200 and "期限の一覧" in r.text and "履行期限（成果品の納入）" in r.text, "期限の一覧が出ません"
+        r = c.get("/deadlines.xlsx")
+        assert r.status_code == 200 and r.content[:2] == b"PK", "期限一覧.xlsx を取得できません"
+        r = c.get("/deadlines.ics")
+        assert r.status_code == 200 and r.content.startswith(b"BEGIN:VCALENDAR"), "期限一覧.ics を取得できません"
+        print("- 期限の一覧（画面・Excel・ics）: OK")
         download(c, d, "output/貸与資料管理簿.xlsx")
         with zipfile.ZipFile(io.BytesIO(download(c, d, "output/報告書.docx"))) as z:
             body = z.read("word/document.xml").decode("utf-8")

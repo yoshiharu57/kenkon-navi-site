@@ -76,6 +76,7 @@ python -m kenkon extension projects/<業務フォルダ>                    # �
 python -m kenkon sitework projects/<業務フォルダ>                     # 現地作業の管理表（休日等・夜間作業の届出、身分証明書の返却期限。drafts/現地作業.csv・身分証明書.csv に記録）
 python -m kenkon submittals projects/<業務フォルダ>                   # 提出書類の管理簿（業務計画書・着手・テクリス登録・成果品の期限を計算。提出日は drafts/提出書類管理簿.csv に記録）
 python -m kenkon completion projects/<業務フォルダ>                   # 完了検査の準備表（成果品と管理状況の記録がそろっているか。第1117条・第1119条）
+python -m kenkon deadlines [--days 30]                               # すべての業務の期限の一覧（過ぎたもの・近いもの）。期限一覧.xlsx と予定表に取り込める 期限一覧.ics も出す
 python -m kenkon loans projects/<業務フォルダ>                        # 貸与資料管理簿（受領から返却・消去まで。drafts/貸与資料管理簿.csv に記録）
 python -m kenkon meetings projects/<業務フォルダ>                     # 打合せの協議・指示事項の処理一覧（drafts/協議事項一覧.csv に対応状況を書く）
 python -m kenkon status projects/<業務フォルダ>                       # 業務の進み具合（手順ごとの 済／要確認／未、次に使うボタン、期限）
