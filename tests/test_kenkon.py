@@ -2460,6 +2460,29 @@ def test_conditions(sample):
     # 概略設計・予備設計の業務では生産性向上の提案が要る
     led = ledger.load(p)
     assert conditions.is_rough({"業務名": "○○線道路予備設計業務委託"}) and not conditions.is_rough(led.data)
+    # 第1209条第2項・第3項：現地踏査・資料収集の調査対象項目と、貸与資料との相違
+    assert not any("調査対象項目（現地踏査・資料収集）」の行がありません" in x for x in res.notes)
+    (p / "drafts" / "現地踏査報告書.md").write_text("# 現地踏査報告書\n", encoding="utf-8")
+    res = conditions.run(p, today=date(2026, 8, 1))
+    assert any("drafts/現地踏査報告書.md）がありますが、区分「調査対象項目（現地踏査・資料収集）」の行がありません" in x and "第2項）" in x
+               for x in res.notes)
+    items = conditions.read_list(p / "drafts" / conditions.LIST_NAME) + [
+        C(conditions.SURVEY, "既設擁壁の変状", "起点側の擁壁の高さ・変状", "貸与資料 擁壁台帳 p.3"),
+        C(conditions.SURVEY, "埋設物", "上下水道の位置", "設計図書 平面図", "", "2026-07-01", "2026-07-03", "第1回打合せ記録簿"),
+        C(conditions.DIFF, "擁壁の延長", "台帳 L=20 m、現地 L=24 m"),
+        C(conditions.DIFF, "水路の位置", "", "貸与資料 平面図 p.2 と現地で位置が違う", "", "", "2026-07-20", "第2回打合せ記録簿"),
+    ]
+    conditions.write_list(p / "drafts" / conditions.LIST_NAME, items)
+    res = conditions.run(p, today=date(2026, 8, 1))
+    by = {x.item: x for x in res.items}
+    assert by["埋設物"].state() == "承諾済み" and by["水路の位置"].state() == "協議済み"
+    assert by["擁壁の延長"].state() == "承諾の記録なし" and by["擁壁の延長"].open
+    n = "\n".join(res.notes)
+    assert "調査対象項目（現地踏査・資料収集）」の行がありません" not in n
+    assert "「既設擁壁の変状」: 現地踏査・資料収集の前に、調査対象項目・資料収集対象項目について監督職員の承諾を得て" in n
+    assert "第1209条第2項）" in n and "「擁壁の延長」: 相違の内容（貸与資料の名前とページ" in n
+    assert "「擁壁の延長」: 貸与資料と相違する事項は、調査対象項目・資料収集対象項目を監督職員と協議し" in n and "第1209条第3項）" in n
+    assert "水路の位置」: 貸与資料と相違" not in n
 
 
 def test_infosec(sample):

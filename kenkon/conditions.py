@@ -3,6 +3,9 @@
 栃木県 業務委託共通仕様書（令和2年度版）第1209条（設計業務の条件。原本 p.3-1-25〜26）：
 - 第1項：業務の着手にあたり、貸与資料・技術基準等・設計図書を基に設計条件を設定し、監督職員の承諾を得る。
   これらの図書等に示されていない設計条件を設定する必要がある場合は、事前に監督職員の指示または承諾を受ける。
+- 第2項：現地踏査・資料収集を実施する場合は、貸与資料等・設計図書に示す設計事項と照合して、現地踏査による
+  調査対象項目・資料収集対象項目を整理し、監督職員の承諾を得る。
+- 第3項：第2項で貸与資料と相違する事項が生じた場合は、調査対象項目・資料収集対象項目を監督職員と協議する。
 - 第4項：設計図書・技術基準等に示された以外の解析方法等を用いる場合は、理論・公式等について理由を付して承諾を得る。
 - 第5項：特許工法等特殊な工法を使用する場合は、監督職員の承諾を得る。
 - 第9項：建設副産物の検討成果として、リサイクル計画書を作成する。
@@ -34,8 +37,11 @@ COLUMNS = ("区分", "項目", "設定値", "根拠", "図書等に", "承諾の
 BASIS = "栃木県 業務委託共通仕様書（令和2年度版）第1209条"
 CONDITION, METHOD, SPECIAL, PROGRAM, NEWTECH, OTHER = ("設計条件", "解析方法（基準外）", "特殊な工法（特許工法等）",
                                                          "計算プログラム", "新技術・新工法", "その他")
+SURVEY, DIFF = "調査対象項目（現地踏査・資料収集）", "貸与資料との相違"
 KINDS = {
     CONDITION: "第1項：設計条件を設定し、監督職員の承諾を得る",
+    SURVEY: "第2項：貸与資料等・設計図書の設計事項と照合して整理し、監督職員の承諾を得る",
+    DIFF: "第3項：調査対象項目・資料収集対象項目を監督職員と協議する",
     METHOD: "第4項：理論・公式等について理由を付して承諾を得る",
     SPECIAL: "第5項：監督職員の承諾を得る",
     PROGRAM: "第10項：プログラムと使用機種について、必要に応じて事前に協議する",
@@ -74,7 +80,7 @@ class Condition:
 
     def state(self) -> str:
         if self.approved:
-            return "承諾済み" if self.kind not in (PROGRAM, NEWTECH) else "協議済み"
+            return "承諾済み" if self.kind not in (PROGRAM, NEWTECH, DIFF) else "協議済み"
         if self.kind in (PROGRAM, NEWTECH) and self.record == NOT_NEEDED:
             return "協議不要（技術者の判断）"
         return "申請中" if self.applied else "承諾の記録なし"
@@ -160,8 +166,10 @@ def check(items: list[Condition]) -> list[str]:
         if x.approved and not x.record:
             notes.append(f"{where}: 承諾の記録（打合せ記録簿の回、承諾書など）が空欄です")
         if not x.basis:
-            what = "理由（使用する理論・公式と、基準に示された方法によらない理由）" if x.kind == METHOD else \
-                "根拠（特記仕様書・貸与資料・技術基準の名前とページや条項）"
+            what = {METHOD: "理由（使用する理論・公式と、基準に示された方法によらない理由）",
+                    SURVEY: "照合した設計事項（貸与資料・設計図書の名前とページ）",
+                    DIFF: "相違の内容（貸与資料の名前とページと、現地踏査・資料収集で分かったこと）"}.get(
+                x.kind, "根拠（特記仕様書・貸与資料・技術基準の名前とページや条項）")
             notes.append(f"{where}: {what}が空欄です")
         if x.kind == CONDITION:
             if x.shown not in (SHOWN, NOT_SHOWN):
@@ -170,7 +178,9 @@ def check(items: list[Condition]) -> list[str]:
                 notes.append(f"{where}: 図書等に示されていない設計条件です。設定する前に監督職員の指示または承諾を受ける（{BASIS}第1項）")
         if x.open and not (x.kind == CONDITION and x.shown == NOT_SHOWN):
             need = {PROGRAM: "必要なら事前に協議し協議日を書く（協議が要らないと判断したら承諾の記録に「不要」）",
-                    NEWTECH: "監督職員と協議して採用する工法等を決め、協議日を書く（協議が要らないと判断したら承諾の記録に「不要」）"}
+                    NEWTECH: "監督職員と協議して採用する工法等を決め、協議日を書く（協議が要らないと判断したら承諾の記録に「不要」）",
+                    DIFF: "貸与資料と相違する事項は、調査対象項目・資料収集対象項目を監督職員と協議し、協議日を「承諾日」の列に書く",
+                    SURVEY: "現地踏査・資料収集の前に、調査対象項目・資料収集対象項目について監督職員の承諾を得て、承諾日を書く"}
             if x.kind in need:
                 notes.append(f"{where}: {need[x.kind]}（{BASIS}{KINDS[x.kind].split('：')[0]}）")
             elif x.kind != OTHER:
@@ -197,6 +207,21 @@ def _named(project: Path, word: str) -> list[str]:
         if base.is_dir():
             found += [f"{d}/{f.name}" for f in sorted(base.iterdir()) if f.is_file() and word in f.name and not f.name.startswith("~$")]
     return found
+
+
+def _surveyed(project: Path) -> list[str]:
+    """現地踏査・資料収集をしている（する）手がかり：下書き・写真台帳・現地作業の記録の名前と言葉。"""
+    found = [n for n in _named(project, "踏査") + _named(project, "資料収集")]
+    for name in ("現地作業.csv",):
+        f = project / "drafts" / name
+        if f.is_file():
+            try:
+                text = f.read_text(encoding="utf-8-sig", errors="replace")
+            except OSError:
+                text = ""
+            if "踏査" in text or "資料収集" in text:
+                found.append(f"drafts/{name}")
+    return sorted(set(found))
 
 
 def deliverables(project: Path, led) -> list[Deliverable]:
@@ -322,6 +347,10 @@ def run(project_dir: str | Path, draft: bool = True, today: date | None = None) 
     res = Result(path, items, created, is_rough(led), deliverables(project, led), check(items), today or date.today())
     if not items:
         res.notes.insert(0, f"設計条件がまだありません。業務の着手にあたり設計条件を設定し、drafts/{LIST_NAME} に書く（{BASIS}第1項）")
+    surveyed = _surveyed(project)
+    if surveyed and not any(x.kind == SURVEY for x in items):
+        res.notes.append(f"現地踏査・資料収集の記録（{'、'.join(surveyed[:3])}）がありますが、区分「{SURVEY}」の行がありません。"
+                         f"貸与資料等・設計図書の設計事項と照合して調査対象項目・資料収集対象項目を整理し、監督職員の承諾を得る（{BASIS}第2項）")
     for d in res.deliverables:
         if d.needed and not d.found:
             res.notes.append(f"{d.name}（{BASIS}{d.basis}）が見つかりません（{d.note}）。ファイル名・下書きに「"
