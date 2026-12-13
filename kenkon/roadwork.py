@@ -17,6 +17,11 @@
 - 標準の貸与資料が、貸与資料管理簿（drafts/貸与資料管理簿.csv）と業務台帳の貸与資料にあるかを見る。
   標準にあって受け取っていない資料は、特記仕様書で貸与しないこともあるので、要否を技術者が確かめる（第1113条）。
 - 業務内容・貸与資料は標準であり、実際は設計図書（特記仕様書）による。内容が足りているかは照査で確かめる。
+- 環境調査の業務では、河川編 第1章 第3節 河川水辺環境調査（第2111条〜第2121条。原本 p.3-2-8〜14）の調査種別
+  （魚類調査・底生動物調査・植物調査・鳥類調査・両生類・爬虫類・哺乳類調査・陸上昆虫類等調査・河川環境基図作成調査・
+  河川空間利用実態調査・河川水辺総括資料作成調査）の業務内容と、条文が求めること（マニュアルに基づく・学識経験者の助言・
+  現地調査計画の承諾・入出力システムによるデータの入力・標本）を確かめる（standards/environment/河川水辺環境調査_業務内容.yaml。
+  出力は output/調査種別の業務内容の確認.xlsx）。成果品は報告書で、設計図書の指示により標本を提出する（第2121条第2項）。
 """
 
 from __future__ import annotations
@@ -34,14 +39,47 @@ ROOT = Path(__file__).resolve().parent.parent
 FILES = (ROOT / "standards" / "design" / "道路設計_業務内容.yaml", ROOT / "standards" / "design" / "河川構造物設計_業務内容.yaml")
 FILE = FILES[0]
 OUT_NAME = "設計種別の業務内容の確認.xlsx"
+ENV_FILES = (ROOT / "standards" / "environment" / "河川水辺環境調査_業務内容.yaml",)
+ENV_OUT_NAME = "調査種別の業務内容の確認.xlsx"
+DESIGN, ENV = "設計", "環境調査"
 
-WORK, SUMMARY, LOAN = "業務内容", "設計概要書", "貸与資料"
+
+@dataclass(frozen=True)
+class Mode:
+    kind: str        # 業務区分
+    files: tuple
+    out: str
+    what: str        # 設計種別／調査種別
+    title: str
+    basis: str
+
+
+MODES = {
+    DESIGN: Mode(DESIGN, FILES, OUT_NAME, "設計種別", "設計種別の業務内容と貸与資料",
+                 "道路編 第6403条〜第6432条・第6803条〜第6810条、河川編 第2303条〜第2322条（各条の第2項 業務内容・第3項 貸与資料）"),
+    ENV: Mode(ENV, ENV_FILES, ENV_OUT_NAME, "調査種別", "調査種別の業務内容（河川水辺環境調査）",
+              "河川編 第2111条〜第2121条（河川水辺環境調査の各条の第2項 業務内容・第2121条 成果品）"),
+}
+
+
+def mode_of(led) -> Mode | None:
+    """業務区分から見る種別（設計：道路編・河川編の設計種別、環境調査：河川水辺環境調査）。ほかは None。"""
+    return MODES.get(str(led.get("業務区分") or "") or DESIGN)
+
+WORK, SUMMARY, LOAN, CHECK = "業務内容", "設計概要書", "貸与資料", "確かめること"
 FOUND, MISSING, OPTIONAL = "あり", "見当たらない", "条件つき（要否を確かめる）"
 GOT, NOT_GOT = "受領の記録あり", "記録なし（要否を確かめる）"
 
 
 class RoadworkError(ValueError):
     pass
+
+
+@dataclass
+class Check:
+    item: str
+    groups: list[list[str]]   # どれかの組の言葉がすべてあれば「あり」
+    cond: str = ""            # 条件があるときだけ行うもの
 
 
 @dataclass
@@ -56,6 +94,8 @@ class Kind:
     follows: str = ""
     part: str = ""     # 編（道路編・河川編）
     conditional: dict[str, str] = field(default_factory=dict)   # 項目 → 行う条件
+    checks: list[Check] = field(default_factory=list)            # 条文が求めること（河川水辺環境調査）
+    excludes: list[str] = field(default_factory=list)            # この言葉を含む項目名はこの種別と見ない（動植物調査 ≠ 植物調査）
 
 
 @dataclass
@@ -79,6 +119,7 @@ class Result:
     rows: list[Row]
     unmatched: list[str]
     notes: list[str] = field(default_factory=list)
+    mode: Mode = MODES[DESIGN]
 
     @property
     def missing(self) -> list[Row]:
@@ -97,10 +138,10 @@ def _norm(text: str) -> str:
     return re.sub(r"\s", "", unicodedata.normalize("NFKC", str(text or "")))
 
 
-def load(path: Path | None = None) -> tuple[str, list[Kind]]:
-    """写しを読む。path を省くと道路編・河川編のすべて（出典は「；」でつなぐ）。"""
+def load(path: Path | None = None, mode: str = DESIGN) -> tuple[str, list[Kind]]:
+    """写しを読む。path を省くとその業務区分のすべて（設計：道路編・河川編。出典は「；」でつなぐ）。"""
     if path is None:
-        parts = [load(f) for f in FILES]
+        parts = [load(f) for f in MODES[mode].files]
         return "；".join(s for s, _ in parts), [k for _, ks in parts for k in ks]
     try:
         raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
@@ -112,7 +153,10 @@ def load(path: Path | None = None) -> tuple[str, list[Kind]]:
         lst = lambda key: [str(x) for x in k.get(key) or []]  # noqa: E731
         kinds.append(Kind(str(k["名称"]), lst("別名"), str(k.get("条") or ""), str(k.get("ページ") or ""),
                           lst("業務内容"), lst("設計概要書"), lst("貸与資料"), follows=str(k.get("準ずる") or ""), part=part,
-                          conditional={str(a): str(b or "") for a, b in (k.get("条件つき") or {}).items()}))
+                          conditional={str(a): str(b or "") for a, b in (k.get("条件つき") or {}).items()},
+                          checks=[Check(str(c["項目"]), [[str(w) for w in g] for g in c.get("言葉") or []], str(c.get("条件") or ""))
+                                  for c in k.get("確かめること") or []],
+                          excludes=lst("見ない名前")))
     return str(raw.get("出典") or ""), kinds
 
 
@@ -123,7 +167,8 @@ def match(works: list[str], kinds: list[Kind]) -> tuple[list[tuple[str, Kind, st
     out, rest = [], []
     for w in works:
         nw = _norm(w)
-        hit = next(((k, alias) for key, k, alias in keys if key and key in nw), None)
+        hit = next(((k, alias) for key, k, alias in keys
+                    if key and key in nw and not any(_norm(x) in nw for x in k.excludes)), None)
         if hit:
             out.append((w, hit[0], hit[1]))
         else:
@@ -144,13 +189,14 @@ def words(item: str) -> list[list[str]]:
     return out
 
 
-def _texts(project: Path, summary_only: bool = False) -> list[tuple[str, str]]:
+def _texts(project: Path, summary_only: bool = False, plan: bool = False) -> list[tuple[str, str]]:
     d = Path(project) / "drafts"
     if not d.is_dir():
         return []
     # 業務計画書は予定を書くもの、参考にした報告書は成果品に入れないものなので、言葉を探さない
+    # （確かめること：使うマニュアル・助言を得る学識経験者などは業務計画書に書くので、plan=True のときは見る）
     files = sorted(f for f in d.glob("*.md") if not f.name.startswith((".", "~$"))
-                   and "業務計画書" not in f.name and f.name != "参考にした報告書.md")
+                   and (plan or "業務計画書" not in f.name) and f.name != "参考にした報告書.md")
     if summary_only:
         files = [f for f in files if f.name.startswith("報告書") or "概要書" in f.name]
     out = []
@@ -175,6 +221,9 @@ def _glob(project: Path, *patterns: str) -> list[str]:
 _RECORDS = {
     "設計図": ("drawings/**/*", "delivery/**/*図*"),
     "設計計画": ("drafts/業務計画書*.md", "output/業務計画書*.docx"),
+    "計画準備": ("drafts/業務計画書*.md", "output/業務計画書*.docx"),
+    "現地調査": ("env/observations.csv", "drafts/現地作業.csv"),
+    "現地調査計画策定": ("drafts/調査計画.csv",),
     "現地踏査": ("drafts/*踏査*.md", "output/*踏査*.docx", "drafts/現地作業.csv"),
     "数量計算": ("quantities/*.yaml", "output/数量計算書*.xlsx"),
     "照査": ("review/*.xlsx", "output/照査報告書*.docx"),
@@ -183,11 +232,21 @@ _RECORDS = {
 
 
 # 下書きの言葉では見ず、記録のファイルだけで確かめる項目（業務の手順の名前で、本文にはよく出てくる）
-_RECORD_ONLY = ("設計計画", "照査", "報告書作成", "数量計算")
+_RECORD_ONLY = ("設計計画", "計画準備", "照査", "報告書作成", "数量計算", "現地調査")
+
+# 項目名そのものは本文に出にくい項目の、探す言葉の組
+_SYNONYMS = {
+    "事前調査": [["事前調査"], ["文献調査"], ["聞き取り"]],
+    "資料調査": [["資料調査"], ["文献調査"]],
+    "現地調査計画策定": [["調査計画"]],
+    "室内分析": [["室内分析"], ["同定"]],
+    "調査成果のとりまとめ": [["調査成果"], ["調査結果"]],
+    "データの入力": [["入出力システム"], ["データ入力"], ["データの入力"]],
+}
 
 
-def _find(item: str, texts: list[tuple[str, str]]) -> list[str]:
-    groups = words(item)
+def _find(item: str, texts: list[tuple[str, str]], groups: list[list[str]] | None = None) -> list[str]:
+    groups = groups or _SYNONYMS.get(item) or words(item)
     return [n for n, t in texts if any(all(w in t for w in g) for g in groups)]
 
 
@@ -237,6 +296,8 @@ def build(project: Path, led, kinds: list[Kind]) -> tuple[list[Row], list[tuple[
     matched, rest = match(_works(led), kinds)
     texts, summary = _texts(project), _texts(project, summary_only=True)
     names = loan_names(project, led)
+    basis = [("業務台帳の適用基準", _norm("、".join(str(x) for x in led.get("適用基準") or [])))]
+    with_plan = _texts(project, plan=True) + basis
     rows = []
     for work, k, _ in matched:
         for it in k.works:
@@ -253,6 +314,14 @@ def build(project: Path, led, kinds: list[Kind]) -> tuple[list[Row], list[tuple[
         for it in k.loans:
             hits = received(it, names)
             rows.append(Row(work, k, LOAN, it, GOT if hits else NOT_GOT, _few(hits)))
+        for c in k.checks:
+            hits = _find(c.item, with_plan, c.groups)
+            if hits:
+                rows.append(Row(work, k, CHECK, c.item, FOUND, _few(hits)))
+            elif c.cond:
+                rows.append(Row(work, k, CHECK, c.item, OPTIONAL, f"行う条件：{c.cond}"))
+            else:
+                rows.append(Row(work, k, CHECK, c.item, MISSING, "言葉：" + "／".join("・".join(g) for g in c.groups)))
     return rows, matched, rest
 
 
@@ -260,11 +329,19 @@ def run(project_dir: str | Path, draft: bool = True) -> Result:
     from . import ledger, loans
     project = Path(project_dir)
     led = ledger.load(project)
-    if str(led.get("業務区分") or "") not in ("設計", ""):
-        raise RoadworkError("設計種別の業務内容は設計業務のものです（道路編 第6403条〜第6432条・第6803条〜第6810条、河川編 第2303条〜第2322条）")
-    source, kinds = load()
+    mode = mode_of(led)
+    if mode is None:
+        raise RoadworkError("業務内容の確認は、設計業務（道路編 第6403条〜第6432条・第6803条〜第6810条、河川編 第2303条〜第2322条）と"
+                            "環境調査（河川編 第2111条〜第2121条 河川水辺環境調査）のものです")
+    source, kinds = load(mode=mode.kind)
     rows, matched, rest = build(project, led, kinds)
     notes = []
+    if mode.kind == ENV:
+        notes += _env_notes(rows, matched, rest)
+        notes.append(f"言葉の有無だけを見る目安です。調査の時期・地点・手法と内容は特記仕様書による。内容は照査で確かめる（{source}）")
+        res = Result(project / "output" / mode.out, matched, rows, rest, notes, mode)
+        write_excel(res, led, res.path, draft)
+        return res
     if not matched:
         notes.append("業務台帳の業務内容に、道路編・河川編の設計種別（道路詳細設計・一般構造物詳細設計・橋梁詳細設計・護岸詳細設計・樋門詳細設計など）が見当たりません。"
                      "それ以外の設計は対象外です（特記仕様書の業務内容に従う）")
@@ -307,15 +384,50 @@ def run(project_dir: str | Path, draft: bool = True) -> Result:
         notes.append("現地調査（測量・地質調査・交通量調査）が必要なときは、理由を明らかにして調査内容を監督職員に報告し、指示を受ける"
                      "（第6403条第2項(2)など）。設計図書の疑義の記録（「質疑応答の記録を作る」）に書く")
     notes.append(f"言葉の有無だけを見る目安です。業務内容・貸与資料は標準で、実際は特記仕様書による。内容は照査で確かめる（{source}）")
-    res = Result(project / "output" / OUT_NAME, matched, rows, rest, notes)
+    res = Result(project / "output" / OUT_NAME, matched, rows, rest, notes, mode)
     write_excel(res, led, res.path, draft)
     return res
 
 
+def _env_notes(rows: list[Row], matched, rest: list[str]) -> list[str]:
+    notes = []
+    if not matched:
+        notes.append("業務台帳の業務内容に、河川水辺環境調査の調査種別（魚類調査・底生動物調査・植物調査・鳥類調査・"
+                     "両生類・爬虫類・哺乳類調査・陸上昆虫類等調査・河川環境基図作成調査など）が見当たりません。"
+                     "河川水辺の国勢調査以外の環境調査は対象外です（特記仕様書の業務内容に従う）")
+        return notes
+    notes.append("河川水辺の国勢調査（河川編 第2111条）の調査種別として見ています。河川以外の動植物調査のときは、特記仕様書の業務内容に従い、"
+                 "この一覧は使わないと技術者が判断してください")
+    for work, k, alias in matched:
+        if alias:
+            notes.append(f"業務内容「{work}」を「{k.name}」（{k.part} {k.article}）として見ました（{alias}）。違うときは技術者が判断してください")
+    if rest:
+        notes.append("調査種別として見ていない業務内容：" + "、".join(rest))
+    miss = [r for r in rows if r.state == MISSING and r.group == WORK]
+    if miss:
+        notes.append(f"下書き・記録に名前が見当たらない業務内容が {len(miss)}件 あります："
+                     + _few(list(dict.fromkeys(r.item for r in miss)), 8)
+                     + "。現地調査は確認記録（env/observations.csv）・現地作業の管理表、現地調査計画策定は調査計画（drafts/調査計画.csv）、"
+                       "計画準備は業務計画書でも確かめています")
+    cmiss = [r for r in rows if r.state == MISSING and r.group == CHECK]
+    if cmiss:
+        notes.append(f"条文が求めることで、下書き（業務計画書を含む）・業務台帳の適用基準に言葉が見当たらないものが {len(cmiss)}件 あります："
+                     + _few(list(dict.fromkeys(r.item for r in cmiss)), 4)
+                     + "。学識経験者の助言・監督職員の承諾は、打合せ記録簿・業務計画書・報告書に記録する")
+    opt = [r for r in rows if r.state == OPTIONAL]
+    if opt:
+        notes.append("標本の提出は設計図書の指示があるとき（第2121条第2項）。指示の有無を特記仕様書で確かめる")
+    notes.append("成果品は報告書（第1210条 調査業務の成果に準ずる）。「調査業務の成果を確かめる」もあわせて使う。重要種の確認位置は取扱注意")
+    return notes
+
+
 def missing_count(project: Path, led) -> int | None:
-    """下書き・記録に見当たらない業務内容と設計概要書の項目の件数。道路編・河川編の設計種別がなければ None。"""
+    """下書き・記録に見当たらない項目の件数。業務区分の種別（設計：道路編・河川編、環境調査：河川水辺環境調査）がなければ None。"""
+    mode = mode_of(led)
+    if mode is None:
+        return None
     try:
-        _, kinds = load()
+        _, kinds = load(mode=mode.kind)
     except RoadworkError:
         return None
     rows, matched, _ = build(Path(project), led, kinds)
@@ -336,18 +448,19 @@ _F = Font(name="游ゴシック", size=10)
 def write_excel(res: Result, led, out: Path, draft: bool = True) -> Path:
     wb = Workbook()
     ws = wb.active
-    ws.title = "業務内容と貸与資料"
-    ws["A1"] = f"{led.get('業務名') or ''}　設計種別の業務内容と貸与資料"
+    m = res.mode
+    ws.title = "業務内容と貸与資料" if m.kind == DESIGN else "業務内容と確かめること"
+    ws["A1"] = f"{led.get('業務名') or ''}　{m.title}"
     ws["A1"].font = Font(name="游ゴシック", bold=True, size=14)
-    ws["A2"] = ("【下書き】" if draft else "") + f"業務番号 {led.get('業務番号') or ''}　設計種別 {len(res.kinds)}件、" \
-        f"見当たらない項目 {len(res.missing)}件、条件つき {len(res.optional)}件、受領の記録がない標準の貸与資料 {len(res.not_received)}件。" \
-        "栃木県 設計業務等共通仕様書 道路編 第6403条〜第6432条・第6803条〜第6810条、河川編 第2303条〜第2322条（各条の第2項 業務内容・第3項 貸与資料）。" \
-        "言葉の有無だけを見る目安で、業務内容・貸与資料は特記仕様書による"
+    loans = f"、受領の記録がない標準の貸与資料 {len(res.not_received)}件" if m.kind == DESIGN else ""
+    ws["A2"] = ("【下書き】" if draft else "") + f"業務番号 {led.get('業務番号') or ''}　{m.what} {len(res.kinds)}件、" \
+        f"見当たらない項目 {len(res.missing)}件、条件つき {len(res.optional)}件{loans}。" \
+        f"栃木県 設計業務等共通仕様書 {m.basis}。言葉の有無だけを見る目安で、業務内容は特記仕様書による"
     ws["A2"].font = Font(name="游ゴシック", size=10, bold=draft, color="C00000" if draft else "000000")
     ws.merge_cells("A2:H2")
     ws["A2"].alignment = Alignment(wrap_text=True, vertical="top")
     ws.row_dimensions[2].height = 44
-    heads = [("No.", 5), ("業務内容（台帳）", 18), ("設計種別（条・ページ）", 26), ("区分", 11), ("項目", 34),
+    heads = [("No.", 5), ("業務内容（台帳）", 18), (f"{m.what}（条・ページ）", 26), ("区分", 13), ("項目", 34),
              ("状態", 15), ("見つかったところ", 44), ("技術者の確認", 20)]
     for c, (h, w) in enumerate(heads, 1):
         cell = ws.cell(row=4, column=c, value=h)

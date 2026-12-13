@@ -160,6 +160,12 @@ def _goods(p: Path, led, notes: list[str]) -> list[Row]:
                         "報告書の章の下書きがありません" if miss is None
                         else (f"見当たらない {miss}件（言葉とファイルの有無だけを見る目安）" if miss
                               else "すべて見つかった（内容は照査で確かめる）"), "results"))
+    if led.get("業務区分") == roadwork.ENV:
+        r_miss = roadwork.missing_count(p, led)
+        if r_miss is not None:
+            rows.append(Row(GOODS, "調査種別の業務内容（河川水辺環境調査）", "河川編 第2111条〜第2121条", ENGINEER if r_miss else READY,
+                            f"下書き・記録に見当たらない項目 {r_miss}件（特記仕様書の業務内容とあわせて確かめる）" if r_miss
+                            else "業務内容と条文が求めることの言葉がすべて見つかった（内容は照査で確かめる）", "roadwork"))
 
     if led.get("業務区分") == "環境調査" and (p / "env" / "observations.csv").exists():
         try:

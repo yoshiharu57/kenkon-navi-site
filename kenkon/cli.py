@@ -184,8 +184,9 @@ def cmd_articles(a):
 
 def cmd_roadwork(a):
     res = roadwork.run(_project(a.project), draft=not a.final)
-    print(f"設計種別の業務内容と貸与資料の確認を出力しました: {res.path}（設計種別 {len(res.kinds)}件、見当たらない項目 {len(res.missing)}件、条件つき {len(res.optional)}件、"
-          f"受領の記録がない標準の貸与資料 {len(res.not_received)}件）" + ("" if a.final else "（下書き表示つき）"))
+    got = f"、受領の記録がない標準の貸与資料 {len(res.not_received)}件" if res.mode.kind == roadwork.DESIGN else ""
+    print(f"{res.mode.title}の確認を出力しました: {res.path}（{res.mode.what} {len(res.kinds)}件、見当たらない項目 {len(res.missing)}件、条件つき {len(res.optional)}件"
+          f"{got}）" + ("" if a.final else "（下書き表示つき）"))
     for w in res.notes:
         print(f"  確認: {w}")
 
@@ -812,7 +813,7 @@ def main(argv=None):
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_deliverables)
 
-    s = sub.add_parser("roadwork", help="設計業務の業務内容から設計種別ごとの業務内容・設計概要書の項目・標準の貸与資料（道路編 第6403条〜第6432条・第6803条〜第6810条、河川編 第2303条〜第2322条）を一覧にし、下書き・記録・貸与資料管理簿と照らし合わせる")
+    s = sub.add_parser("roadwork", help="業務台帳の業務内容から、設計業務は設計種別ごとの業務内容・設計概要書の項目・標準の貸与資料（道路編 第6403条〜第6432条・第6803条〜第6810条、河川編 第2303条〜第2322条）、環境調査は河川水辺環境調査の調査種別ごとの業務内容と条文が求めること（河川編 第2111条〜第2121条）を一覧にし、下書き・記録と照らし合わせる")
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_roadwork)

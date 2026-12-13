@@ -2897,7 +2897,7 @@ def test_roadwork(sample):
     assert roadwork.missing_count(p, ledger.load(p)) is None
     assert not any(x.label.startswith("設計種別の業務内容") for x in progress.steps(p, ledger.load(p)))
     with pytest.raises(roadwork.RoadworkError):
-        roadwork.run(sample("env"))
+        roadwork.run(sample("bridge"))
 
 
 def test_bridge_design(sample):
@@ -2942,8 +2942,9 @@ def test_river_design(sample):
     from kenkon import deliverables, roadwork
     from kenkon import articles
     arts = {x.no: x for x in articles.load()}
-    assert "roadwork" in arts[1206].commands and "roadwork" not in arts[1204].commands   # 設計業務の内容（調査業務の内容ではない）
-    assert not any(c in ("roadwork", "deliverables", "eco") for x in arts.values() if x.group == "調査" for c in x.commands)
+    assert "roadwork" in arts[1206].commands and "設計種別" in arts[1206].tool and "河川水辺" not in arts[1206].tool   # 設計業務の内容
+    assert "河川水辺" in arts[1204].tool   # 調査業務の内容は河川水辺環境調査
+    assert not any(c in ("deliverables", "eco") for x in arts.values() if x.group == "調査" for c in x.commands)
     _, kinds = roadwork.load()
     by = {k.name: k for k in kinds}
     assert by["樋門詳細設計"].part == "河川編" and by["樋門詳細設計"].article == "第2310条" and not by["樋門詳細設計"].summary
@@ -2979,6 +2980,51 @@ def test_river_design(sample):
     drows = {r.product.name: r for r in dres.rows}
     assert drows["本体工構造詳細図"].state == deliverables.FOUND and drows["配筋図"].state == deliverables.MISSING
     assert any("築堤" in n and "表2.3.1" in n for n in dres.notes)
+
+
+def test_river_env_survey(sample):
+    """河川水辺環境調査（河川編 第2111条〜第2121条）：調査種別の業務内容と条文が求めること。"""
+    from kenkon import articles, completion, roadwork
+    arts = {x.no: x for x in articles.load()}
+    assert "roadwork" in arts[1204].commands
+    _, kinds = roadwork.load(mode=roadwork.ENV)
+    by = {k.name: k for k in kinds}
+    assert len(kinds) == 9 and by["魚類調査"].article == "第2112条" and by["魚類調査"].part == "河川編"
+    assert "室内分析" in by["底生動物調査"].works and "室内分析" not in by["鳥類調査"].works
+    assert not any(k.loans or k.summary for k in kinds)
+    m, rest = roadwork.match(["魚介類調査", "両生類・爬虫類・哺乳類調査", "動植物調査"], kinds)
+    assert [k.name for _, k, _ in m] == ["魚類調査", "両生類・爬虫類・哺乳類調査"] and rest == ["動植物調査"]
+    p = sample("env")
+    res = roadwork.run(p)   # 業務内容「動植物調査」：河川水辺の国勢調査の種別ではない
+    assert not res.rows and res.path.name == "調査種別の業務内容の確認.xlsx" and any("河川水辺環境調査の調査種別" in n for n in res.notes)
+    assert roadwork.missing_count(p, ledger.load(p)) is None
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    data["業務内容"] = [{"項目": "魚類調査", "数量": 1, "単位": "式", "備考": ""},
+                    {"項目": "底生動物調査", "数量": 1, "単位": "式", "備考": ""}]
+    data["適用基準"] = ["河川水辺の国勢調査 基本調査マニュアル【河川版】（平成28年1月）"]
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    (p / "drafts").mkdir(exist_ok=True)
+    (p / "drafts" / "業務計画書.md").write_text("# 業務計画書\n現地調査計画は監督職員の承諾を得る。学識経験者の助言を受ける。\n", encoding="utf-8")
+    (p / "drafts" / "報告書_第2章.md").write_text("# 第2章\n事前調査として文献を整理した。\n", encoding="utf-8")
+    res.path.unlink()
+    step = lambda: next((x for x in progress.steps(p, ledger.load(p)) if x.label.startswith("調査種別の業務内容")), None)  # noqa: E731
+    assert step() is not None and step().status == progress.TODO
+    res = roadwork.run(p)
+    assert [k.name for _, k, _ in res.kinds] == ["魚類調査", "底生動物調査"]
+    rows = {(r.kind.name, r.group, r.item): r for r in res.rows}
+    assert rows[("魚類調査", roadwork.WORK, "計画準備")].state == roadwork.FOUND   # 業務計画書で確かめる
+    assert rows[("魚類調査", roadwork.WORK, "事前調査")].state == roadwork.FOUND
+    assert rows[("底生動物調査", roadwork.WORK, "室内分析")].state == roadwork.MISSING
+    checks = {(k, i): r for (k, g, i), r in rows.items() if g == roadwork.CHECK}
+    assert any(r.state == roadwork.FOUND and "基本調査マニュアル" in i for (k, i), r in checks.items())   # 業務台帳の適用基準
+    assert any(r.state == roadwork.FOUND and "学識経験者" in i for (k, i), r in checks.items())
+    assert any(r.state == roadwork.OPTIONAL and "標本" in i for (k, i), r in checks.items())
+    assert not any(r.group == roadwork.LOAN for r in res.rows)
+    ws = load_workbook(res.path)["業務内容と確かめること"]
+    assert "調査種別の業務内容" in ws["A1"].value and ws["A2"].value.startswith("【下書き】") and "第2111条" in ws["A2"].value
+    assert step().status == progress.CHECK
+    assert roadwork.missing_count(p, ledger.load(p)) == len(res.missing)
+    assert any(r.action == "roadwork" for r in completion.run(p).rows)
 
 
 def test_deliverables(sample):

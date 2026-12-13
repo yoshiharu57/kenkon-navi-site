@@ -472,3 +472,16 @@ def test_articles_page(web):
     assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
     ws = load_workbook(io.BytesIO(r.content))["条文の対応表"]
     assert ws["A1"].value.endswith("（設計）")
+
+
+def test_run_does_not_shadow_modules():
+    """_run の中で、読み込んだモジュールと同じ名前の変数を作らない（その関数のすべてのボタンが UnboundLocalError になる）。"""
+    import ast
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "kenkon" / "web" / "app.py").read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    mods = {a.asname or a.name for n in tree.body if isinstance(n, ast.ImportFrom) for a in n.names}
+    for fn in ast.walk(tree):
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            stored = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+            assert not stored & mods, (fn.name, stored & mods)

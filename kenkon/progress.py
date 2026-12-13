@@ -57,7 +57,7 @@ BUTTONS = {
     "eco": "環境配慮・維持管理の検討一覧を作る",
     "results": "調査業務の成果を確かめる",
     "deliverables": "設計種別の成果品一覧表と照らし合わせる",
-    "roadwork": "設計種別の業務内容と貸与資料を確かめる",
+    "roadwork": "設計種別・調査種別の業務内容を確かめる",
     "sensitive": "重要種の位置の確認",
     "loans": "貸与資料の管理簿を作る",
     "monthly": "履行状況報告書を作る",
@@ -466,6 +466,16 @@ def steps(project: Path, led) -> list[Step]:
             miss = studyresults.missing_count(p, led) if st.status == DONE else None
             if miss:
                 st.status, st.detail = CHECK, f"見当たらない {miss}件（言葉とファイルの有無だけを見る目安）"
+            s.append(st)
+        r_miss = roadwork.missing_count(p, led) if led.get("業務区分") == roadwork.ENV else None
+        if r_miss is not None:
+            label = "調査種別の業務内容（河川水辺環境調査）"
+            st = _made(_files(out, roadwork.ENV_OUT_NAME), [p / "ledger.json"] + _files(p / "drafts", "*.md") + _files(p / "drafts", "調査計画.csv")
+                       + _files(p / "env", "observations.csv"), label, "roadwork")
+            if st.status == DONE and r_miss:
+                st.status, st.detail = CHECK, f"下書き・記録に見当たらない業務内容・条文が求めること {r_miss}件（言葉の有無だけを見る目安）"
+            elif st.status == TODO:
+                st.detail = "調査種別ごとの業務内容（河川編 第2112条〜第2120条）と条文が求めることを一覧にする"
             s.append(st)
 
     ic = p / "drafts" / incidents.LIST_NAME
