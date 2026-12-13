@@ -84,6 +84,7 @@ python -m kenkon liaison projects/<業務フォルダ>                      # �
 python -m kenkon incidents projects/<業務フォルダ>                    # 事故・臨機の措置・一時中止・不当介入の記録と屋外作業の安全確認表（第1124条・第1132条・第1133条・第1137条。記録は drafts/事故・中止等の記録.csv）
 python -m kenkon privacy projects/<業務フォルダ>                      # 個人情報の管理台帳（資料の複製・承諾・返却等、従事者への周知。第1131条。記録は drafts/個人情報管理台帳.csv・個人情報_周知.csv）
 python -m kenkon references [--force]                                 # 参考報告書（過去の業務の報告書 PDF。projects/_参考報告書/<種類>/<業務>/）を章ごとの文字・目次・写さない言葉にする
+python -m kenkon articles [--kind 設計] [--out 条文の対応表.xlsx]       # 共通仕様書の条文ごとに、建コンナビで見ること・コマンド・技術者が行うことの対応表（standards/tochigi/条文の対応表.yaml。画面は「基準の要点」→「条文の対応表」）
 python -m kenkon staff [--days 90]                                    # 技術者の配置（業務ごとの体制）と資格の有効期限。会社の技術者名簿は projects/技術者名簿.csv
 python -m kenkon deadlines [--days 30]                               # すべての業務の期限の一覧（過ぎたもの・近いもの）。期限一覧.xlsx と予定表に取り込める 期限一覧.ics も出す
 python -m kenkon planchange projects/<業務フォルダ>                   # 提出した業務計画書から業務台帳が変わった項目（変更業務計画書。drafts/変更業務計画書.csv に提出・判断を記録）

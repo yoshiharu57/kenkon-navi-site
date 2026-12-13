@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import agenda, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import agenda, articles, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -174,6 +174,12 @@ def cmd_results(a):
           + ("" if a.final else "（下書き表示つき）"))
     for w in res.notes:
         print(f"  確認: {w}")
+
+
+def cmd_articles(a):
+    items = articles.for_kind(articles.load(), a.kind)
+    out = articles.write_excel(items, Path(a.out) if a.out else Path(articles.OUT_NAME), a.kind)
+    print(f"条文の対応表を出力しました: {out}（{len(items)}条、建コンナビで扱う条文 {sum(1 for x in items if x.handled)}条）")
 
 
 def cmd_bridgestatus(a):
@@ -815,6 +821,11 @@ def main(argv=None):
     s.add_argument("--draft", help="差し込む下書き（drafts/*.md）")
     s.add_argument("--final", action="store_true", help="下書き表示と記録シートを外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_form)
+
+    s = sub.add_parser("articles", help="共通仕様書の条文ごとに、建コンナビで見ること・コマンド・技術者が行うことの対応表（Excel）を作る")
+    s.add_argument("--kind", choices=ledger.BUSINESS_TYPES, help="業務区分に当たる条文だけにする")
+    s.add_argument("--out", help=f"出力先（省略時は {articles.OUT_NAME}）")
+    s.set_defaults(func=cmd_articles)
 
     s = sub.add_parser("serve", help="社内サーバーとしてブラウザ画面を起動する")
     s.add_argument("--host", default="127.0.0.1", help="待ち受けるアドレス（社内LANに公開するときは 0.0.0.0）")

@@ -455,3 +455,20 @@ def test_references_page(web):
     assert "_参考報告書" not in taro.get("/").text
     acts = [a["操作"] for a in store.read_audit(20)]
     assert "参考報告書の読み込み" in acts and "写さない言葉の編集" in acts and "参考報告書の削除" in acts
+
+
+def test_articles_page(web):
+    import io
+    from openpyxl import load_workbook
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    assert "/standards/articles" in taro.get("/standards").text
+    page = taro.get("/standards/articles")
+    assert page.status_code == 200 and "第1105条" in page.text and "第1212条" in page.text
+    page = taro.get("/standards/articles", params={"kind": "橋梁点検"})
+    assert "第1207条" in page.text and "第1212条" not in page.text
+    assert "第1212条" in taro.get("/standards/articles", params={"kind": "測量"}).text  # 知らない区分はすべて
+    r = taro.get("/standards/articles.xlsx", params={"kind": "設計"})
+    assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
+    ws = load_workbook(io.BytesIO(r.content))["条文の対応表"]
+    assert ws["A1"].value.endswith("（設計）")

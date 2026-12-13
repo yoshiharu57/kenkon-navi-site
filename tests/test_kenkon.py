@@ -2784,3 +2784,42 @@ def test_submittals_events(sample):
     ws = load_workbook(res.path)["起きたときに足す書類"]
     assert [ws.cell(row=r, column=1).value for r in range(4, 8)] == [
         submittals.TECRIS_CHANGE, submittals.PARTIAL, submittals.PUBLISH, submittals.RIGHTS]
+
+
+def test_articles(tmp_path):
+    import argparse
+    from kenkon import articles, cli
+    items = articles.load()
+    nos = [a.no for a in items]
+    assert nos == list(range(1101, 1140)) + list(range(1201, 1214))  # 第1章・第2章の条文がそろって並んでいる
+    assert all(a.title and a.page.startswith("3-1-") and a.group in articles.GROUPS and a.tool for a in items)
+    # コマンドがすべて実在する（対応表が古くならないように）
+    seen = {}
+    real = argparse.ArgumentParser.add_subparsers
+
+    def spy(self, *a, **k):
+        sp = real(self, *a, **k)
+        seen["sub"] = sp
+        return sp
+    try:
+        argparse.ArgumentParser.add_subparsers = spy
+        with pytest.raises(SystemExit):
+            cli.main(["--help"])
+    finally:
+        argparse.ArgumentParser.add_subparsers = real
+    names = set(seen["sub"].choices)
+    unknown = sorted({c for a in items for c in a.commands} - names)
+    assert not unknown, unknown
+    # 扱わない条文はコマンドが空で「扱わない」と書く
+    assert all(articles.NOT_HANDLED in a.tool for a in items if not a.handled)
+    d = {a.no: a for a in items}
+    assert d[1212].commands == ["eco"] and d[1210].group == "調査" and d[1105].commands[0] == "inquiries"
+    design = articles.for_kind(items, "設計")
+    assert 1209 in [a.no for a in design] and 1207 not in [a.no for a in design] and 1210 not in [a.no for a in design]
+    bridge = articles.for_kind(items, "橋梁点検")
+    assert 1207 in [a.no for a in bridge] and 1212 not in [a.no for a in bridge]
+    out = articles.write_excel(design, tmp_path / "a.xlsx", "設計")
+    ws = load_workbook(out)["条文の対応表"]
+    assert ws["A5"].value == "第1101条" and "（設計）" in ws["A1"].value
+    cli.main(["articles", "--kind", "環境調査", "--out", str(tmp_path / "b.xlsx")])
+    assert load_workbook(tmp_path / "b.xlsx")["条文の対応表"]["A1"].value.endswith("（環境調査）")

@@ -298,6 +298,12 @@ def main() -> int:
         r = c.get("/staff/roster")
         assert r.status_code == 200 and "氏名,資格" in r.text, "技術者名簿の編集画面が出ません"
         print("- 技術者の配置（画面・Excel・名簿）: OK")
+        # 共通仕様書の条文と建コンナビの対応表（画面・Excel）
+        r = c.get("/standards/articles")
+        assert r.status_code == 200 and "第1105条" in r.text, "条文の対応表が出ません"
+        r = c.get("/standards/articles.xlsx", params={"kind": "設計"})
+        assert r.status_code == 200 and r.content[:2] == b"PK", "条文の対応表.xlsx を取得できません"
+        print("- 条文の対応表（画面・Excel）: OK")
         # 参考報告書：追加・PDF のアップロード・読み込み・削除（試験用の名前で作って最後に消す）
         from pypdf import PdfWriter
         buf = io.BytesIO()

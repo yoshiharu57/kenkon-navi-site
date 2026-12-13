@@ -8,6 +8,7 @@ drafts/ にアップロードする。
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -23,7 +24,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, agenda, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, agenda, articles, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -871,6 +872,27 @@ def standards_page(request: Request):
         return _redirect("/login")
     files = [(rel, label) for rel, label in hikari.STANDARD_FILES if (hikari.ROOT / rel).exists()]
     return templates.TemplateResponse(request, "standards.html", _ctx(request, files=files))
+
+
+@app.get("/standards/articles", response_class=HTMLResponse)
+def articles_page(request: Request, kind: str = ""):
+    if not _user(request):
+        return _redirect("/login")
+    kind = kind if kind in ledger.BUSINESS_TYPES else ""
+    items = articles.for_kind(articles.load(), kind or None)
+    return templates.TemplateResponse(request, "articles.html", _ctx(request, items=items, kind=kind, kinds=ledger.BUSINESS_TYPES,
+                                                                       spec=articles.SPEC))
+
+
+@app.get("/standards/articles.xlsx")
+def articles_excel(request: Request, kind: str = ""):
+    if not _user(request):
+        return _redirect("/login")
+    kind = kind if kind in ledger.BUSINESS_TYPES else ""
+    buf = io.BytesIO()
+    articles.write_excel(articles.for_kind(articles.load(), kind or None), buf, kind or None)
+    return Response(buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(articles.OUT_NAME)}"})
 
 
 @app.get("/parts", response_class=HTMLResponse)
