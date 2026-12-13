@@ -1601,3 +1601,39 @@ def test_repairs(sample):
     row = next(r for r in completion.run(p, today=today).rows if r.name == "修補")
     assert row.state == completion.ACTION and "3件" in row.detail
     assert repairs._day("2027-3", "x", notes := []) is None and notes
+
+
+def test_subcontract(sample):
+    import csv
+    from decimal import Decimal
+    from kenkon import completion, progress, subcontract
+    p = sample("design")
+    assert subcontract.open_items(p) is None
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    data["契約金額"] = 9_000_000
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    res = subcontract.run(p)
+    assert res.created and not res.subs and res.ratio == Decimal("0.0")
+    with (p / "drafts" / subcontract.LIST_NAME).open("w", encoding="cp932", newline="") as f:  # Excel の CSV 保存
+        w = csv.writer(f)
+        w.writerow(subcontract.COLUMNS)
+        w.writerow(["架空トレース", "図面のトレース", "軽微", "300,000", "", "", "2026-07-01", "無", "", ""])
+        w.writerow(["架空測量", "現地測量（横断測量）", "承諾", "2,700,000", "2026-06-20", "2026-06-25", "2026/6/30", "有", "2026-06-24", ""])
+        w.writerow(["架空解析", "解析の手法の決定", "承諾", "500,000", "2026-06-20", "", "", "有", "", ""])
+        w.writerow(["架空調査", "地質の調査", "軽微", "", "", "", "2026-07-01", "", "", ""])
+    res = subcontract.run(p)
+    assert res.total == Decimal(3_500_000) and res.approved_total == Decimal(3_200_000)
+    assert res.ratio == Decimal("35.6")  # 3,200,000 / 9,000,000
+    assert [s.hint[:2] for s in res.subs] == ["軽微", "承諾", "主た", "承諾"]
+    assert res.subs[1].contract == date(2026, 6, 30)
+    n = "\n".join(res.notes)
+    assert "再委託3（架空解析）：内容が主たる部分" in n and "再委託3（架空解析）：発注者の承諾日が空欄" in n
+    assert "再委託3（架空解析）：書面の契約日が空欄" in n and "再委託3（架空解析）：入札参加資格がある協力者" in n
+    assert "再委託4（架空調査）：区分が「軽微」ですが" in n
+    assert "3分の1を超えています" in n
+    assert "再委託1" not in n and "再委託2" not in n
+    assert [s.partner for s in subcontract.open_items(p)] == ["架空解析"]
+    step = next(s for s in progress.steps(p, ledger.load(p)) if s.label.startswith("再委託"))
+    assert step.status == progress.CHECK and "1件" in step.detail
+    row = next(r for r in completion.run(p, today=date(2027, 2, 1)).rows if r.name.startswith("再委託"))
+    assert row.state == completion.ACTION and "架空解析" in row.detail

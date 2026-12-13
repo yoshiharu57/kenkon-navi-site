@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import loans, meeting_items, repairs, report, sitework, submittals
+from . import loans, meeting_items, repairs, subcontract, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
 PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
@@ -58,6 +58,7 @@ BUTTONS = {
     "edelivery": "電子納品の事前確認",
     "completion": "完了検査の準備表を作る",
     "repairs": "修補の管理表を作る",
+    "subcontract": "再委託の管理表を作る",
 }
 
 
@@ -248,6 +249,16 @@ def steps(project: Path, led) -> list[Step]:
                    + _files(out, "成果品_*.zip") + _files(out, "履行状況報告書_*.xlsx"),
                    "完了検査の準備（成果品と管理状況の記録）", "completion",
                    "業務の終わりに作る（第1117条・第1119条。検査の前に記録がそろっているか）"))
+
+    sc = p / "drafts" / subcontract.LIST_NAME
+    if sc.exists():
+        st = _made(_files(out, subcontract.OUT_NAME), [sc, p / "ledger.json"], "再委託（承諾・書面の契約）", "subcontract")
+        left = subcontract.open_items(p) or []
+        if st.status == DONE and left:
+            st.status, st.detail = CHECK, f"承諾日・書面の契約日の記録が足りないもの {len(left)}件（第1128条）"
+        s.append(st)
+    else:
+        s.append(Step("再委託（承諾・書面の契約）", NA, "再委託しなければ不要です（第1128条）", "subcontract"))
 
     rep = p / "drafts" / repairs.LIST_NAME
     if rep.exists():

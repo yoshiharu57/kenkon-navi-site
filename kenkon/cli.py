@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import agenda, bridge, changes, check, completion, repairs, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import agenda, bridge, changes, check, completion, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -257,6 +257,19 @@ def cmd_repairs(a):
         print(f"  確認: {w}")
 
 
+def cmd_subcontract(a):
+    res = subcontract.run(_project(a.project), draft=not a.final)
+    if res.created:
+        print(f"記録の表（drafts/{subcontract.LIST_NAME}）を作りました。再委託するときに協力者と内容を書いてください")
+    print(f"再委託管理表を出力しました: {res.path}（{len(res.subs)}件、承諾・書面の契約の記録が足りないもの {len(res.open)}件）"
+          + ("" if a.final else "（下書き表示つき）"))
+    if res.subs:
+        print(f"  再委託の金額の合計 {res.total:,} 円（うち承諾が必要なもの {res.approved_total:,} 円"
+              + (f"、業務委託料の {res.ratio}%" if res.ratio is not None else "") + "）")
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
 def cmd_submittals(a):
     res = submittals.run(_project(a.project), draft=not a.final)
     left = [x for x in res.items if not x.submitted]
@@ -484,6 +497,11 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_repairs)
+
+    s = sub.add_parser("subcontract", help="再委託の管理表（区分・発注者の承諾・書面の契約・業務委託料に対する割合）を作る")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_subcontract)
 
     s = sub.add_parser("submittals", help="提出書類の管理簿（業務計画書・着手・テクリス登録・成果品の期限と提出日）を作る")
     s.add_argument("project")

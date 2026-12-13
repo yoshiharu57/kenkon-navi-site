@@ -206,6 +206,9 @@ def main() -> int:
         # 完了検査の準備表：成果品と管理状況の記録がそろっているかの一覧
         assert "完了検査準備表.xlsx を作成しました" in run(c, d, "completion")
         download(c, d, "output/完了検査準備表.xlsx")
+        # 再委託の管理表：記録の表（見出しだけ）を作る
+        assert "再委託管理表.xlsx を作成しました" in run(c, d, "subcontract")
+        download(c, d, "output/再委託管理表.xlsx")
         # 修補の管理表：記録の表（見出しだけ）を作る
         assert "修補管理表.xlsx を作成しました" in run(c, d, "repairs")
         download(c, d, "output/修補管理表.xlsx")
