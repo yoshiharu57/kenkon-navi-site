@@ -1637,3 +1637,34 @@ def test_subcontract(sample):
     assert step.status == progress.CHECK and "1件" in step.detail
     row = next(r for r in completion.run(p, today=date(2027, 2, 1)).rows if r.name.startswith("再委託"))
     assert row.state == completion.ACTION and "架空解析" in row.detail
+
+
+def test_liaison(sample):
+    import csv
+    from kenkon import completion, liaison, progress
+    p = sample("design")
+    assert liaison.open_items(p) is None
+    res = liaison.run(p)
+    assert res.created and not res.talks and res.path.exists()
+    with (p / "drafts" / liaison.LIST_NAME).open("w", encoding="cp932", newline="") as f:  # Excel の CSV 保存
+        w = csv.writer(f)
+        w.writerow(liaison.COLUMNS)
+        w.writerow(["2026-07-01", "架空河川事務所", "交渉を受けた", "河川区域内の測量の手続き", "2026-07-03", "", "手続きは発注者が行う", "無", ""])
+        w.writerow(["2026/7/10", "一町自治会長", "説明を求められた", "測量の目的と期間", "2026-07-10", "2026-07-11", "", "無", ""])
+        w.writerow(["2026-08-05", "架空警察署", "交渉を受けた", "交通規制の相談", "", "", "", "無", ""])
+        w.writerow(["2026-09-01", "地元説明会", "地元協議の立会", "線形の説明", "2026-09-02", "", "", "有", ""])
+        w.writerow(["2026-09-15", "地権者", "相談", "境界の確認", "", "", "", "無", ""])
+    res = liaison.run(p)
+    assert [t.days_to_report for t in res.talks] == [2, 0, None, 1, None]
+    assert res.talks[1].day == date(2026, 7, 10)
+    n = "\n".join(res.notes)
+    assert "協議2（一町自治会長）：監督職員の承諾日（2026-07-11）が日付より後です" in n
+    assert "協議3（架空警察署）：関係官公庁等から交渉を受けたときは、遅滞なく" in n
+    assert "協議4（地元説明会）：地元協議の立会では" in n and "協議4（地元説明会）：成果の内容の変更が必要なときは" in n
+    assert "協議5（地権者）：種類は" in n
+    assert "協議1" not in n
+    assert [t.party for t in liaison.open_items(p)] == ["架空警察署"]
+    step = next(s for s in progress.steps(p, ledger.load(p)) if s.label.startswith("関係官公庁"))
+    assert step.status == progress.CHECK and "1件" in step.detail
+    row = next(r for r in completion.run(p, today=date(2027, 2, 1)).rows if r.name.startswith("関係官公庁"))
+    assert row.state == completion.ACTION and "架空警察署" in row.detail

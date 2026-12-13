@@ -21,7 +21,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
-from . import delivery, loans, meeting_items, repairs, sitework, subcontract, submittals
+from . import delivery, liaison, loans, meeting_items, repairs, sitework, subcontract, submittals
 from .forms import wareki
 from .monthly import month_end, wareki_month
 
@@ -225,6 +225,12 @@ def _manage(p: Path, led, today: date, notes: list[str]) -> list[Row]:
     else:
         rows.append(Row(MANAGE, "貸与資料の返却等", "第1130条第6項", ACTION if n_open else READY,
                         f"返却・消去・破棄の記録がない {n_open}件（業務完了時に返却等）" if n_open else "すべて返却等の記録あり", "loans"))
+
+    talks = liaison.open_items(p)
+    if talks is not None:
+        rows.append(Row(MANAGE, "関係官公庁・地元関係者との協議", "第1114条・第1115条", ACTION if talks else READY,
+                        f"監督職員への報告・承諾の記録が足りない {len(talks)}件（{_few([t.party or f'協議{t.no}' for t in talks])}）"
+                        if talks else "報告・承諾の記録あり", "liaison"))
 
     subs = subcontract.open_items(p)
     if subs is not None:

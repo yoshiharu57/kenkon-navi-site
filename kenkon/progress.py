@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import loans, meeting_items, repairs, subcontract, report, sitework, submittals
+from . import liaison, loans, meeting_items, repairs, subcontract, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
 PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
@@ -59,6 +59,7 @@ BUTTONS = {
     "completion": "完了検査の準備表を作る",
     "repairs": "修補の管理表を作る",
     "subcontract": "再委託の管理表を作る",
+    "liaison": "関係者との協議記録を作る",
 }
 
 
@@ -249,6 +250,16 @@ def steps(project: Path, led) -> list[Step]:
                    + _files(out, "成果品_*.zip") + _files(out, "履行状況報告書_*.xlsx"),
                    "完了検査の準備（成果品と管理状況の記録）", "completion",
                    "業務の終わりに作る（第1117条・第1119条。検査の前に記録がそろっているか）"))
+
+    li = p / "drafts" / liaison.LIST_NAME
+    if li.exists():
+        st = _made(_files(out, liaison.OUT_NAME), [li], "関係官公庁・地元関係者との協議", "liaison")
+        left = liaison.open_items(p) or []
+        if st.status == DONE and left:
+            st.status, st.detail = CHECK, f"監督職員への報告・承諾の記録が足りないもの {len(left)}件（第1114条・第1115条）"
+        s.append(st)
+    else:
+        s.append(Step("関係官公庁・地元関係者との協議", NA, "交渉・説明・地元協議があったときに記録する（第1114条・第1115条）", "liaison"))
 
     sc = p / "drafts" / subcontract.LIST_NAME
     if sc.exists():
