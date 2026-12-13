@@ -21,7 +21,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
-from . import basis as basis_mod, delivery, planchange, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
+from . import basis as basis_mod, delivery, envplan, planchange, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
 from .forms import wareki
 from .monthly import month_end, wareki_month
 
@@ -217,6 +217,16 @@ def _manage(p: Path, led, today: date, notes: list[str]) -> list[Row]:
     else:
         rows.append(Row(MANAGE, "現地作業の記録", "第1135条・第1116条", ENGINEER,
                         "記録がありません。現地作業がなかったか確かめる", "sitework"))
+
+    if led.get("業務区分") == "環境調査":
+        ep = envplan.load(p, led, today)
+        if ep is None:
+            rows.append(Row(MANAGE, "調査計画のとおりの実施", "特記仕様書", ACTION, "調査計画がありません", "envplan"))
+        else:
+            left = [x for x in ep.plans if x.state != envplan.DONE]
+            rows.append(Row(MANAGE, "調査計画のとおりの実施", "特記仕様書", ACTION if left else READY,
+                            f"実施の記録がない調査 {len(left)}件（" + "、".join(f"{x.group}・{x.season}" for x in left[:4]) + "）"
+                            if left else f"計画 {len(ep.plans)}件すべて実施の記録あり", "envplan"))
 
     try:
         found = planchange.latest_diffs(p, led)

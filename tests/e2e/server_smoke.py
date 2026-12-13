@@ -139,6 +139,12 @@ def main() -> int:
         assert "ひな形" in run(c, b, "delivery") and "ZIP は作っていません" in run(c, b, "delivery")  # 下書きが残っている
         download(c, b, "output/成果品一覧.xlsx")
 
+        # 環境調査：確認記録から調査計画のひな形を作り、実施状況を突き合わせる
+        e = new_project(c, "CI-003", "サンプル川環境調査", "環境調査")
+        upload(c, e, "env", [ROOT / "samples" / "env" / "env" / "observations.csv"])
+        assert "（計画 4件、実施済み 4件" in run(c, e, "envplan")
+        download(c, e, "output/調査計画と実施状況.xlsx")
+
         # 設計：数量計算書（ひな形の数量計算データ）と Word 化
         d = new_project(c, "CI-002", "町道サンプル線道路設計", "設計")
         run(c, d, "quantity")

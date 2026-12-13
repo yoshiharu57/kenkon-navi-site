@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, agenda, basis, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, agenda, basis, envplan, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -715,6 +715,12 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         return (f"{res.path.name} を作成しました（予定 {pct(res.plan_total)}、実績 {pct(res.actual_total)}、確認事項 {len(res.notes)}件）"
                 + ("" if final else "（下書き表示つき）") + f"。{added}"
                 "実績進捗率・実施内容は一覧を開いて技術者が書いてから、もう一度作ってください")
+    if action == "envplan":
+        res = envplan.run(p, draft=not final)
+        made = f"調査計画のひな形（drafts/{envplan.LIST_NAME}）を作りました。" if res.created else ""
+        done = sum(1 for x in res.plans if x.state == envplan.DONE)
+        return (f"{res.path.name} を作成しました（計画 {len(res.plans)}件、実施済み {done}件、予定期間を過ぎた（記録なし） "
+                f"{len(res.late)}件、確認事項 {len(res.notes)}件）。{made}予定期間・地点・手法は調査計画を開いて書いてから、もう一度作ってください")
     if action == "planchange":
         res = planchange.run(p, draft=not final)
         return (f"{res.path.name} を作成しました（{res.base['区分']}（{res.base['日付']}）から変わった項目 {len(res.diffs)}、"

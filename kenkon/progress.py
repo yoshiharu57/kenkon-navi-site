@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import basis, incidents, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
+from . import basis, envplan, incidents, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
 PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
@@ -44,6 +44,7 @@ BUTTONS = {
     "quantity": "数量計算書を作る",
     "bridge": "点検調書と国交省の点検記録様式1〜3を作る",
     "env": "確認種リスト・重要種照合を作る",
+    "envplan": "調査計画と実施状況を作る",
     "photos": "写真台帳を作る",
     "meetings": "打合せの協議・指示事項の処理一覧を作る",
     "report": "報告書をまとめる",
@@ -188,6 +189,15 @@ def steps(project: Path, led) -> list[Step]:
                 st.status, st.detail = CHECK, f"点検データ {len(data)}橋のうち国交省様式 {made}件。作り直してください"
         s.append(st)
     if kind == "環境調査":
+        ep = envplan.load(p, led)
+        if ep is None:
+            s.append(Step("調査計画と実施状況", TODO, "調査計画（分類群・調査時期・予定期間・地点・手法）がまだありません", "envplan"))
+        else:
+            st = _made(_files(out, envplan.OUT_NAME), [ep.path] + _files(p / "env", "*"), "調査計画と実施状況", "envplan")
+            if ep.late:
+                st.status, st.detail = CHECK, (f"予定期間を過ぎて記録がない調査 {len(ep.late)}件（"
+                                               + "、".join(f"{x.group}・{x.season}" for x in ep.late[:3]) + "）")
+            s.append(st)
         s.append(_made(_files(out, "確認種リスト*.xlsx"), _files(p / "env", "*"), "確認種リスト・重要種の照合", "env"))
 
     chs = report.chapters(p)
@@ -446,6 +456,18 @@ def deadlines(project: Path, led, today: date | None = None) -> list[Deadline]:
     if end and pv and pv[0]:
         items.append(Deadline("個人情報の資料の返却等（契約の終了後速やかに）", end, (end - today).days,
                               note=f"返却等・承諾の記録なし {pv[0]}件。第1131条第8項"))
+
+    if led.get("業務区分") == "環境調査":
+        ep = envplan.load(p, led, today)
+        for x in ep.plans if ep else []:
+            if x.state == envplan.LATE and x.end_day:
+                items.append(Deadline(f"調査：{x.group}・{x.season}（予定期間の終わり）", x.end_day,
+                                      (x.end_day - today).days, note="実施日も確認記録もありません（調査計画）"))
+            elif x.state in (envplan.LATER, envplan.NOW) and (x.start_day or x.end_day):
+                day = x.start_day if x.state == envplan.LATER and x.start_day else x.end_day
+                what = "開始" if day == x.start_day and x.state == envplan.LATER else "予定期間の終わり"
+                items.append(Deadline(f"調査：{x.group}・{x.season}（{what}）", day, (day - today).days,
+                                      note=f"{x.method or '手法は計画に記入'}。{x.sites or ''}".rstrip("。")))
 
     for r in repairs.open_items(p) or []:
         if r.due and not r.finished:

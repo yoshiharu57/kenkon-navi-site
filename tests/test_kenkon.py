@@ -1986,3 +1986,51 @@ def test_planchange(sample):
     assert not res.diffs and res.base["区分"] == "変更業務計画書は不要と判断"
     assert any("不要と判断した人が空欄" in n for n in res.notes) and any("区分は 提出／不要と判断" in n for n in res.notes)
     assert len(res.history) == 3
+
+
+def test_envplan(sample):
+    from kenkon import completion, envplan
+    p = sample("env")   # 確認記録：魚類 春季（St.1・St.2）・夏季（St.1・St.2）・秋季（St.2）、底生動物 夏季（St.2）
+    step = lambda: next(x for x in progress.steps(p, ledger.load(p)) if x.label == "調査計画と実施状況")  # noqa: E731
+    assert step().status == progress.TODO
+    today = date(2026, 12, 1)
+    res = envplan.run(p, today=today)
+    assert res.created and [(x.group, x.season) for x in res.plans] == [
+        ("底生動物", "夏季"), ("魚類", "春季"), ("魚類", "夏季"), ("魚類", "秋季")]
+    assert all(x.state == envplan.DONE for x in res.plans) and res.plans[1].sites == "St.1、St.2"
+    assert any("手法が空欄" in n for n in res.notes)
+    # 技術者が計画を書く：冬季を足し、魚類 秋季は St.1 も計画、底生動物 春季は予定期間を過ぎて記録なし
+    path = p / "drafts" / envplan.LIST_NAME
+    plans = envplan.read_plan(path)
+    for x in plans:
+        x.method = "投網・タモ網" if x.group == "魚類" else "コドラート"
+    plans[3].sites = "St.1、St.2"
+    plans.append(envplan.Plan("底生動物", "春季", "2026-05-10", "2026-05-31", "St.2", "コドラート"))
+    plans.append(envplan.Plan("魚類", "冬季", "2027-01-10", "2027-01-31", "St.1、St.2", "投網・タモ網"))
+    plans.append(envplan.Plan("鳥類", "冬季", "2026-11-25", "2026/12/10", "全地点", "ラインセンサス"))
+    envplan.write_plan(path, plans)
+    res = envplan.run(p, today=today)
+    st = {(x.group, x.season): x for x in res.plans}
+    assert st[("底生動物", "春季")].state == envplan.LATE and st[("魚類", "冬季")].state == envplan.LATER
+    assert st[("鳥類", "冬季")].state == envplan.NOW and st[("魚類", "秋季")].missing_sites == ["St.1"]
+    assert any("魚類・秋季: 計画の地点のうち確認記録がない地点：St.1" in n for n in res.notes)
+    assert any("底生動物・春季: 予定期間（2026-05-31まで）を過ぎました" in n for n in res.notes)
+    assert step().status == progress.CHECK and "底生動物・春季" in step().detail
+    dl = {d.label: d for d in progress.deadlines(p, ledger.load(p), today=today)}
+    assert dl["調査：魚類・冬季（開始）"].left == 40 and dl["調査：底生動物・春季（予定期間の終わり）"].left < 0
+    assert dl["調査：鳥類・冬季（予定期間の終わり）"].left == 9
+    rows = {r.name: r for r in completion.run(p, today=today).rows}
+    assert rows["調査計画のとおりの実施"].state == completion.ACTION and "3件" in rows["調査計画のとおりの実施"].detail
+    wb = load_workbook(res.path)
+    assert wb["早見表"]["B4"].value == "×" and wb["調査計画と実施状況"]["A2"].value.startswith("【下書き】")
+    # 計画にない調査時期・分類群の記録
+    with (p / "env" / "observations.csv").open("a", encoding="utf-8") as f:
+        f.write("冬季,St.1,両生類,ニホンアカガエル,,1,\n")
+    res = envplan.run(p, today=today)
+    assert res.extra == [("冬季", "両生類", 1)] and any("計画にない調査時期・分類群の確認記録：両生類・冬季" in n for n in res.notes)
+    # 実施日を書くと実施済み（記録がなくても）
+    plans = envplan.read_plan(path)
+    next(x for x in plans if x.group == "底生動物" and x.season == "春季").done = "2026-06-05"
+    envplan.write_plan(path, plans)
+    res = envplan.run(p, today=today)
+    assert not res.late and any("実施日（2026-06-05）が予定期間" in n for n in res.notes)
