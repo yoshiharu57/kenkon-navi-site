@@ -21,6 +21,7 @@
   <label>主任技術者<input name="主任技術者" value="{{ (d.get('体制') or {}).get('主任技術者', '') }}"></label>
   <label>照査技術者<input name="照査技術者" value="{{ (d.get('体制') or {}).get('照査技術者', '') }}"></label>
   <label class="span">担当技術者（読点区切り、8名まで。照査技術者は兼ねられない）<input name="担当技術者" value="{{ ((d.get('体制') or {}).get('担当技術者') or []) | join('、') }}"></label>
+  <label class="span">個人情報の管理の責任者（個人情報を扱う業務。業務計画書に書く。共通仕様書 第1131条第10項）<input name="個人情報管理責任者" value="{{ (d.get('体制') or {}).get('個人情報管理責任者', '') }}"></label>
   <label class="span">貸与資料（1行に1つ）<textarea name="貸与資料" rows="3">{{ (d.get('貸与資料') or []) | join('\n') }}</textarea></label>
   <label class="span">成果品（1行に1つ）<textarea name="成果品" rows="3">{{ (d.get('成果品') or []) | join('\n') }}</textarea></label>
   <label class="span">特記事項（1行に1つ）<textarea name="特記事項" rows="3">{{ (d.get('特記事項') or []) | join('\n') }}</textarea></label>

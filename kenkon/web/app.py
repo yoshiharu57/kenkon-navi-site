@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, agenda, bridge, changes, check, completion, incidents, liaison, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, agenda, bridge, changes, check, completion, incidents, liaison, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -495,7 +495,8 @@ async def ledger_save(request: Request, folder: str):
     d["適用基準"] = _lines(f.get("適用基準", ""))
     d["打合せ"] = {"回数": _num(f.get("打合せ回数", "")), "時期": [s.strip() for s in re.split(r"[,，、]", f.get("打合せ時期", "")) if s.strip()]}
     d["体制"] = {"主任技術者": f.get("主任技術者", "").strip(), "照査技術者": f.get("照査技術者", "").strip(),
-                "担当技術者": [s.strip() for s in re.split(r"[,，、]", f.get("担当技術者", "")) if s.strip()]}
+                "担当技術者": [s.strip() for s in re.split(r"[,，、]", f.get("担当技術者", "")) if s.strip()],
+                "個人情報管理責任者": f.get("個人情報管理責任者", "").strip()}
     for k in ("貸与資料", "成果品", "特記事項"):
         d[k] = _lines(f.get(k, ""))
     sources = {}
@@ -640,6 +641,12 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         made = f"記録の表（drafts/{incidents.LIST_NAME}）を作りました。" if res.created else ""
         return (f"{made}{res.path.name} を作成しました（{len(res.events)}件、記録が足りないもの・中止中 {len(res.open)}件、"
                 f"確認事項 {len(res.notes)}件。安全確認表のシートつき）" + ("" if final else "（下書き表示つき）")
+                + "。記録は表を開いて技術者が書いてください")
+    if action == "privacy":
+        res = privacy.run(p, draft=not final)
+        made = f"記録の表（{'、'.join('drafts/' + n for n in res.created)}）を作りました。" if res.created else ""
+        return (f"{made}{res.path.name} を作成しました（資料 {len(res.records)}件、返却等・承諾の記録が足りないもの {len(res.open)}件、"
+                f"周知していない従事者 {len(res.untold)}人、確認事項 {len(res.notes)}件）" + ("" if final else "（下書き表示つき）")
                 + "。記録は表を開いて技術者が書いてください")
     if action == "submittals":
         res = submittals.run(p, draft=not final)

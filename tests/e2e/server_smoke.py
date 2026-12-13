@@ -206,6 +206,10 @@ def main() -> int:
         # 完了検査の準備表：成果品と管理状況の記録がそろっているかの一覧
         assert "完了検査準備表.xlsx を作成しました" in run(c, d, "completion")
         download(c, d, "output/完了検査準備表.xlsx")
+        # 個人情報の管理台帳：資料の記録の表と、業務台帳の体制から従事者への周知の表を作る
+        assert "個人情報管理台帳.xlsx を作成しました" in run(c, d, "privacy")
+        wb = load_workbook(io.BytesIO(download(c, d, "output/個人情報管理台帳.xlsx")))
+        assert "従事者への周知" in wb.sheetnames, "従事者への周知のシートがありません"
         # 事故・一時中止等の記録：記録の表（見出しだけ）と安全確認表を作る
         assert "事故・中止等の記録.xlsx を作成しました" in run(c, d, "incidents")
         wb = load_workbook(io.BytesIO(download(c, d, "output/事故・中止等の記録.xlsx")))

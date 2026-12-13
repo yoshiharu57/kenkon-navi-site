@@ -108,11 +108,13 @@ def test_project_flow_and_member_access(web, tmp_path, monkeypatch):
     r = taro.post(f"/p/{folder}/ledger", data={
         "csrf": csrf, "業務番号": "R8-001", "業務名": "町道テスト線設計", "発注者": "架空土木事務所", "業務区分": "設計",
         "着手": "2026-06-01", "完了": "2027-02-26", "業務内容": "道路詳細設計, 0.8, km, 2車線",
-        "主任技術者": "建設 太郎", "照査技術者": "照査 花子", "担当技術者": "照査 花子、担当 一郎"}, follow_redirects=False)
+        "主任技術者": "建設 太郎", "照査技術者": "照査 花子", "担当技術者": "照査 花子、担当 一郎",
+        "個人情報管理責任者": "建設 太郎"}, follow_redirects=False)
     assert "level=err" in r.headers["location"]  # 照査技術者が担当技術者を兼ねている
     import json
     d = json.loads((store.projects_dir() / folder / "ledger.json").read_text(encoding="utf-8"))
     assert d["業務内容"][0] == {"項目": "道路詳細設計", "数量": 0.8, "単位": "km", "備考": "2車線"}
+    assert d["体制"]["個人情報管理責任者"] == "建設 太郎"
 
     # 下書きをアップロードしてWordへ
     r = taro.post(f"/p/{folder}/upload", data={"csrf": csrf, "area": "drafts"},

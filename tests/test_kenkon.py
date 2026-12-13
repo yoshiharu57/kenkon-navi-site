@@ -1707,3 +1707,52 @@ def test_incidents(sample):
     assert step.status == progress.CHECK and "3件" in step.detail
     row = next(r for r in completion.run(p, today=today).rows if r.name.startswith("事故"))
     assert row.state == completion.ACTION and "2件" in row.detail and "一時中止 1件" in row.detail
+
+
+def test_privacy(sample):
+    import csv
+    from kenkon import completion, privacy, progress
+    p = sample("design")
+    assert privacy.open_count(p, ledger.load(p)) is None
+    res = privacy.run(p, today=date(2026, 7, 1))
+    assert res.created == [privacy.LIST_NAME, privacy.STAFF_NAME] and not res.records
+    assert [(s.name, s.role) for s in res.staff] == [("主任 太郎", "主任技術者"), ("照査 花子", "照査技術者"), ("担当 一郎", "担当技術者")]
+    assert "個人情報の管理の責任者が業務台帳" in res.notes[0]
+    # 周知日を書く（書いた日は作り直しても残る）。台帳に増えた人は足される
+    spath = p / "drafts" / privacy.STAFF_NAME
+    rows = list(csv.reader(spath.read_text(encoding="utf-8-sig").splitlines()))
+    rows[1][2] = "2026-06-05"
+    with spath.open("w", encoding="utf-8-sig", newline="") as f:
+        csv.writer(f).writerows(rows)
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    data["体制"]["担当技術者"].append("担当 二郎")
+    data["体制"]["個人情報管理責任者"] = "主任 太郎"
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    assert ledger.load(p).issues == []
+    with (p / "drafts" / privacy.LIST_NAME).open("w", encoding="cp932", newline="") as f:  # Excel の CSV 保存
+        w = csv.writer(f)
+        w.writerow(privacy.COLUMNS)
+        w.writerow(["地権者名簿", "貸与", "2026-06-03", "氏名・住所", "社内サーバー（アクセス制限）", "無", "無", "", "2027/2/20", "返却", ""])
+        w.writerow(["用地調書の写し", "貸与", "2026-06-03", "氏名・地番", "鍵付き書庫", "有", "無", "", "", "", ""])
+        w.writerow(["聞き取り記録", "収集", "2026-07-10", "氏名・電話番号", "", "無", "有", "2026-07-01", "2027-02-25", "消去", ""])
+    res = privacy.run(p, today=date(2027, 3, 5))
+    assert res.manager == "主任 太郎"
+    assert [s.name for s in res.staff] == ["主任 太郎", "照査 花子", "担当 一郎", "担当 二郎"]
+    assert res.staff[0].told == date(2026, 6, 5) and len(res.untold) == 3
+    assert res.records[0].returned == date(2027, 2, 20)
+    n = "\n".join(res.notes)
+    assert "用地調書の写し：発注者から提供を受けた個人情報の資料は、発注者の指示又は承諾がなければ複写" in n
+    assert "用地調書の写し：契約の終了後は速やかに返却" in n
+    assert "聞き取り記録：個人情報を取得するときは、あらかじめ本人に利用目的を明示" in n
+    assert "聞き取り記録：保管場所が空欄" in n and "聞き取り記録：廃棄・消去は発注者の指示" in n
+    assert "個人情報の管理の責任者" not in n and "地権者名簿：" not in n
+    assert "照査 花子：個人情報の保護に関して必要な事項を周知した日が空欄" in n
+    assert [r.name for r in res.open] == ["用地調書の写し"]
+    led = ledger.load(p)
+    assert privacy.open_count(p, led) == (1, 3, True)
+    step = next(s for s in progress.steps(p, led) if s.label.startswith("個人情報"))
+    assert step.status == progress.CHECK and "周知していない従事者 3人" in step.detail
+    dl = [d for d in progress.deadlines(p, led, date(2027, 3, 5)) if d.label.startswith("個人情報")]
+    assert len(dl) == 1 and dl[0].day == date(2027, 2, 26) and dl[0].left == -7
+    row = next(r for r in completion.run(p, today=date(2027, 3, 5)).rows if r.name == "個人情報の管理")
+    assert row.state == completion.ACTION and "資料 1件" in row.detail

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import incidents, liaison, loans, meeting_items, repairs, subcontract, report, sitework, submittals
+from . import incidents, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
 PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
@@ -61,6 +61,7 @@ BUTTONS = {
     "subcontract": "再委託の管理表を作る",
     "liaison": "関係者との協議記録を作る",
     "incidents": "事故・一時中止等の記録を作る",
+    "privacy": "個人情報の管理台帳を作る",
 }
 
 
@@ -252,6 +253,21 @@ def steps(project: Path, led) -> list[Step]:
                    "完了検査の準備（成果品と管理状況の記録）", "completion",
                    "業務の終わりに作る（第1117条・第1119条。検査の前に記録がそろっているか）"))
 
+    pv = privacy.open_count(p, led)
+    if pv is None:
+        s.append(Step("個人情報の管理（複製・返却等・周知）", NA, "個人情報を含む資料を扱うときに使う（第1131条）", "privacy"))
+    else:
+        st = _made(_files(out, privacy.OUT_NAME), _files(p / "drafts", "個人情報*.csv") + [p / "ledger.json"],
+                   "個人情報の管理（複製・返却等・周知）", "privacy")
+        recs, untold, has_manager = pv
+        why = [x for x in ("管理の責任者が未定" if not has_manager else "",
+                           f"周知していない従事者 {untold}人" if untold else "") if x]
+        if st.status == DONE and why:
+            st.status, st.detail = CHECK, "、".join(why) + "（第1131条）"
+        elif st.status == DONE and recs:
+            st.detail = f"返却等・承諾の記録がない資料 {recs}件（契約の終了後速やかに返却等）"
+        s.append(st)
+
     ic = p / "drafts" / incidents.LIST_NAME
     if ic.exists():
         st = _made(_files(out, incidents.OUT_NAME), [ic], "事故・臨機の措置・一時中止", "incidents")
@@ -384,6 +400,11 @@ def deadlines(project: Path, led, today: date | None = None) -> list[Deadline]:
     for name, due in sitework.id_deadlines(p, today):
         items.append(Deadline(f"身分証明書の返却（{name}）", due, (due - today).days,
                               note="立入作業の完了後10日以内（休日等を除く）。第1116条第4項"))
+
+    pv = privacy.open_count(p, led)
+    if end and pv and pv[0]:
+        items.append(Deadline("個人情報の資料の返却等（契約の終了後速やかに）", end, (end - today).days,
+                              note=f"返却等・承諾の記録なし {pv[0]}件。第1131条第8項"))
 
     for r in repairs.open_items(p) or []:
         if r.due and not r.finished:

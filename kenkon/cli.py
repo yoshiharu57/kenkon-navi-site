@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import agenda, bridge, changes, check, completion, incidents, liaison, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import agenda, bridge, changes, check, completion, incidents, liaison, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -290,6 +290,16 @@ def cmd_incidents(a):
         print(f"  確認: {w}")
 
 
+def cmd_privacy(a):
+    res = privacy.run(_project(a.project), draft=not a.final)
+    if res.created:
+        print(f"記録の表（{'、'.join('drafts/' + n for n in res.created)}）を作りました。個人情報を含む資料と周知日を書いてください")
+    print(f"個人情報管理台帳を出力しました: {res.path}（資料 {len(res.records)}件、返却等・承諾の記録が足りないもの {len(res.open)}件、"
+          f"周知していない従事者 {len(res.untold)}人）" + ("" if a.final else "（下書き表示つき）"))
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
 def cmd_submittals(a):
     res = submittals.run(_project(a.project), draft=not a.final)
     left = [x for x in res.items if not x.submitted]
@@ -532,6 +542,11 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_incidents)
+
+    s = sub.add_parser("privacy", help="個人情報の管理台帳（資料の複製・承諾・返却等、従事者への周知）を作る")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_privacy)
 
     s = sub.add_parser("submittals", help="提出書類の管理簿（業務計画書・着手・テクリス登録・成果品の期限と提出日）を作る")
     s.add_argument("project")
