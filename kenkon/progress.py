@@ -406,13 +406,13 @@ def steps(project: Path, led) -> list[Step]:
 
     ic = p / "drafts" / incidents.LIST_NAME
     if ic.exists():
-        st = _made(_files(out, incidents.OUT_NAME), [ic], "事故・臨機の措置・一時中止", "incidents")
+        st = _made(_files(out, incidents.OUT_NAME), [ic], "事故・臨機の措置・一時中止・不当介入", "incidents")
         left = incidents.open_items(p) or []
         if st.status == DONE and left:
-            st.status, st.detail = CHECK, f"報告・事故報告書の記録が足りないもの、中止中のもの {len(left)}件"
+            st.status, st.detail = CHECK, f"報告・通報・事故報告書の記録が足りないもの、中止中のもの {len(left)}件"
         s.append(st)
     else:
-        s.append(Step("事故・臨機の措置・一時中止", NA, "起きたときに記録する（第1124条・第1132条・第1133条）", "incidents"))
+        s.append(Step("事故・臨機の措置・一時中止・不当介入", NA, "起きたときに記録する（第1124条・第1132条・第1133条・第1137条）", "incidents"))
 
     li = p / "drafts" / liaison.LIST_NAME
     if li.exists():

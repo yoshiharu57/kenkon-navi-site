@@ -81,7 +81,7 @@ python -m kenkon completion projects/<業務フォルダ>                   # �
 python -m kenkon repairs projects/<業務フォルダ>                      # 修補の管理表（検査職員の修補の指示・期限・完了の確認。第1120条。記録は drafts/修補の記録.csv）
 python -m kenkon subcontract projects/<業務フォルダ>                  # 再委託の管理表（区分・発注者の承諾・書面の契約・業務委託料に対する割合。第1128条。記録は drafts/再委託.csv）
 python -m kenkon liaison projects/<業務フォルダ>                      # 関係官公庁・地元関係者との協議記録（監督職員への報告・承諾。第1114条・第1115条。記録は drafts/関係者との協議.csv）
-python -m kenkon incidents projects/<業務フォルダ>                    # 事故・臨機の措置・一時中止の記録と屋外作業の安全確認表（第1124条・第1132条・第1133条。記録は drafts/事故・中止等の記録.csv）
+python -m kenkon incidents projects/<業務フォルダ>                    # 事故・臨機の措置・一時中止・不当介入の記録と屋外作業の安全確認表（第1124条・第1132条・第1133条・第1137条。記録は drafts/事故・中止等の記録.csv）
 python -m kenkon privacy projects/<業務フォルダ>                      # 個人情報の管理台帳（資料の複製・承諾・返却等、従事者への周知。第1131条。記録は drafts/個人情報管理台帳.csv・個人情報_周知.csv）
 python -m kenkon staff [--days 90]                                    # 技術者の配置（業務ごとの体制）と資格の有効期限。会社の技術者名簿は projects/技術者名簿.csv
 python -m kenkon deadlines [--days 30]                               # すべての業務の期限の一覧（過ぎたもの・近いもの）。期限一覧.xlsx と予定表に取り込める 期限一覧.ics も出す

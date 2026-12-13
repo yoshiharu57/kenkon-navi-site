@@ -1744,11 +1744,11 @@ def test_incidents(sample):
     with (p / "drafts" / incidents.LIST_NAME).open("w", encoding="cp932", newline="") as f:  # Excel の CSV 保存
         w = csv.writer(f)
         w.writerow(incidents.COLUMNS)
-        w.writerow(["2026-07-15", "事故", "架空市一町", "測量中に転倒（軽傷）", "2026-07-15", "2026-07-17", "", "", ""])
-        w.writerow(["2026/8/20", "臨機の措置", "架空川", "増水のため機材を撤収", "", "", "", "", ""])
-        w.writerow(["2026-09-01", "一時中止", "架空市二町", "立ち入り許可が得られない", "2026-09-01", "", "", "2026-09-21", ""])
-        w.writerow(["2026-09-25", "一時中止", "架空市三町", "関連業務の遅れ", "2026-09-25", "", "現場はそのまま", "", ""])
-        w.writerow(["2026-09-28", "事故", "架空市一町", "車両の接触", "", "", "", "", ""])
+        w.writerow(["2026-07-15", "事故", "架空市一町", "測量中に転倒（軽傷）", "", "2026-07-15", "2026-07-17", "", "", ""])
+        w.writerow(["2026/8/20", "臨機の措置", "架空川", "増水のため機材を撤収", "", "", "", "", "", ""])
+        w.writerow(["2026-09-01", "一時中止", "架空市二町", "立ち入り許可が得られない", "", "2026-09-01", "", "", "2026-09-21", ""])
+        w.writerow(["2026-09-25", "一時中止", "架空市三町", "関連業務の遅れ", "", "2026-09-25", "", "現場はそのまま", "", ""])
+        w.writerow(["2026-09-28", "事故", "架空市一町", "車両の接触", "", "", "", "", "", ""])
     today = date(2026, 10, 1)
     res = incidents.run(p, today=today)
     ev = res.events
@@ -1767,6 +1767,36 @@ def test_incidents(sample):
     assert step.status == progress.CHECK and "3件" in step.detail
     row = next(r for r in completion.run(p, today=today).rows if r.name.startswith("事故"))
     assert row.state == completion.ACTION and "2件" in row.detail and "一時中止 1件" in row.detail
+
+    # 第1137条 不当介入：警察への通報と発注者への報告。前の版の表（警察への通報日の列がない）には列を足す
+    path = p / "drafts" / incidents.LIST_NAME
+    old_cols = [c for c in incidents.COLUMNS if c != incidents.POLICE] + ["メモ"]
+    with path.open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(old_cols)
+        w.writerow(["2026-07-15", "事故", "架空市一町", "測量中に転倒（軽傷）", "2026-07-15", "2026-07-17", "", "", "", "残す"])
+        w.writerow(["2026-09-10", "不当介入", "架空市一町", "下請負人が現場で不当な要求を受けた", "", "", "", "", "", ""])
+    res = incidents.run(p, today=today)
+    n = "\n".join(res.notes)
+    assert "「警察への通報日」の列を足しました" in n
+    head = next(csv.reader(path.read_text(encoding="utf-8-sig").splitlines()))
+    assert head == list(incidents.COLUMNS) + ["メモ"]
+    assert "残す" in path.read_text(encoding="utf-8-sig") and not res.events[0].open
+    assert "記録2（不当介入・令和8年9月10日）：暴力団員等による不当介入は断固として拒否し" in n
+    assert "第1137条第2項）。監督職員への報告日を書いてください" in n and "第1137条第4項" in n
+    assert [e.no for e in res.open] == [2]
+    with path.open("a", encoding="utf-8-sig", newline="") as f:
+        csv.writer(f).writerow(["2026-09-11", "不当介入", "架空市二町", "電話で不当な要求", "2026-09-10", "2026-09-12", "", "", "", "", ""])
+    res = incidents.run(p, today=today)
+    n = "\n".join(res.notes)
+    assert "列を足しました" not in n and "記録3（不当介入・令和8年9月11日）：警察への通報日が日付より前です" in n
+    assert res.events[2].police == date(2026, 9, 10) and not res.events[2].open
+    wb = load_workbook(res.path)
+    ws = wb["事故・中止等の記録"]
+    assert ws.cell(row=4, column=6).value == "警察への通報日" and ws.cell(row=6, column=6).fill.fgColor.rgb.endswith("FDE2E2")
+    assert ws.cell(row=7, column=6).value == "令和8年9月10日"
+    row = next(r for r in completion.run(p, today=today).rows if r.name.startswith("事故"))
+    assert row.basis.endswith("第1137条") and "通報" in row.detail
 
 
 def test_privacy(sample):

@@ -1,4 +1,4 @@
-"""事故・臨機の措置・一時中止の記録と安全確認表（python -m kenkon incidents、画面の「事故・一時中止等の記録を作る」）。
+"""事故・臨機の措置・一時中止・不当介入の記録と安全確認表（python -m kenkon incidents、画面の「事故・一時中止等の記録を作る」）。
 
 栃木県 業務委託共通仕様書（令和2年度版）
 - 第1132条第8項：屋外の作業中に事故等が発生した場合は、直ちに監督職員に報告し、監督職員が指示する様式で
@@ -6,6 +6,9 @@
 - 第1133条第1項：災害防止等のため必要なときは臨機の措置をとり、その内容をすみやかに監督職員に報告する
 - 第1124条：発注者は業務の全部又は一部を一時中止させることができる。屋外の現場の保全は監督職員の指示に従う（第3項）
 - 第1132条第1項〜第7項：屋外で作業するときの安全の確保（安全確認表のシートにする）
+- 第1137条（原本 p.3-1-23）：暴力団員等による不当介入を受けた場合は断固として拒否し、受けた時点で速やかに警察に
+  通報し、捜査上必要な協力を行う（下請負人等が受けたことを認知した場合も同様。第1項）。通報・協力を行った場合は
+  速やかにその内容を発注者に報告する（第2項）。工程に遅れが生じる等の被害が生じた場合は発注者と協議する（第4項）
 
 - 記録は drafts/事故・中止等の記録.csv（画面の「編集」で書く）。なければ見出しだけの表を作る。記録は技術者が書く。
 - 報告までの日数・一時中止の日数はプログラムが数える（暦日）。
@@ -25,10 +28,11 @@ from .forms import wareki
 
 LIST_NAME = "事故・中止等の記録.csv"     # drafts/ に置く
 OUT_NAME = "事故・中止等の記録.xlsx"
-COLUMNS = ("日付", "種類", "場所", "内容", "監督職員への報告日", "報告書の提出日", "監督職員の指示", "再開日", "備考")
-ACCIDENT, MEASURE, SUSPEND = "事故", "臨機の措置", "一時中止"
-KINDS = (ACCIDENT, MEASURE, SUSPEND)
-BASIS = "栃木県 業務委託共通仕様書（令和2年度版）第1124条・第1132条・第1133条"
+POLICE = "警察への通報日"
+COLUMNS = ("日付", "種類", "場所", "内容", POLICE, "監督職員への報告日", "報告書の提出日", "監督職員の指示", "再開日", "備考")
+ACCIDENT, MEASURE, SUSPEND, INTERFERENCE = "事故", "臨機の措置", "一時中止", "不当介入"
+KINDS = (ACCIDENT, MEASURE, SUSPEND, INTERFERENCE)
+BASIS = "栃木県 業務委託共通仕様書（令和2年度版）第1124条・第1132条・第1133条・第1137条"
 
 # 第1132条から：屋外で作業する前に確かめること（安全確認表）
 SAFETY = (
@@ -56,6 +60,7 @@ class Event:
     kind: str
     place: str
     what: str
+    police: date | None
     reported: date | None
     report_doc: date | None
     order: str
@@ -81,6 +86,8 @@ class Event:
             return not self.reported
         if self.kind == SUSPEND:
             return not self.resumed
+        if self.kind == INTERFERENCE:
+            return not (self.police and self.reported)
         return True
 
 
@@ -127,7 +134,8 @@ def load(path: Path, notes: list[str]) -> list[Event]:
     for n, r in enumerate(_read(path), 1):
         w = f"記録{n}"
         out.append(Event(n, _day(r.get("日付", ""), w + "の日付", notes), r.get("種類", ""), r.get("場所", ""),
-                         r.get("内容", ""), _day(r.get("監督職員への報告日", ""), w + "の報告日", notes),
+                         r.get("内容", ""), _day(r.get(POLICE, ""), w + "の" + POLICE, notes),
+                         _day(r.get("監督職員への報告日", ""), w + "の報告日", notes),
                          _day(r.get("報告書の提出日", ""), w + "の報告書の提出日", notes), r.get("監督職員の指示", ""),
                          _day(r.get("再開日", ""), w + "の再開日", notes), r.get("備考", "")))
     return out
@@ -152,6 +160,17 @@ def check(events: list[Event], today: date) -> list[str]:
                 notes.append(f"{w}：監督職員が指示する様式で事故報告書を速やかに提出する（第1132条第8項）。提出日を書いてください")
             elif e.day and e.report_doc < e.day:
                 notes.append(f"{w}：事故報告書の提出日が日付より前です")
+        if e.kind == INTERFERENCE:
+            if not e.police:
+                notes.append(f"{w}：暴力団員等による不当介入は断固として拒否し、受けた時点で速やかに警察に通報する"
+                             "（下請負人等が受けたことを知った場合も同じ。第1137条第1項）。警察への通報日を書いてください")
+            elif e.day and e.police < e.day:
+                notes.append(f"{w}：警察への通報日が日付より前です")
+            if not e.reported:
+                notes.append(f"{w}：警察への通報・捜査への協力を行ったときは、速やかにその内容を発注者に報告する"
+                             "（第1137条第2項）。監督職員への報告日を書いてください")
+            notes.append(f"{w}：不当介入で工程に遅れが生じる等の被害が生じたときは、発注者と協議する（第1137条第4項）。"
+                         "協議したら「打合せ記録簿」に残し、履行期間の変更が必要か確かめてください（「履行期間の変更を整理する」）")
         if e.kind == MEASURE and not e.reported:
             notes.append(f"{w}：臨機の措置をとったときは、その内容をすみやかに監督職員に報告する（第1133条第1項）。報告日を書いてください")
         if e.kind == SUSPEND:
@@ -195,33 +214,36 @@ def write_excel(res: Result, led, out: Path, draft: bool) -> Path:
     wb = Workbook()
     ws = wb.active
     ws.title = "事故・中止等の記録"
-    ws["A1"] = f"{led.get('業務名') or ''}　事故・臨機の措置・一時中止の記録"
+    ws["A1"] = f"{led.get('業務名') or ''}　事故・臨機の措置・一時中止・不当介入の記録"
     ws["A1"].font = Font(name="游ゴシック", bold=True, size=14)
     ws["A2"] = ("【下書き】" if draft else "") + f"業務番号 {led.get('業務番号') or ''}　{BASIS}。" \
-        f"全{len(res.events)}件（報告・報告書の記録が足りないもの、中止中のもの {len(res.open)}件）。日数は暦日で数えた"
+        f"全{len(res.events)}件（報告・通報・報告書の記録が足りないもの、中止中のもの {len(res.open)}件）。日数は暦日で数えた"
     ws["A2"].font = _RED if draft else _F
-    _head(ws, 4, [("No.", 5), ("日付", 15), ("種類", 11), ("場所", 16), ("内容", 34), ("報告日", 15), ("報告まで", 9),
+    _head(ws, 4, [("No.", 5), ("日付", 15), ("種類", 11), ("場所", 16), ("内容", 34), ("警察への通報日", 15), ("報告日", 15), ("報告まで", 9),
                   ("報告書の提出日", 15), ("監督職員の指示", 26), ("再開日", 15), ("中止の日数", 10), ("備考", 18)])
     d = lambda x: wareki(x) if x else ""  # noqa: E731
     for i, e in enumerate(res.events, 5):
         days, stop = e.days_to_report, e.stopped_days(res.today)
-        vals = [e.no, d(e.day), e.kind or "[要確認：種類]", e.place, e.what, d(e.reported),
+        vals = [e.no, d(e.day), e.kind or "[要確認：種類]", e.place, e.what,
+                d(e.police) if e.kind == INTERFERENCE else "", d(e.reported),
                 f"{days}日" if days is not None else "", d(e.report_doc) if e.kind == ACCIDENT else "", e.order,
                 d(e.resumed) if e.kind == SUSPEND else "",
                 (f"{stop}日" + ("" if e.resumed else "（中止中）")) if stop is not None else "", e.note]
         for c, v in enumerate(vals, 1):
             cell = ws.cell(row=i, column=c, value=v)
             cell.font, cell.border, cell.alignment = _F, _BOX, Alignment(wrap_text=True, vertical="top")
-        if e.kind in (ACCIDENT, MEASURE) and not e.reported:
+        if e.kind in (ACCIDENT, MEASURE, INTERFERENCE) and not e.reported:
+            ws.cell(row=i, column=7).fill = _NG
+        if e.kind == INTERFERENCE and not e.police:
             ws.cell(row=i, column=6).fill = _NG
         if e.kind == ACCIDENT and not e.report_doc:
-            ws.cell(row=i, column=8).fill = _NG
+            ws.cell(row=i, column=9).fill = _NG
         if e.kind == SUSPEND and not e.resumed:
-            ws.cell(row=i, column=11).fill = _WARN
+            ws.cell(row=i, column=12).fill = _WARN
         if e.kind not in KINDS:
             ws.cell(row=i, column=3).font = _RED
     if not res.events:
-        ws.cell(row=5, column=1, value="事故・臨機の措置・一時中止の記録はありません（drafts/事故・中止等の記録.csv に書く）").font = _F
+        ws.cell(row=5, column=1, value="事故・臨機の措置・一時中止・不当介入の記録はありません（drafts/事故・中止等の記録.csv に書く）").font = _F
     ws.freeze_panes = "A5"
     _print(ws, "4:4")
 
@@ -250,6 +272,28 @@ def write_excel(res: Result, led, out: Path, draft: bool) -> Path:
     return out
 
 
+def _add_columns(path: Path) -> bool:
+    """前の版で作った表に新しい列（警察への通報日）を足す（書いた記録はそのまま）。足したら True。"""
+    try:
+        raw = path.read_bytes()
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = raw.decode("cp932")
+        head = next(csv.reader(text.splitlines()), [])
+        if not head or POLICE in [h.strip() for h in head]:
+            return False
+        rows = _read(path)
+    except (OSError, UnicodeDecodeError, csv.Error):
+        return False
+    extra = [h.strip() for h in head if h.strip() and h.strip() not in COLUMNS]  # 技術者が足した列も残す
+    with path.open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(COLUMNS) + extra, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+    return True
+
+
 def run(project_dir: str | Path, draft: bool = True, today: date | None = None) -> Result:
     from . import ledger
     project = Path(project_dir)
@@ -262,6 +306,8 @@ def run(project_dir: str | Path, draft: bool = True, today: date | None = None) 
         with path.open("w", encoding="utf-8-sig", newline="") as f:  # Excel で開けるよう BOM つき
             csv.writer(f).writerow(COLUMNS)
     notes: list[str] = []
+    if not created and _add_columns(path):
+        notes.append(f"記録の表に「{POLICE}」の列を足しました（不当介入を記録するため。第1137条）")
     events = load(path, notes)
     notes += check(events, today)
     res = Result(Path(), events, created, notes, today)
@@ -270,7 +316,7 @@ def run(project_dir: str | Path, draft: bool = True, today: date | None = None) 
 
 
 def open_items(project: Path) -> list[Event] | None:
-    """報告・報告書の記録が足りない事故・臨機の措置と、再開していない一時中止。記録がなければ None。"""
+    """報告・報告書の記録が足りない事故・臨機の措置、通報・報告の記録が足りない不当介入と、再開していない一時中止。記録がなければ None。"""
     path = Path(project) / "drafts" / LIST_NAME
     if not path.exists():
         return None

@@ -389,7 +389,7 @@ def cmd_liaison(a):
 def cmd_incidents(a):
     res = incidents.run(_project(a.project), draft=not a.final)
     if res.created:
-        print(f"記録の表（drafts/{incidents.LIST_NAME}）を作りました。事故・臨機の措置・一時中止があったときに書いてください")
+        print(f"記録の表（drafts/{incidents.LIST_NAME}）を作りました。事故・臨機の措置・一時中止・不当介入があったときに書いてください")
     print(f"事故・中止等の記録を出力しました: {res.path}（{len(res.events)}件、記録が足りないもの・中止中 {len(res.open)}件。"
           "安全確認表のシートつき）" + ("" if a.final else "（下書き表示つき）"))
     for w in res.notes:
@@ -679,7 +679,7 @@ def main(argv=None):
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_liaison)
 
-    s = sub.add_parser("incidents", help="事故・臨機の措置・一時中止の記録と屋外作業の安全確認表を作る")
+    s = sub.add_parser("incidents", help="事故・臨機の措置・一時中止・不当介入の記録と屋外作業の安全確認表を作る")
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_incidents)

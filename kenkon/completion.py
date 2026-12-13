@@ -318,11 +318,11 @@ def _manage(p: Path, led, today: date, notes: list[str]) -> list[Row]:
     if evs is not None:
         must = [e for e in evs if e.kind != incidents.SUSPEND]
         stop = [e for e in evs if e.kind == incidents.SUSPEND]
-        rows.append(Row(MANAGE, "事故・臨機の措置・一時中止", "第1124条・第1132条・第1133条",
+        rows.append(Row(MANAGE, "事故・臨機の措置・一時中止・不当介入", "第1124条・第1132条・第1133条・第1137条",
                         ACTION if must else (ENGINEER if stop else READY),
-                        "、".join(x for x in (f"報告・事故報告書の記録が足りない {len(must)}件" if must else "",
+                        "、".join(x for x in (f"報告・通報・事故報告書の記録が足りない {len(must)}件" if must else "",
                                               f"再開日のない一時中止 {len(stop)}件" if stop else "") if x)
-                        or "報告・事故報告書の記録あり", "incidents"))
+                        or "報告・通報・事故報告書の記録あり", "incidents"))
 
     talks = liaison.open_items(p)
     if talks is not None:
