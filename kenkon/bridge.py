@@ -447,7 +447,7 @@ def run(project_dir: str | Path, final: bool = False) -> tuple[Path, Inspection]
 SUMMARY_NAME = "点検結果総括表.xlsx"
 LIST_NAME = "橋梁一覧.csv"
 LIST_COLUMNS = ("No.", "橋梁名", "フリガナ", "路線名", "所在地", "緯度", "経度", "施設ID", "管理者名",
-                "架設年度", "橋長", "幅員", "橋梁形式", "前回点検年月日", "前回の区分")
+                "架設年度", "橋長", "幅員", "橋梁形式", "前回点検年月日", "前回の区分", "点検予定日")
 PLACEHOLDER = "[橋梁名]"
 _BAD_FILE_CHARS = re.compile(r'[\\/:*?"<>|]')
 

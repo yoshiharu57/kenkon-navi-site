@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import basis, envplan, incidents, inquiries, thirdparty, sensitive, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
+from . import basis, bridgestatus, envplan, incidents, inquiries, thirdparty, sensitive, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
 PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
@@ -52,6 +52,7 @@ BUTTONS = {
     "planchange": "業務計画書の変更を確かめる",
     "inquiries": "質疑応答の記録を作る",
     "thirdparty": "第三者被害・応急措置の記録を作る",
+    "bridgestatus": "橋ごとの点検の進み具合を作る",
     "sensitive": "重要種の位置の確認",
     "loans": "貸与資料の管理簿を作る",
     "monthly": "履行状況報告書を作る",
@@ -106,6 +107,19 @@ def _sensitive_step(p: Path) -> Step:
         elif not res.public_files and res.species:
             st.detail = "公開版（ファイル名に「公開」）はまだありません"
     return st
+
+
+def _bridgestatus_step(p: Path) -> Step:
+    label = "橋ごとの点検の進み具合"
+    res = bridgestatus.build(p)
+    if not res.rows:
+        return Step(label, TODO, "bridge/ に点検データも橋梁一覧もありません", "bridgestatus")
+    n, ok = len(res.rows), res.count(bridgestatus.CONFIRMED)
+    site = sum(1 for r in res.rows if r.done_on_site)
+    detail = f"全{n}橋のうち現地点検済み {site}橋、区分確定 {ok}橋"
+    if res.late:
+        return Step(label, CHECK, f"{detail}。点検予定日を過ぎた橋 {len(res.late)}橋（{'、'.join(r.name for r in res.late[:3])}）", "bridgestatus")
+    return Step(label, DONE if ok == n else CHECK, detail if ok == n else f"{detail}（区分の確定は技術者）", "bridgestatus")
 
 
 def _thirdparty_step(p: Path) -> Step:
@@ -225,6 +239,7 @@ def steps(project: Path, led) -> list[Step]:
             if not _files(out, SUMMARY_NAME) or made < len(data):
                 st.status, st.detail = CHECK, f"点検データ {len(data)}橋のうち国交省様式 {made}件。作り直してください"
         s.append(st)
+        s.append(_bridgestatus_step(p))
         s.append(_thirdparty_step(p))
     if kind == "環境調査":
         ep = envplan.load(p, led)
@@ -479,6 +494,13 @@ def deadlines(project: Path, led, today: date | None = None) -> list[Deadline]:
             label = it.name + ("" if it.standard else "の提出")
             note = note or it.basis
         items.append(Deadline(label, it.due, (it.due - today).days, done, note))
+
+    if str(led.get("業務区分") or "") == "橋梁点検":
+        upcoming = bridgestatus.build(p, today).upcoming
+        if upcoming:
+            r, more = upcoming[0], len(upcoming) - 1
+            items.append(Deadline(f"橋梁点検の予定：{r.name}" + (f" ほか（予定あり {more}橋）" if more else ""), r.planned,
+                                  (r.planned - today).days, note="橋梁一覧の点検予定日（定期点検実施年月日を書くと済）"))
 
     if (p / schedule.FILE).exists() and start and end:
         try:

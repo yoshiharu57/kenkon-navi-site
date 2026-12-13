@@ -21,7 +21,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
-from . import basis as basis_mod, delivery, envplan, inquiries, thirdparty, sensitive, planchange, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
+from . import basis as basis_mod, bridgestatus, delivery, envplan, inquiries, thirdparty, sensitive, planchange, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
 from .forms import wareki
 from .monthly import month_end, wareki_month
 
@@ -243,6 +243,12 @@ def _manage(p: Path, led, today: date, notes: list[str]) -> list[Row]:
                             if left else f"計画 {len(ep.plans)}件すべて実施の記録あり", "envplan"))
 
     if led.get("業務区分") == "橋梁点検":
+        bs = bridgestatus.build(p, today)
+        if bs.rows:
+            left = [r for r in bs.rows if r.state != bridgestatus.CONFIRMED or r.sheets != "作成済み"]
+            rows.append(Row(MANAGE, "全橋の点検・区分の確定・様式の作成", "道路橋定期点検要領", ACTION if left else READY,
+                            f"残り {len(left)}橋（" + "、".join(f"{r.name}：{r.state if r.state != bridgestatus.CONFIRMED else '様式を作り直す'}" for r in left[:3]) + "）"
+                            if left else f"{len(bs.rows)}橋すべて区分確定・様式作成済み", "bridgestatus"))
         t_open = thirdparty.open_count(p)
         if t_open is not None:
             rows.append(Row(MANAGE, "第三者被害・応急措置の記録", "道路橋定期点検要領 様式3", ENGINEER if t_open else READY,

@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import agenda, basis, envplan, inquiries, thirdparty, sensitive, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import agenda, basis, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -129,6 +129,15 @@ def cmd_quantity(a):
         print("quantities/ に計算データ（*.yaml）がありません。")
     for o in outs:
         print(f"{'数量集計表' if o.name == quantity.SUMMARY_NAME else '数量計算書'}を出力しました: {o}")
+
+
+def cmd_bridgestatus(a):
+    res = bridgestatus.run(_project(a.project), draft=not a.final)
+    counts = "、".join(f"{s} {res.count(s)}橋" for s in bridgestatus.ORDER if res.count(s))
+    print(f"橋ごとの点検の進み具合を出力しました: {res.path}（全{len(res.rows)}橋：{counts}。点検予定日を過ぎた橋 {len(res.late)}橋）"
+          + ("" if a.final else "（下書き表示つき）"))
+    for w in res.notes:
+        print(f"  確認: {w}")
 
 
 def cmd_bridge(a):
@@ -569,6 +578,11 @@ def main(argv=None):
     s.add_argument("--final", action="store_true",
                    help="国交省様式の下書き表示を外す（健全性の診断の区分を技術者が確定した後、技術者の指示があるときだけ）")
     s.set_defaults(func=cmd_bridge)
+
+    s = sub.add_parser("bridgestatus", help="橋ごとの点検の進み具合（予定日・実施日・記録・写真・区分の確定・様式の作成、前回から5年）を作る")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_bridgestatus)
 
     s = sub.add_parser("redlist", help="公表されたレッドリストの Excel から重要種リスト（redlist.csv）を作る")
     s.add_argument("source", help="栃木県版レッドリスト（2023年版）の Excel、またはそれを入れたフォルダ")

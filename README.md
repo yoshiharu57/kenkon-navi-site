@@ -62,6 +62,7 @@ python -m kenkon schedule projects/<業務フォルダ> [--final]           # �
 python -m kenkon quantity projects/<業務フォルダ>                     # 数量計算書（ファイルごと）と数量集計表（業務全体）
 python -m kenkon parts                                              # 数量計算の部品（よく使う式）の一覧
 python -m kenkon bridge  projects/<業務フォルダ> [--final]            # 点検調書（下書き）・国交省の点検記録様式1〜3（1橋ごと）と点検結果総括表
+python -m kenkon bridgestatus projects/<業務フォルダ>                 # 橋ごとの点検の進み具合（点検予定日・実施日・記録・写真・区分の確定・様式の作成、前回から5年）
 python -m kenkon env     projects/<業務フォルダ>                      # 確認種リストと重要種の照合（栃木県版レッドリスト2023）
 python -m kenkon redlist <レッドリストのExcelのフォルダ>               # 重要種リスト（redlist.csv）を作り直す
 python -m kenkon form    projects/<業務フォルダ> [差し込み定義] [--draft drafts/打合せ記録簿.md]  # 発注者の様式（Excel）に差し込む

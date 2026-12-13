@@ -2219,3 +2219,53 @@ def test_sensitive(sample):
     assert step().status == progress.DONE
     assert completion.run(p).rows and {r.name: r for r in completion.run(p).rows}["重要種の位置の取扱い（公開版）"].state == completion.READY
     assert not delivery.check_file(p, "delivery/報告書_公開.md")
+
+
+def test_bridgestatus(sample):
+    import csv
+    from kenkon import bridgestatus, completion
+    p = sample("bridge")
+    today = date(2026, 11, 10)
+    with (p / "bridge" / bridge.LIST_NAME).open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, bridge.LIST_COLUMNS)
+        w.writeheader()
+        w.writerow({"No.": "1", "橋梁名": "サンプル橋", "前回点検年月日": "2021-10-20", "点検予定日": "2026-10-10"})
+        w.writerow({"No.": "2", "橋梁名": "二の橋", "点検予定日": "2026-11-01"})
+        w.writerow({"No.": "3", "橋梁名": "三の橋", "前回点検年月日": "2021-06-01", "点検予定日": "2026-12-01"})
+        w.writerow({"No.": "4", "橋梁名": "四の橋", "点検予定日": "11月"})
+    (p / "photos" / "P020.jpg").unlink()
+    import os
+    for out in (p / "output").glob("点検*_サンプル橋.xlsx"):   # サンプルの様式は点検データより古いものとする
+        os.utime(out, (0, 0))
+    res = bridgestatus.build(p, today)
+    by = {r.name: r for r in res.rows}
+    assert [r.name for r in res.rows] == ["サンプル橋", "二の橋", "三の橋", "四の橋"]
+    s = by["サンプル橋"]
+    assert s.state == bridgestatus.DRAFT and s.draft == "III" and s.inspected == date(2026, 10, 15) and s.records == 5
+    assert s.missing_photos == ["P020.jpg"] and s.sheets.startswith("作り直す")   # サンプルの output は古い
+    assert not any("5年" in n for n in s.notes)   # 2021-10-20 から 2026-10-15 は5年以内
+    assert by["二の橋"].state == bridgestatus.NO_DATA and [r.name for r in res.late] == ["二の橋"]
+    assert any("三の橋: 前回点検（2021-06-01）から5年を超えます（今回の予定（2026-12-01）" in n for n in res.notes)
+    assert any("点検予定日は YYYY-MM-DD" in n for n in res.notes)
+    st = next(x for x in progress.steps(p, ledger.load(p)) if x.label == "橋ごとの点検の進み具合")
+    assert st.status == progress.CHECK and "二の橋" in st.detail
+    dl = [d for d in progress.deadlines(p, ledger.load(p), today=today) if d.label.startswith("橋梁点検の予定")]
+    assert dl and dl[0].label == "橋梁点検の予定：二の橋 ほか（予定あり 1橋）" and dl[0].left == -9
+    # 点検データを作り、区分を確定する
+    bridge.run_all(p)
+    import yaml
+    f = p / "bridge" / "inspection.yaml"
+    data = yaml.safe_load(f.read_text(encoding="utf-8"))
+    data["診断（技術者記入）"] = {"技術的な評価": {}, "健全性の診断の区分": "III", "確定者": "点検 太郎", "確定日": "2026-11-05"}
+    f.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    later = (p / "output" / "点検調書_サンプル橋.xlsx").stat().st_mtime + 60
+    os.utime(f, (later, later))   # 様式を作ったあとで点検データを直した
+    res = bridgestatus.run(p, today=today)
+    by = {r.name: r for r in res.rows}
+    assert by["サンプル橋"].state == bridgestatus.CONFIRMED and by["サンプル橋"].sheets.startswith("作り直す")
+    assert any("区分が確定しています。点検調書・国交省様式を作り直す" in n for n in by["サンプル橋"].notes)
+    assert by["二の橋"].state == bridgestatus.NOT_YET and by["二の橋"].file == "02_二の橋.yaml"
+    rows = {r.name: r for r in completion.run(p, today=today).rows}
+    assert rows["全橋の点検・区分の確定・様式の作成"].state == completion.ACTION
+    ws = load_workbook(res.path)["橋ごとの進み具合"]
+    assert ws["B5"].value == "サンプル橋" and ws["I5"].value == "III" and ws["A2"].value.startswith("【下書き】")

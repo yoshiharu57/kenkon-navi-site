@@ -113,6 +113,9 @@ def main() -> int:
         msg = run(c, b, "thirdparty")
         assert "第三者被害・応急措置の記録.xlsx を作成しました（0件" in msg, msg
         step("第三者被害・応急措置の記録")
+        msg = run(c, b, "bridgestatus")
+        assert "橋ごとの点検の進み具合.xlsx を作成しました（全1橋" in msg, msg
+        step("橋ごとの点検の進み具合")
         download(c, b, "output/点検調書_サンプル橋.xlsx")
         download(c, b, "output/点検結果総括表.xlsx")
         assert "写真台帳.xlsx" in run(c, b, "photos")
