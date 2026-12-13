@@ -2235,8 +2235,10 @@ def test_bridgestatus(sample):
         w.writerow({"No.": "4", "橋梁名": "四の橋", "点検予定日": "11月"})
     (p / "photos" / "P020.jpg").unlink()
     import os
-    for out in (p / "output").glob("点検*_サンプル橋.xlsx"):   # サンプルの様式は点検データより古いものとする
-        os.utime(out, (0, 0))
+    (p / "output").mkdir(exist_ok=True)
+    for name in ("点検調書_サンプル橋.xlsx", "点検記録様式_サンプル橋.xlsx"):   # 点検データより古い様式があるものとする
+        (p / "output" / name).write_bytes(b"old")
+        os.utime(p / "output" / name, (0, 0))
     res = bridgestatus.build(p, today)
     by = {r.name: r for r in res.rows}
     assert [r.name for r in res.rows] == ["サンプル橋", "二の橋", "三の橋", "四の橋"]
