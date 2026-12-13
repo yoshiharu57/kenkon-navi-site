@@ -2191,6 +2191,7 @@ def test_sensitive(sample):
     assert step().status == progress.TODO
     body = ("# 第3章 調査結果\n\nホトケドジョウは St.2 で確認した。\n\nホトケドジョウ（St.20）は誤記の例。\n\n"
             "| 種名 | 位置 |\n|---|---|\n| ほとけどじょう | 36.55551, 139.88882 |\n\nオイカワは St.1 で多い。\n")
+    (p / "drafts").mkdir(exist_ok=True)   # 空のフォルダは Git に入らない
     (p / "drafts" / "報告書_第3章.md").write_text(body, encoding="utf-8")
     (p / "drafts" / "報告書_第3章_公開.md").write_text(body, encoding="utf-8")
     res = sensitive.run(p)
