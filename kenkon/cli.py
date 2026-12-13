@@ -54,8 +54,13 @@ def cmd_status(a):
     items = progress.steps(p, led)
     print(f"{led.get('業務名') or p.name}（{led.get('業務区分') or '業務区分 未入力'}）の進み具合")
     for s in items:
+        if s.status == progress.NA:
+            continue
         hint = f"　→ {s.button}" if s.status in (progress.CHECK, progress.TODO) and s.button else ""
         print(f"  [{s.status}] {s.label}：{s.detail}{hint}")
+    na = [s.label for s in items if s.status == progress.NA]
+    if na:
+        print(f"  今は対象外（{len(na)}件。起きたとき・必要になったときに使う）：" + "、".join(na))
     print("  " + "／".join(f"{k} {v}" for k, v in progress.summary(items).items()))
     dl = progress.deadlines(p, led)
     if dl:

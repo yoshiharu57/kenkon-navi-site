@@ -10,9 +10,16 @@
   {% if deadlines %}<table class="list small deadlines"><tr><th>期限</th><th>日付</th><th>残り</th><th>備考</th></tr>
   {% for d in deadlines %}<tr><td>{{ d.label }}</td><td class="nowrap">{{ d.day.isoformat() }}</td><td class="nowrap"><span class="tag {{ d.level or 'todo' }}">{{ d.text }}</span></td><td>{{ d.note }}</td></tr>
   {% endfor %}</table>{% endif %}
+  {% set active = progress | rejectattr('status', 'equalto', '対象外') | list %}
+  {% set na = progress | selectattr('status', 'equalto', '対象外') | list %}
+  <p class="summary">{% for k, cls in [('済', 'ok'), ('要確認', 'warn'), ('未', 'todo')] %}<span class="tag {{ cls }}">{{ k }} {{ active | selectattr('status', 'equalto', k) | list | length }}</span> {% endfor %}</p>
   <table class="list small progress">
-  {% for s in progress %}<tr><td class="nowrap"><span class="tag {{ {'済': 'ok', '要確認': 'warn', '未': 'todo', '対象外': 'na'}[s.status] }}">{{ s.status }}</span></td><td class="nowrap">{{ s.label }}</td><td>{{ s.detail }}{% if s.status in ('要確認', '未') and s.button %}<br><span class="next">→ <a href="#act-{{ s.action }}">「{{ s.button }}」</a></span>{% endif %}</td></tr>
+  {% for s in active %}<tr><td class="nowrap"><span class="tag {{ {'済': 'ok', '要確認': 'warn', '未': 'todo'}[s.status] }}">{{ s.status }}</span></td><td class="nowrap">{{ s.label }}</td><td>{{ s.detail }}{% if s.status in ('要確認', '未') and s.button %}<br><span class="next">→ <a href="#act-{{ s.action }}">「{{ s.button }}」</a></span>{% endif %}</td></tr>
   {% endfor %}</table>
+  {% if na %}<details class="na"><summary>この業務では今は対象外の手順（{{ na | length }}件）。起きたときや必要になったときに使う</summary>
+  <table class="list small progress">
+  {% for s in na %}<tr><td class="nowrap"><span class="tag na">対象外</span></td><td class="nowrap">{{ s.label }}</td><td>{{ s.detail }}{% if s.button %}<br><span class="next">→ <a href="#act-{{ s.action }}">「{{ s.button }}」</a></span>{% endif %}</td></tr>
+  {% endfor %}</table></details>{% endif %}
   <p class="note">ファイルの有無と更新日時から機械的に調べた目安である。内容の良し悪しは判断しない（照査は照査技術者が行う）。「要確認」は、元のデータが成果より新しい・照査技術者の記入待ち・提出前の指摘が残っている、などの状態。</p>
 </section>
 
@@ -38,19 +45,20 @@
         ('env', '確認種リスト・重要種照合を作る（Excel）', ['環境調査']),
         ('report', '報告書をまとめる（章の下書きを順に、目次つきWord）', all3),
         ('photos', '写真台帳を作る（Excel、A4に3枚）', all3)]),
-      ('発注者との手続き・業務の管理', [
+      ('業務の管理（期限・打合せ・報告・現地作業・資料）', [
         ('submittals', '提出書類の管理簿を作る（期限と提出日）', all3),
         ('meetings', '打合せの協議・指示事項の処理一覧を作る（Excel）', all3),
         ('monthly', '履行状況報告書を作る（Excel、月ごと）', all3),
         ('sitework', '現地作業の管理表を作る（休日・夜間の届出、身分証明書）', all3),
-        ('liaison', '関係者との協議記録を作る（関係官公庁・地元関係者）', all3),
-        ('incidents', '事故・一時中止等の記録を作る（安全確認表つき）', all3),
         ('loans', '貸与資料の管理簿を作る（Excel）', all3),
-        ('privacy', '個人情報の管理台帳を作る（複製・返却等、従事者への周知）', all3),
-        ('subcontract', '再委託の管理表を作る（区分・承諾・書面の契約）', all3),
+        ('privacy', '個人情報の管理台帳を作る（複製・返却等、従事者への周知）', all3)]),
+      ('起きたときに記録する（変更・協議・再委託・事故）', [
         ('changes', '業務内容の変更対比表を作る（Excel、変更契約の協議用）', all3),
-        ('extension', '履行期間の変更を整理する（延長理由書・変更工程表）', all3)]),
-      ('照査・成果品の提出', [
+        ('extension', '履行期間の変更を整理する（延長理由書・変更工程表）', all3),
+        ('liaison', '関係者との協議記録を作る（関係官公庁・地元関係者）', all3),
+        ('subcontract', '再委託の管理表を作る（区分・承諾・書面の契約）', all3),
+        ('incidents', '事故・一時中止等の記録を作る（安全確認表つき）', all3)]),
+      ('照査・成果品の提出・検査', [
         ('check', '整合チェック・照査チェックリストを作る', all3),
         ('review', '照査報告書を作る（Word）', all3),
         ('delivery', '成果品をまとめる（提出前の確認とZIP）', all3),

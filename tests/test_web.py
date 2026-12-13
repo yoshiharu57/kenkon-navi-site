@@ -204,6 +204,8 @@ def test_photobook_from_browser(web):
     # 業務の画面に進み具合が出る
     page = taro.get(f"/p/{folder}").text
     assert "進み具合" in page and "写真台帳.xlsx" in page and "→ <a href=\"#act-schedule\">「業務工程表を作る」</a>" in page and page.count("<h3>書類をつくる</h3>") == 1 and 'id="act-submittals"' in page
+    assert "<h3>起きたときに記録する（変更・協議・再委託・事故）</h3>" in page and 'id="act-incidents"' in page
+    assert "今は対象外の手順" in page and page.index("今は対象外の手順") < page.index("修補（検査職員の指示）")
     # 契約日を入れると業務一覧に業務計画書の提出期限が出る
     r = taro.post(f"/p/{folder}/ledger", data={"csrf": csrf, "業務番号": "R8-003", "業務名": "写真", "業務区分": "設計",
                                                "契約日": "2026-06-01", "着手": "2026-06-02", "完了": "2027-03-15"},
