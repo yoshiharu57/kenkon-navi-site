@@ -2860,10 +2860,10 @@ def test_roadwork(sample):
     from kenkon import completion, roadwork
     _, kinds = roadwork.load()
     names = [k.name for k in kinds]
-    assert len(kinds) == 29 + 12 + 10 + 14 and "道路予備修正設計(B)" in names and "落石防護柵詳細設計" in names and "橋梁拡幅詳細設計" in names
-    assert all(k.article.startswith(("第64", "第65", "第67", "第68", "第23")) and k.page.startswith(("3-6-", "3-2-")) and k.works and k.loans for k in kinds)
+    assert len(kinds) == 29 + 12 + 6 + 10 + 14 and "道路予備修正設計(B)" in names and "落石防護柵詳細設計" in names and "橋梁拡幅詳細設計" in names
+    assert all(k.article.startswith(("第64", "第65", "第66", "第67", "第68", "第23")) and k.page.startswith(("3-6-", "3-2-")) and k.works and k.loans for k in kinds)
     assert all(set(k.conditional) <= set(k.works) for k in kinds)
-    assert all(k.works[0] == "設計計画" and k.works[-1] == "報告書作成" and "照査" in k.works for k in kinds)
+    assert all(k.works[0] in ("設計計画", "計画準備") and k.works[-1] == "報告書作成" and "照査" in k.works for k in kinds)
     by = {k.name: k for k in kinds}
     assert "縦断設計" in by["道路予備設計(B)"].works and "縦断設計" not in by["道路予備修正設計(B)"].works  # 第6407条：縦断設計を除く
     # 修正設計を予備設計より先に、別名・全角の括弧も同じ種別として見る
@@ -3106,7 +3106,7 @@ def test_kinds(tmp_path):
     from kenkon import cli, kinds, roadwork
     es = kinds.load()
     by = {(e.kind, e.name): e for e in es}
-    assert len([e for e in es if e.kind == "設計"]) == 65 and len([e for e in es if e.kind == "環境調査"]) == 25
+    assert len([e for e in es if e.kind == "設計"]) == 71 and len([e for e in es if e.kind == "環境調査"]) == 25
     road = by[("設計", "道路詳細設計")]
     assert road.series == "道路設計" and road.table.startswith("道路編 第6433条 表6.4.1") and road.loans and road.summary
     assert any("縦断図" in x for x in road.products)
@@ -3129,8 +3129,8 @@ def test_deliverables(sample):
     from kenkon import completion, deliverables
     _, kinds = deliverables.load()
     names = [k.name for k in kinds]
-    assert "道路詳細設計" in names and "一般構造物詳細設計" in names and "橋梁補強詳細設計" in names and len(kinds) == 23 + 12 + 12 + 10
-    assert all(k.table.startswith(("表6.4.", "表6.5.", "表6.7.", "表6.8.", "表2.3.")) and k.page.startswith(("3-6-", "3-2-")) and k.products for k in kinds)
+    assert "道路詳細設計" in names and "一般構造物詳細設計" in names and "橋梁補強詳細設計" in names and len(kinds) == 23 + 12 + 12 + 6 + 10
+    assert all(k.table.startswith(("表6.4.", "表6.5.", "表6.6.", "表6.7.", "表6.8.", "表2.3.")) and k.page.startswith(("3-6-", "3-2-")) and k.products for k in kinds)
     # 修正設計・別名・全角の括弧も同じ種別として見る。長い名前を先に見る
     m, rest = deliverables.match(["道路予備修正設計（Ｂ）", "歩道詳細設計", "函渠詳細設計 1基", "測量"], kinds)
     assert [x.kind.name for x in m] == ["道路予備設計(B)", "歩道詳細設計", "一般構造物詳細設計"] and rest == ["測量"]
@@ -3261,3 +3261,31 @@ def test_tunnel_design(sample):
     assert rows[check].state == roadwork.FOUND and rows[(roadwork.WORK, "ずり捨場の検討")].state == roadwork.FOUND
     goods = {r.product.name: r for r in deliverables.run(p).rows}
     assert goods["支保工詳細図"].state == deliverables.MISSING and goods["本体工補強鉄筋図"].product.scale == "1:50～1:100"
+
+
+def test_underground_parking(sample):
+    """道路編 第6章 地下駐車場計画・設計（第6603条〜第6610条）と成果品一覧表（第6611条 表6.6.1）。"""
+    from kenkon import deliverables, kinds, roadwork
+    _, ks = roadwork.load()
+    park = [k for k in ks if k.article.startswith("第66")]
+    assert [(k.name, k.article) for k in park] == [
+        ("地下駐車場基本調査", "第6603条"), ("地下駐車場基本計画", "第6604条"), ("地下駐車場本体予備設計", "第6606条"),
+        ("地下駐車場設備予備設計", "第6607条"), ("地下駐車場本体詳細設計", "第6609条"), ("地下駐車場設備詳細設計", "第6610条")]
+    by = {k.name: k for k in park}
+    assert by["地下駐車場基本調査"].works[0] == "計画準備" and "交通実態調査" in by["地下駐車場基本調査"].conditional
+    assert "採算性" in by["地下駐車場基本計画"].summary and by["地下駐車場本体詳細設計"].summary == []
+    assert "機械式駐車装置" in by["地下駐車場設備詳細設計"].conditional
+    _, dks = deliverables.load()
+    dm, _ = deliverables.match(["○○地下駐車場本体詳細設計", "地下駐車場基本計画"], dks)
+    assert [(x.kind.name, x.kind.table) for x in dm] == [("地下駐車場本体詳細設計", "表6.6.1"), ("地下駐車場基本計画", "表6.6.1")]
+    e = {x.name: x for x in kinds.load("設計")}["地下駐車場本体詳細設計"]
+    assert e.series == "地下駐車場計画・設計" and e.table.startswith("道路編 第6611条 表6.6.1") and any("本体耐震設計計算書" in x for x in e.products)
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    data["業務内容"] = [{"項目": "地下駐車場基本調査", "数量": 1, "単位": "式", "備考": ""}]
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    rows = {(r.group, r.item): r for r in roadwork.run(p).rows}
+    assert rows[(roadwork.WORK, "計画準備")].state == roadwork.FOUND   # 業務計画書の下書き
+    assert rows[(roadwork.WORK, "交通実態調査")].state == roadwork.OPTIONAL
+    assert rows[(roadwork.LOAN, "資料収集整理（第6603条第2項(2)）に必要な資料一式")].state == roadwork.NOT_GOT
