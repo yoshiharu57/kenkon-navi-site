@@ -35,7 +35,7 @@
 <section class="card">
   <h2>② 計算・様式・チェック</h2>
   {% set all3 = ['設計','橋梁点検','環境調査'] %}
-  {% set final_plain = ('schedule', 'quantity', 'photos', 'meetings', 'loans', 'changes', 'extension', 'sitework', 'submittals', 'completion', 'repairs', 'subcontract', 'liaison', 'incidents', 'privacy', 'basis', 'planchange', 'envplan', 'inquiries', 'thirdparty', 'sensitive', 'bridgestatus', 'conditions', 'infosec', 'eco', 'results', 'deliverables') %}
+  {% set final_plain = ('schedule', 'quantity', 'photos', 'meetings', 'loans', 'changes', 'extension', 'sitework', 'submittals', 'completion', 'repairs', 'subcontract', 'liaison', 'incidents', 'privacy', 'basis', 'planchange', 'envplan', 'inquiries', 'thirdparty', 'sensitive', 'bridgestatus', 'conditions', 'infosec', 'eco', 'results', 'deliverables', 'roadwork') %}
   {% for group, acts in [
       ('書類をつくる', [
         ('extract', '発注者資料（PDF）から文字を取り出す', all3),
@@ -71,6 +71,7 @@
         ('subcontract', '再委託の管理表を作る（区分・承諾・書面の契約）', all3),
         ('incidents', '事故・一時中止等の記録を作る（安全確認表つき）', all3)]),
       ('照査・成果品の提出・検査', [
+        ('roadwork', '道路設計の業務内容と貸与資料を確かめる（道路編 第6403条〜第6432条）', ['設計']),
         ('deliverables', '道路設計の成果品一覧表と照らし合わせる（第6433条 表6.4.1〜6.4.8）', ['設計']),
         ('results', '調査業務の成果を確かめる（調査項目・写真・文献・成果品。第1210条）', ['環境調査', '橋梁点検']),
         ('check', '整合チェック・照査チェックリストを作る', all3),

@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import agenda, articles, basis, deliverables, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import agenda, articles, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -180,6 +180,14 @@ def cmd_articles(a):
     items = articles.for_kind(articles.load(), a.kind)
     out = articles.write_excel(items, Path(a.out) if a.out else Path(articles.OUT_NAME), a.kind)
     print(f"条文の対応表を出力しました: {out}（{len(items)}条、建コンナビで扱う条文 {sum(1 for x in items if x.handled)}条）")
+
+
+def cmd_roadwork(a):
+    res = roadwork.run(_project(a.project), draft=not a.final)
+    print(f"道路設計の業務内容と貸与資料の確認を出力しました: {res.path}（設計種別 {len(res.kinds)}件、見当たらない項目 {len(res.missing)}件、"
+          f"受領の記録がない標準の貸与資料 {len(res.not_received)}件）" + ("" if a.final else "（下書き表示つき）"))
+    for w in res.notes:
+        print(f"  確認: {w}")
 
 
 def cmd_deliverables(a):
@@ -803,6 +811,11 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_deliverables)
+
+    s = sub.add_parser("roadwork", help="設計業務の業務内容から道路編の設計種別ごとの業務内容・設計概要書の項目・標準の貸与資料（第6403条〜第6432条）を一覧にし、下書き・記録・貸与資料管理簿と照らし合わせる")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_roadwork)
 
     s = sub.add_parser("inquiries", help="質疑応答の記録（受注者からの質問・発注者からの問合せと回答までの日数。共通仕様書 第1111条）を作る")
     s.add_argument("project")

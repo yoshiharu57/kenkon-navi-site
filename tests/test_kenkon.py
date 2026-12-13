@@ -2825,6 +2825,80 @@ def test_articles(tmp_path):
     assert load_workbook(tmp_path / "b.xlsx")["条文の対応表"]["A1"].value.endswith("（環境調査）")
 
 
+def test_roadwork(sample):
+    from kenkon import completion, roadwork
+    _, kinds = roadwork.load()
+    names = [k.name for k in kinds]
+    assert len(kinds) == 23 and "道路予備修正設計(B)" in names and "落石防護柵詳細設計" in names
+    assert all(k.article.startswith("第64") and k.page.startswith("3-6-") and k.works and k.loans for k in kinds)
+    assert all(k.works[0] == "設計計画" and k.works[-1] == "報告書作成" and "照査" in k.works for k in kinds)
+    by = {k.name: k for k in kinds}
+    assert "縦断設計" in by["道路予備設計(B)"].works and "縦断設計" not in by["道路予備修正設計(B)"].works  # 第6407条：縦断設計を除く
+    # 修正設計を予備設計より先に、別名・全角の括弧も同じ種別として見る
+    m, rest = roadwork.match(["道路予備修正設計（Ｂ）", "道路予備設計(B)", "トランペット型IC詳細設計", "函渠詳細設計 1基", "測量"], kinds)
+    assert [k.name for _, k, _ in m] == ["道路予備修正設計(B)", "道路予備設計(B)", "トランペット・クローバー型IC詳細設計", "一般構造物詳細設計"]
+    assert rest == ["測量"]
+    # 探す言葉と貸与資料の芯
+    assert roadwork.words("平面・縦断設計") == [["平面・縦断設計"], ["平面", "縦断設計"]]
+    assert roadwork.received("地質調査成果一式", ["地質調査報告書", "路線測量成果"]) == ["地質調査報告書"]
+    assert roadwork.received("測量成果一式", ["路線測量成果"]) == ["路線測量成果"]
+    assert roadwork.received("交通量関係の資料", ["地質調査報告書"]) == []
+    p = sample("design")  # 業務内容：道路詳細設計・現地踏査・擁壁工詳細設計。貸与資料：路線測量成果
+    shutil.rmtree(p / "output", ignore_errors=True)
+    step = lambda: next(x for x in progress.steps(p, ledger.load(p)) if x.label.startswith("道路設計の業務内容"))  # noqa: E731
+    assert step().status == progress.TODO
+    res = roadwork.run(p)
+    assert [k.name for _, k, _ in res.kinds] == ["道路詳細設計", "一般構造物詳細設計"] and res.unmatched == ["現地踏査"]
+    rows = {(r.kind.name, r.group, r.item): r for r in res.rows}
+    detail = ("道路詳細設計", roadwork.WORK)
+    assert rows[(*detail, "設計計画")].state == roadwork.FOUND and "業務計画書" in rows[(*detail, "設計計画")].where
+    assert rows[(*detail, "数量計算")].state == roadwork.FOUND and "quantities/" in rows[(*detail, "数量計算")].where
+    assert rows[(*detail, "横断設計")].state == roadwork.MISSING  # 業務計画書は予定なので見ない
+    assert rows[(*detail, "照査")].state == roadwork.MISSING
+    assert rows[("道路詳細設計", roadwork.LOAN, "測量成果一式")].state == roadwork.GOT
+    assert rows[("道路詳細設計", roadwork.LOAN, "地質調査成果一式")].state == roadwork.NOT_GOT
+    assert any("擁壁工詳細設計" in n and "一般構造物詳細設計" in n for n in res.notes)
+    assert any("貸与資料管理簿" in n and "まだありません" in n for n in res.notes)
+    ws = load_workbook(res.path)["業務内容と貸与資料"]
+    assert ws["A2"].value.startswith("【下書き】") and ws["E5"].value == "設計計画"
+    n_miss = len(res.missing)
+    assert step().status == progress.CHECK and f"{n_miss}件" in step().detail
+    # 報告書の章・照査チェックリスト・図面・貸与資料管理簿を足す
+    (p / "drafts" / "報告書_第2章_設計.md").write_text(
+        "# 第2章 設計\n\n平面・縦断設計は設計図書に基づき行った。横断設計は20m毎とした。\n"
+        "## 設計概要書\n計画の概要、各種検討の経緯とその結果を示す。\n", encoding="utf-8")
+    (p / "review").mkdir()
+    (p / "review" / "照査チェックリスト.xlsx").write_bytes(b"PK")
+    (p / "drawings").mkdir()
+    (p / "drawings" / "01_平面図.pdf").write_bytes(b"%PDF-1.4")
+    (p / "drafts" / "貸与資料管理簿.csv").write_text("資料名,受領日\n地質調査報告書,2026-06-01\n", encoding="utf-8-sig")
+    res = roadwork.run(p, draft=False)
+    rows = {(r.kind.name, r.group, r.item): r for r in res.rows}
+    for item in ("平面・縦断設計", "横断設計", "照査", "報告書作成", "設計図"):
+        assert rows[(*detail, item)].state == roadwork.FOUND, item
+    assert rows[("道路詳細設計", roadwork.SUMMARY, "各種検討の経緯とその結果")].state == roadwork.FOUND
+    assert rows[("道路詳細設計", roadwork.SUMMARY, "設計計算書（排水計算、設計計算等）")].state == roadwork.MISSING
+    assert rows[("一般構造物詳細設計", roadwork.LOAN, "地質調査報告書")].where == "地質調査報告書"
+    assert len(res.missing) < n_miss
+    rows_c = {r.name: r for r in completion.run(p).rows}
+    assert rows_c["道路設計の業務内容と設計概要書"].state == completion.ENGINEER
+    # 「設計図書」は「設計図」と見ない
+    (p / "drawings" / "01_平面図.pdf").unlink()
+    (p / "drafts" / "報告書_第2章_設計.md").write_text("設計図書に基づき行った。", encoding="utf-8")
+    rows = {(r.kind.name, r.group, r.item): r for r in roadwork.run(p).rows}
+    assert rows[(*detail, "設計図")].state == roadwork.MISSING
+    # 道路編の種別がない設計業務・設計以外の業務
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    data["業務内容"] = [{"項目": "河川護岸詳細設計", "数量": 1, "単位": "式", "備考": ""}]
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    res = roadwork.run(p)
+    assert not res.rows and any("道路編の設計種別" in n for n in res.notes)
+    assert roadwork.missing_count(p, ledger.load(p)) is None
+    assert not any(x.label.startswith("道路設計の業務内容") for x in progress.steps(p, ledger.load(p)))
+    with pytest.raises(roadwork.RoadworkError):
+        roadwork.run(sample("env"))
+
+
 def test_deliverables(sample):
     from kenkon import completion, deliverables
     _, kinds = deliverables.load()

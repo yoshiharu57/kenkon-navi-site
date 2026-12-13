@@ -21,7 +21,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
-from . import basis as basis_mod, bridgestatus, conditions, deliverables, ecodesign, studyresults, delivery, envplan, infosec, inquiries, thirdparty, sensitive, planchange, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
+from . import basis as basis_mod, bridgestatus, conditions, deliverables, roadwork, ecodesign, studyresults, delivery, envplan, infosec, inquiries, thirdparty, sensitive, planchange, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
 from .forms import wareki
 from .monthly import month_end, wareki_month
 
@@ -142,6 +142,11 @@ def _goods(p: Path, led, notes: list[str]) -> list[Row]:
             rows.append(Row(GOODS, "道路設計の成果品一覧表（図面・計算書）", "道路編 第6433条", ENGINEER if d_miss else READY,
                             f"名前が見当たらない成果品 {d_miss}件（特記仕様書の定めとあわせて確かめる）" if d_miss
                             else "一覧表の成果品の名前がすべて見つかった（縮尺・内容は照査で確かめる）", "deliverables"))
+        r_miss = roadwork.missing_count(p, led)
+        if r_miss is not None:
+            rows.append(Row(GOODS, "道路設計の業務内容と設計概要書", "道路編 第6403条〜第6432条", ENGINEER if r_miss else READY,
+                            f"下書き・記録に見当たらない項目 {r_miss}件（特記仕様書の業務内容とあわせて確かめる）" if r_miss
+                            else "業務内容・設計概要書の項目の言葉がすべて見つかった（内容は照査で確かめる）", "roadwork"))
         e_open = ecodesign.open_count(p)
         rows.append(Row(GOODS, "環境配慮・維持管理への配慮の検討", "第1212条・第1213条",
                         ACTION if e_open is None else (ENGINEER if e_open else READY),

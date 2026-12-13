@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import basis, bridgestatus, conditions, deliverables, ecodesign, studyresults, envplan, infosec, incidents, inquiries, thirdparty, sensitive, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
+from . import basis, bridgestatus, conditions, deliverables, roadwork, ecodesign, studyresults, envplan, infosec, incidents, inquiries, thirdparty, sensitive, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
 PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
@@ -57,6 +57,7 @@ BUTTONS = {
     "eco": "環境配慮・維持管理の検討一覧を作る",
     "results": "調査業務の成果を確かめる",
     "deliverables": "道路設計の成果品一覧表と照らし合わせる",
+    "roadwork": "道路設計の業務内容と貸与資料を確かめる",
     "sensitive": "重要種の位置の確認",
     "loans": "貸与資料の管理簿を作る",
     "monthly": "履行状況報告書を作る",
@@ -244,6 +245,16 @@ def steps(project: Path, led) -> list[Step]:
             st = _made(_files(out, ecodesign.OUT_NAME), _files(p / "drafts", ecodesign.LIST_NAME), label, "eco")
             if st.status == DONE and e_open:
                 st.status, st.detail = CHECK, f"未検討・協議待ち {e_open}件"
+            s.append(st)
+        r_miss = roadwork.missing_count(p, led)
+        if r_miss is not None:
+            label = "道路設計の業務内容と貸与資料（道路編 第6403条〜第6432条）"
+            st = _made(_files(out, roadwork.OUT_NAME), [p / "ledger.json"] + _files(p / "drafts", "*.md") + _files(p / "drafts", "貸与資料管理簿.csv"),
+                       label, "roadwork")
+            if st.status == DONE and r_miss:
+                st.status, st.detail = CHECK, f"下書き・記録に見当たらない業務内容・設計概要書の項目 {r_miss}件（言葉の有無だけを見る目安）"
+            elif st.status == TODO:
+                st.detail = "設計種別ごとの業務内容・設計概要書の項目・標準の貸与資料を一覧にする"
             s.append(st)
         d_miss = deliverables.missing_count(p, led)
         if d_miss is not None:
