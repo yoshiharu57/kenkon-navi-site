@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import agenda, basis, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import agenda, basis, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -84,6 +84,26 @@ def cmd_deadlines(a):
     for name in res.skipped:
         print(f"  確認: {name} の業務台帳を読めません")
     print(f"出力しました: {x}、{c}（予定表に取り込める）")
+
+
+def cmd_staff(a):
+    root = Path(a.root)
+    if not root.is_dir():
+        sys.exit(f"フォルダがありません: {root}")
+    made = staff.ensure_roster(root)
+    res = staff.collect(agenda.project_dirs(root), staff.roster_path(root), days=a.days)
+    out = staff.write_excel(res, (Path(a.out) if a.out else root) / staff.OUT_NAME)
+    if made:
+        print(f"技術者名簿（{res.roster}）を見出しだけで作りました。氏名・資格・部門・区分・登録番号・有効期限を1行に1つの資格で書いてください")
+    print(f"技術者の配置（実施中・これからの業務。技術者 {len(res.counts)}人、資格 {len(res.quals)}件、"
+          f"有効期限が過ぎた・{a.days}日以内 {len(res.expiring)}件）")
+    for c in res.counts:
+        print(f"  {c.person}　主任 {c.chief}・照査 {c.checker}・担当 {c.staff}（計 {c.total}件）")
+    for w in res.notes:
+        print(f"  確認: {w}")
+    for name in res.skipped:
+        print(f"  確認: {name} の業務台帳を読めません")
+    print(f"出力しました: {out}")
 
 
 def cmd_docx(a):
@@ -470,6 +490,12 @@ def main(argv=None):
     s.add_argument("--days", type=int, default=agenda.DAYS, help=f"今日から何日先までの期限を載せるか（既定: {agenda.DAYS}）")
     s.add_argument("--out", help="出力先のフォルダ（既定: --root と同じ）")
     s.set_defaults(func=cmd_deadlines)
+
+    s = sub.add_parser("staff", help="技術者の配置（業務ごとの体制）と資格の有効期限の一覧を作る（共通仕様書 第1107条〜第1109条）")
+    s.add_argument("--root", default="projects", help="業務フォルダの置き場所（既定: projects。技術者名簿.csv もここに置く）")
+    s.add_argument("--days", type=int, default=staff.DAYS, help=f"資格の有効期限を何日先まで知らせるか（既定: {staff.DAYS}）")
+    s.add_argument("--out", help="出力先のフォルダ（既定: --root と同じ）")
+    s.set_defaults(func=cmd_staff)
 
     s = sub.add_parser("docx", help="Markdownの下書きをWordにする")
     s.add_argument("project")

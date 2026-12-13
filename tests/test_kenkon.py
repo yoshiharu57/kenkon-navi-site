@@ -1872,3 +1872,59 @@ def test_plancheck(sample):
     (p / "drafts" / "照査計画書.md").unlink()
     with _pytest.raises(plancheck.PlanCheckError):
         plancheck.run(p)
+
+
+def test_staff(sample, tmp_path):
+    from kenkon import agenda, staff
+    root = tmp_path / "root"
+    root.mkdir()
+    for name in ("design", "bridge", "env"):
+        shutil.copytree(SAMPLES / name, root / name)
+    # 環境調査は完了した業務にする（配置の件数に数えない）
+    data = json.loads((root / "env" / "ledger.json").read_text(encoding="utf-8"))
+    data["履行期間"] = {"着手": "2025-06-01", "完了": "2026-03-19"}
+    data["体制"]["照査技術者"] = "照査 次郎"
+    (root / "env" / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    # 橋梁点検は照査技術者を名簿にない人にする
+    data = json.loads((root / "bridge" / "ledger.json").read_text(encoding="utf-8"))
+    data["体制"]["照査技術者"] = "点検 三郎"
+    (root / "bridge" / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    today = date(2026, 7, 1)
+    assert staff.ensure_roster(root) and not staff.ensure_roster(root)
+    res = staff.collect(agenda.project_dirs(root), staff.roster_path(root), today=today)
+    assert not res.quals and any("技術者名簿" in n and "書いてください" in n for n in res.notes)
+    assert not any("名簿にありません" in n for n in res.notes)  # 名簿が空のうちは突き合わせない
+    staff.write_roster(staff.roster_path(root), [
+        staff.Qual("主任太郎", "技術士", "建設部門（道路）", "第12345号"),
+        staff.Qual("主任 太郎", "RCCM", "鋼構造及びコンクリート", "第67890号", "2026/9/30"),
+        staff.Qual("照査 花子", "RCCM", "道路", "第11111号", "2027-01-31"),
+        staff.Qual("照査 花子", "技術士補", "建設部門"),
+        staff.Qual("照査 花子", "2級土木技術者", "", "", "2026-06-30"),
+    ])
+    res = staff.collect(agenda.project_dirs(root), staff.roster_path(root), today=today)
+    assert [q.kind for q in res.quals] == ["技術士", "RCCM", "RCCM", None, None]
+    taro = next(c for c in res.counts if c.person.replace(" ", "") == "主任太郎")
+    assert (taro.chief, taro.checker, taro.staff) == (2, 0, 0)   # 環境調査は完了
+    hanako = next(c for c in res.counts if c.person == "照査 花子")
+    assert hanako.checker == 1                                   # 設計だけ
+    assert {a.state for a in res.assignments if a.folder == "env"} == {staff.ENDED}
+    assert any("点検 三郎: 技術者名簿にありません" in n for n in res.notes)
+    assert not any("照査 次郎" in n for n in res.notes)          # 完了した業務は確かめない
+    # 照査 花子の RCCM は設計の履行期限（2027-02-26）より前に切れる
+    assert any("照査 花子: 名簿の資格の有効期限（2027-01-31）が履行期限（2027-02-26）より前" in n for n in res.notes)
+    assert not any("主任 太郎: 名簿の資格の有効期限" in n for n in res.notes)  # 技術士は期限なし
+    assert [q.qual for q in res.expiring] == ["2級土木技術者"]     # 過ぎたもの・90日以内（RCCM は 91日先）
+    more = staff.collect(agenda.project_dirs(root), staff.roster_path(root), today=today, days=91)
+    assert [q.qual for q in more.expiring] == ["2級土木技術者", "RCCM"]   # 期限の順
+    assert any("RCCM・鋼構造及びコンクリート）: 有効期限 2026-09-30（あと91日）" in n for n in more.notes)
+    assert any("2級土木技術者）: 有効期限 2026-06-30（1日過ぎています）" in n for n in res.notes)
+    # 技術士補・２級土木技術者は第1107条に挙げる資格に当たらない
+    staff.write_roster(staff.roster_path(root), [staff.Qual("照査 花子", "技術士補", "建設部門"),
+                                                 staff.Qual("主任 太郎", "上級土木技術者", "橋梁")])
+    res = staff.collect(agenda.project_dirs(root), staff.roster_path(root), today=today)
+    assert any("照査 花子: 第1107条に挙げる資格" in n for n in res.notes)
+    assert not any("主任 太郎: 第1107条" in n for n in res.notes)
+    out = staff.write_excel(res, root / staff.OUT_NAME)
+    wb = load_workbook(out)
+    assert wb.sheetnames == ["技術者ごとの件数", "配置", "資格", "確認事項"]
+    assert wb["資格"]["F5"].value == "（挙げられていない）" and wb["資格"]["F6"].value == "土木学会認定土木技術者"

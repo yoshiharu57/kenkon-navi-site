@@ -187,7 +187,8 @@ def main() -> int:
             "csrf": csrf(c, f"/p/{d}/ledger"), "業務番号": "CI-002", "業務名": "町道サンプル線道路設計", "業務区分": "設計",
             "着手": "2026-06-01", "完了": "2027-02-26", "業務内容": "道路詳細設計, 0.8, km", "打合せ回数": "3",
             "打合せ時期": "着手時, 中間, 成果品納入時", "貸与資料": "路線測量成果",
-            "適用基準": "道路構造令（令和3年3月）\n道路土工要綱（平成21年度版）"})
+            "適用基準": "道路構造令（令和3年3月）\n道路土工要綱（平成21年度版）",
+            "主任技術者": "建設 太郎", "照査技術者": "照査 花子"})
         assert r.status_code == 303, r.status_code
         assert "記録なし 1件" in run(c, d, "loans")
         # 使用する技術基準の一覧：台帳の適用基準から作る（承諾の記録はまだない）
@@ -238,6 +239,14 @@ def main() -> int:
         r = c.get("/deadlines.ics")
         assert r.status_code == 200 and r.content.startswith(b"BEGIN:VCALENDAR"), "期限一覧.ics を取得できません"
         print("- 期限の一覧（画面・Excel・ics）: OK")
+        # 技術者の配置（業務をまたいで）：画面・Excel・名簿の編集画面（名簿は書き換えない）
+        r = c.get("/staff")
+        assert r.status_code == 200 and "技術者の配置" in r.text and "建設 太郎" in r.text, "技術者の配置が出ません"
+        r = c.get("/staff.xlsx")
+        assert r.status_code == 200 and r.content[:2] == b"PK", "技術者配置表.xlsx を取得できません"
+        r = c.get("/staff/roster")
+        assert r.status_code == 200 and "氏名,資格" in r.text, "技術者名簿の編集画面が出ません"
+        print("- 技術者の配置（画面・Excel・名簿）: OK")
         download(c, d, "output/貸与資料管理簿.xlsx")
         with zipfile.ZipFile(io.BytesIO(download(c, d, "output/報告書.docx"))) as z:
             body = z.read("word/document.xml").decode("utf-8")

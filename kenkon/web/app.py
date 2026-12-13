@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, agenda, basis, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, agenda, basis, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -287,6 +287,56 @@ def deadlines_ics(request: Request, days: int = agenda.DAYS):
         return _redirect("/login")
     return Response(agenda.ics_text(res).encode("utf-8"), media_type="text/calendar; charset=utf-8",
                     headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(agenda.ICS_NAME)}"})
+
+
+def _staff(request: Request, days: int) -> staff.Result | None:
+    username = _user(request)
+    if not username:
+        return None
+    dirs = [p for p in agenda.project_dirs(store.projects_dir()) if store.can_access(username, p)]
+    return staff.collect(dirs, staff.roster_path(store.projects_dir()), days=max(0, min(days, 366)))
+
+
+@app.get("/staff", response_class=HTMLResponse)
+def staff_page(request: Request, days: int = staff.DAYS):
+    res = _staff(request, days)
+    if res is None:
+        return _redirect("/login")
+    return templates.TemplateResponse(request, "staff.html", _ctx(request, res=res, choices=(30, 60, 90, 180, 365)))
+
+
+@app.get("/staff.xlsx")
+def staff_xlsx(request: Request, days: int = staff.DAYS):
+    res = _staff(request, days)
+    if res is None:
+        return _redirect("/login")
+    with tempfile.TemporaryDirectory() as tmp:
+        data = staff.write_excel(res, Path(tmp) / staff.OUT_NAME).read_bytes()
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(staff.OUT_NAME)}"})
+
+
+@app.get("/staff/roster", response_class=HTMLResponse)
+def roster_page(request: Request):
+    _admin(request)
+    path = staff.roster_path(store.projects_dir())
+    staff.ensure_roster(store.projects_dir())
+    return templates.TemplateResponse(request, "roster.html", _ctx(request, text=path.read_text(encoding="utf-8-sig"),
+                                                                   columns=staff.COLUMNS))
+
+
+@app.post("/staff/roster")
+def roster_save(request: Request, csrf: str = Form(""), text: str = Form("")):
+    _check_csrf(request, csrf)
+    me = _admin(request)
+    path = staff.roster_path(store.projects_dir())
+    body = text.replace("\r\n", "\n").strip("\n") + "\n"
+    if not body.lstrip("\ufeff").startswith(staff.COLUMNS[0]):
+        return _redirect("/staff/roster", "1行目は見出し（" + ",".join(staff.COLUMNS) + "）にしてください", "err")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body, encoding="utf-8-sig")
+    store.audit(me, "技術者名簿の編集", detail=staff.ROSTER_NAME, ip=_ip(request))
+    return _redirect("/staff", "技術者名簿を保存しました")
 
 
 @app.post("/projects")

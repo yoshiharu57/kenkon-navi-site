@@ -36,9 +36,10 @@ button.secondary, .button.secondary { background: #fff; color: var(--blue); bord
 button.link { background: none; color: inherit; padding: 0; text-decoration: underline; }
 button.link.danger { color: var(--err); }
 form.inline { display: inline; }
+form.inline label { align-items: flex-start; }
 .actions { display: flex; flex-direction: column; gap: 8px; }
 .actions button { width: 100%; text-align: left; }
-table.list { width: 100%; border-collapse: collapse; background: #fff; }
+table.list { width: 100%; border-collapse: collapse; background: #fff; margin-bottom: 16px; }
 table.list th { background: var(--navy); color: #fff; font-weight: normal; text-align: left; }
 table.list th, table.list td { border: 1px solid var(--line); padding: 6px 8px; vertical-align: top; }
 table.small { font-size: 13px; margin: 6px 0; }

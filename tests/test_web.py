@@ -361,3 +361,42 @@ def test_deadlines_page(web):
     text = r.content.decode("utf-8")
     assert text.startswith("BEGIN:VCALENDAR\r\n") and f"DTSTART;VALUE=DATE:{end.strftime('%Y%m%d')}" in text
     assert TestClient(app).get("/deadlines", follow_redirects=False).headers["location"] == "/login"
+
+
+def test_staff_page(web):
+    from datetime import date, timedelta
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    taro.post("/projects", data={"csrf": _csrf(taro), "number": "R8-010", "name": "配置テスト線設計", "kind": "設計"})
+    p = store.projects_dir() / "R8-010_配置テスト線設計" / "ledger.json"
+    d = json.loads(p.read_text(encoding="utf-8"))
+    d["履行期間"] = {"着手": (date.today() - timedelta(days=10)).isoformat(), "完了": (date.today() + timedelta(days=100)).isoformat()}
+    d["体制"] = {"主任技術者": "建設 太郎", "照査技術者": "照査 花子", "担当技術者": ["担当 一郎"]}
+    p.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    page = taro.get("/staff")
+    assert page.status_code == 200 and "配置テスト線設計" in page.text and "建設 太郎" in page.text
+    assert "技術者名簿を編集する" not in page.text and taro.get("/staff/roster").status_code == 403
+    # 管理者が名簿を書く
+    admin = _login(app, "admin", "admin-password-1")
+    assert "技術者名簿を編集する" in admin.get("/staff").text
+    form = admin.get("/staff/roster")
+    assert form.status_code == 200 and "氏名,資格,部門・区分" in form.text
+    csrf = _csrf(admin, "/staff/roster")
+    soon = (date.today() + timedelta(days=30)).isoformat()
+    r = admin.post("/staff/roster", data={"csrf": csrf, "text": "氏名,資格\r\n"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/staff")   # 見出しだけでも保存できる
+    r = admin.post("/staff/roster", data={"csrf": csrf, "text": "建設 太郎,技術士\n"}, follow_redirects=True)
+    assert "1行目は見出し" in r.text
+    text = f"氏名,資格,部門・区分,登録番号,有効期限,備考\r\n建設 太郎,技術士,建設部門（道路）,,,\r\n照査 花子,RCCM,道路,,{soon},\r\n"
+    r = admin.post("/staff/roster", data={"csrf": csrf, "text": text}, follow_redirects=True)
+    assert "技術者名簿を保存しました" in r.text
+    assert (store.projects_dir() / "技術者名簿.csv").read_bytes().startswith(b"\xef\xbb\xbf")
+    page = taro.get("/staff")
+    assert "有効期限" in page.text and "あと30日" in page.text and "名簿にありません" not in page.text
+    assert "あと30日" not in taro.get("/staff", params={"days": 7}).text
+    # 担当者でない人には業務が出ない
+    hanako = _login(app, "hanako", "hanako-password-1")
+    assert "配置テスト線設計" not in hanako.get("/staff").text
+    r = taro.get("/staff.xlsx")
+    assert r.status_code == 200 and r.content[:2] == b"PK"
+    assert TestClient(app).get("/staff", follow_redirects=False).headers["location"] == "/login"
