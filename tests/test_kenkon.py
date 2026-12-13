@@ -1988,6 +1988,9 @@ def test_plancheck(sample):
 ## 1 業務概要
 ## 2 実施方針
 個人情報の取扱いは第1131条による。安全等の確保に努める。行政情報の流出防止対策として…
+道路詳細設計（道路編 第6408条）：現地踏査、平面・縦断設計、横断設計、道路付帯構造物設計、小構造物設計、仮設構造物設計、
+用排水設計、舗装工設計、施工計画、設計図、数量計算、照査、報告書作成。
+擁壁工詳細設計（道路編 第6424条）：設計条件の確認、基礎工設計、仮設設計、設計計算。
 ## 3 業務工程
 〔業務工程表〕
 ## 4 業務組織計画
@@ -2032,6 +2035,19 @@ def test_plancheck(sample):
                     "照査技術者及び照査計画", "打合せの回数（業務台帳と同じか）", "地元関係者からの質疑への対応と連絡体制"}
     assert {r.name: r for r in res.rows}["個人情報の管理体制（管理の責任者）"].state == plancheck.FOUND
     assert res.pending == 1 and "[要確認] が 1件" in res.notes[0]
+    # 設計種別の条：項目・条の番号の抜け
+    (p / "drafts" / "業務計画書.md").write_text(full.replace("舗装工設計、", "").replace("（道路編 第6424条）", ""), encoding="utf-8")
+    res = plancheck.run(p)
+    krows = {r.name: r for r in res.rows if r.group == plancheck.KIND_GROUP}
+    assert krows["道路詳細設計（道路詳細設計）"].state == plancheck.MISSING and "舗装工設計" in krows["道路詳細設計（道路詳細設計）"].detail
+    assert krows["擁壁工詳細設計（一般構造物詳細設計）"].state == plancheck.MISSING
+    assert "第6424条" in krows["擁壁工詳細設計（一般構造物詳細設計）"].detail
+    assert load_workbook(res.path).active.max_row > len(res.rows)
+    # 環境影響評価：条件つきの項目は抜けに数えない
+    led = {"業務区分": "環境調査", "業務名": "県道サンプル線環境影響評価", "業務内容": [{"項目": "環境影響評価の調査"}]}
+    r = plancheck.kind_rows("環境影響評価の調査（道路編 第6105条）：調査計画を作り、調査を行う。照査、報告書作成。", led)
+    assert len(r) == 1 and r[0].state == plancheck.FOUND and "条件つき" in r[0].detail and "調査結果の解析" in r[0].detail
+    assert plancheck.kind_rows("", {"業務区分": "橋梁点検", "業務内容": [{"項目": "橋梁定期点検"}]}) == []
     (p / "drafts" / "業務計画書.md").unlink()
     (p / "drafts" / "照査計画書.md").unlink()
     with _pytest.raises(plancheck.PlanCheckError):

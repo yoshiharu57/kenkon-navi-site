@@ -6,6 +6,9 @@
 
 - 見出しと言葉があるかを見るだけで、内容が足りているかは判断しない（判断は主任技術者が行う）。
 - 業務名・体制の氏名・打合せ回数は業務台帳と照らし合わせる。
+- 業務台帳の業務内容が道路編・河川編の設計種別や環境調査の調査種別（環境影響評価・河川水辺環境調査）に当たるときは、
+  その条の業務内容（各条の第2項）の項目と条の番号が業務計画書にあるかを種別ごとに見る（業務内容の確認 roadwork と同じ写し）。
+  条件つきの項目は抜けに数えず、行うかを確かめるよう示す。業務内容は特記仕様書による。
 """
 
 from __future__ import annotations
@@ -164,6 +167,43 @@ def check(text: str, led, project: Path) -> list[Row]:
     if name:
         rows.append(Row(C, "業務名（業務台帳と同じか）", "社内ルール", FOUND if name in text else MISSING,
                         "業務台帳の業務名のとおり" if name in text else f"業務台帳の業務名「{name}」がそのままの形で見当たらない"))
+    return rows + kind_rows(text, led)
+
+
+KIND_GROUP = "業務内容の条（設計種別・調査種別）"
+_SELF = ("設計計画", "計画準備")   # 業務計画書そのもの
+
+
+def kind_rows(text: str, led) -> list[Row]:
+    """業務台帳の業務内容に当たる設計種別・調査種別ごとに、条の業務内容の項目と条の番号が業務計画書にあるか。"""
+    from . import roadwork
+    mode = roadwork.mode_of(led)
+    if mode is None:
+        return []
+    try:
+        _, kinds = roadwork.load(mode=mode.kind)
+    except roadwork.RoadworkError:
+        return []
+    matched, _ = roadwork.match(roadwork._works(led), roadwork.pick(kinds, led))
+    plan = [("業務計画書", roadwork._norm(text))]
+    rows = []
+    for work, k, _ in matched:
+        miss, opt = [], []
+        for it in k.works:
+            if it in _SELF or roadwork._find(it, plan):
+                continue
+            (opt if it in k.conditional else miss).append(it)
+        cited = k.article in plan[0][1] or k.article.strip("第条") in plan[0][1]
+        parts = []
+        if miss:
+            parts.append("見当たらない業務内容：" + "、".join(miss))
+        if not cited:
+            parts.append(f"条（{k.part} {k.article}）の記載がない")
+        if opt:
+            parts.append("条件つき（行うかを確かめる）：" + "、".join(opt))
+        detail = "；".join(parts) or f"{len(k.works)}項目と条の記載あり"
+        rows.append(Row(KIND_GROUP, f"{work}（{k.name}）", f"{k.part} {k.article} 第2項", MISSING if miss or not cited else FOUND,
+                        detail))
     return rows
 
 
