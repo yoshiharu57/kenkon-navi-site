@@ -24,7 +24,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, agenda, articles, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, agenda, articles, deliverables, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -727,6 +727,10 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         made = f"一覧（drafts/{res.mode.list_name}）を作りました。" if res.created else ""
         return (f"{res.path.name} を作成しました（{len(res.items)}件、承諾・協議の記録がない {len(res.open_items)}件、確認事項 {len(res.notes)}件）。"
                 f"{made}{res.mode.cond}は一覧を開いて書いてから、もう一度作ってください")
+    if action == "deliverables":
+        res = deliverables.run(p, draft=not final)
+        return (f"{res.path.name} を作成しました（設計種別 {len(res.matches)}件、成果品 {len(res.rows)}件、名前が見当たらない {len(res.missing)}件、"
+                f"確認事項 {len(res.notes)}件）。名前だけを見る目安です。縮尺・記載内容は照査で確かめてください")
     if action == "eco":
         res = ecodesign.run(p, draft=not final)
         made = f"一覧（drafts/{ecodesign.LIST_NAME}）を作りました。" if res.created else ""

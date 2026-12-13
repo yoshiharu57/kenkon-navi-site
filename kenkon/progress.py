@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import basis, bridgestatus, conditions, ecodesign, studyresults, envplan, infosec, incidents, inquiries, thirdparty, sensitive, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
+from . import basis, bridgestatus, conditions, deliverables, ecodesign, studyresults, envplan, infosec, incidents, inquiries, thirdparty, sensitive, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
 PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
@@ -56,6 +56,7 @@ BUTTONS = {
     "conditions": "設計条件・調査条件の一覧を作る",
     "eco": "環境配慮・維持管理の検討一覧を作る",
     "results": "調査業務の成果を確かめる",
+    "deliverables": "道路設計の成果品一覧表と照らし合わせる",
     "sensitive": "重要種の位置の確認",
     "loans": "貸与資料の管理簿を作る",
     "monthly": "履行状況報告書を作る",
@@ -243,6 +244,15 @@ def steps(project: Path, led) -> list[Step]:
             st = _made(_files(out, ecodesign.OUT_NAME), _files(p / "drafts", ecodesign.LIST_NAME), label, "eco")
             if st.status == DONE and e_open:
                 st.status, st.detail = CHECK, f"未検討・協議待ち {e_open}件"
+            s.append(st)
+        d_miss = deliverables.missing_count(p, led)
+        if d_miss is not None:
+            label = "道路設計の成果品一覧表との照合（道路編 第6433条）"
+            st = _made(_files(out, deliverables.OUT_NAME), [p / "ledger.json"] + _files(p / "delivery", "成果品.yaml"), label, "deliverables")
+            if st.status == DONE and d_miss:
+                st.status, st.detail = CHECK, f"名前が見当たらない成果品 {d_miss}件（名前だけを見る目安）"
+            elif st.status == TODO:
+                st.detail = "業務内容の設計種別の成果品（図面・計算書）と縮尺を一覧にする"
             s.append(st)
         yamls = _files(p / "quantities", "*.yaml")
         if yamls:

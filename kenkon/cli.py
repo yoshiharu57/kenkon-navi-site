@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import agenda, articles, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import agenda, articles, basis, deliverables, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -180,6 +180,14 @@ def cmd_articles(a):
     items = articles.for_kind(articles.load(), a.kind)
     out = articles.write_excel(items, Path(a.out) if a.out else Path(articles.OUT_NAME), a.kind)
     print(f"条文の対応表を出力しました: {out}（{len(items)}条、建コンナビで扱う条文 {sum(1 for x in items if x.handled)}条）")
+
+
+def cmd_deliverables(a):
+    res = deliverables.run(_project(a.project), draft=not a.final)
+    print(f"道路設計の成果品一覧表との照合を出力しました: {res.path}（設計種別 {len(res.matches)}件、成果品 {len(res.rows)}件、"
+          f"名前が見当たらない {len(res.missing)}件）" + ("" if a.final else "（下書き表示つき）"))
+    for w in res.notes:
+        print(f"  確認: {w}")
 
 
 def cmd_bridgestatus(a):
@@ -790,6 +798,11 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_results)
+
+    s = sub.add_parser("deliverables", help="設計業務の業務内容から道路編の成果品一覧表（第6433条 表6.4.1〜6.4.8）の図面・計算書と縮尺を一覧にし、成果品の構成・ファイル名と照らし合わせる")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_deliverables)
 
     s = sub.add_parser("inquiries", help="質疑応答の記録（受注者からの質問・発注者からの問合せと回答までの日数。共通仕様書 第1111条）を作る")
     s.add_argument("project")
