@@ -1,7 +1,7 @@
 """重要種の位置の確認（python -m kenkon sensitive、画面の「重要種の位置の確認」）。
 
 重要種の確認位置は、乱獲・盗掘を防ぐため取扱注意とし、報告書の公開版では位置を伏せる
-（standards/environment/environmental-survey.md「4. 取扱いの注意」。公開の扱いは特記仕様書・監督職員の指示による）。
+（standards/environment/environmental-survey.md「5. 取扱いの注意」。公開の扱いは特記仕様書・監督職員の指示による）。
 
 確認記録（env/observations.csv）と重要種リストから、重要種とその確認地点を求め、下書き（drafts/）と
 出力（output/）の文書の同じ段落・表の行・セルの行に、重要種の名前と位置の手がかりが一緒に出てくる箇所を探す。

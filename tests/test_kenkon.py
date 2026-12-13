@@ -2658,3 +2658,53 @@ def test_ecodesign(sample):
     with pytest.raises(ecodesign.EcoError):
         ecodesign.run(b2)
     assert not any(x.label.startswith("環境配慮") for x in progress.steps(b2, ledger.load(b2)))
+
+
+def test_studyresults(sample):
+    from kenkon import completion, studyresults
+    p = sample("env")  # 業務内容：動植物調査、成果品：調査報告書・確認種リスト・写真台帳、確認記録あり
+    shutil.rmtree(p / "output", ignore_errors=True)
+    step = lambda: next(x for x in progress.steps(p, ledger.load(p)) if x.label.startswith("調査業務の成果"))  # noqa: E731
+    assert step().status == progress.TODO and "章の下書きができたら" in step().detail
+    rows = {r.name: r for r in completion.run(p).rows}
+    assert rows["調査業務の成果（調査項目・写真・文献・成果品）"].state == completion.ACTION
+    assert studyresults._keys("動植物調査") == ["動植物調査", "動植物"] and studyresults._keys("橋梁定期点検") == ["橋梁定期点検", "橋梁"]
+    res = studyresults.run(p)
+    assert res.chapters == 0 and len(res.missing) == 4 and any("章の下書き" in n for n in res.notes)
+    # 章を書く：項目名・写真・文献あり。写真はまだない
+    d = p / "drafts"
+    d.mkdir(exist_ok=True)
+    (d / "報告書_第2章_調査結果.md").write_text("# 第2章 調査結果\n\n## 2.1 動植物 の確認状況\n\n現地の状況を写真-1に示す。\n", encoding="utf-8")
+    (d / "報告書_第5章_参考.md").write_text("# 第5章 参考文献\n\n- 架空の図鑑（令和元年）\n", encoding="utf-8")
+    res = studyresults.run(p)
+    st = {r.basis: r for r in res.rows}
+    assert res.chapters == 2 and st["第2項"].state == studyresults.FOUND and "報告書_第2章_調査結果.md" in st["第2項"].where
+    assert st["第3項"].state == studyresults.MISSING and "写真（photos/" in st["第3項"].note and "env/observations.csv" in st["第3項"].note
+    assert st["第4項"].state == studyresults.FOUND and st["第5項"].state == studyresults.MISSING
+    ws = load_workbook(res.path)["調査業務の成果"]
+    assert ws["A2"].value.startswith("【下書き】") and ws["B5"].value == "第1210条第2項" and ws["D6"].value == studyresults.MISSING
+    assert step().status == progress.CHECK and "見当たらない 2件" in step().detail
+    # 写真と成果品の構成を足す。台帳の成果品のうち構成にないものを知らせる
+    (p / "photos").mkdir(exist_ok=True)
+    (p / "photos" / "p1.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+    (p / "delivery").mkdir(exist_ok=True)
+    (p / "delivery" / "成果品.yaml").write_text("成果品:\n  - 名称: 調査報告書\n    ファイル: [output/a.docx]\n  - 名称: 写真台帳\n    ファイル: [output/b.xlsx]\n",
+                                             encoding="utf-8")
+    res = studyresults.run(p, draft=False)
+    st = {r.basis: r for r in res.rows}
+    assert st["第3項"].state == studyresults.FOUND and st["第5項"].state == studyresults.MISSING and "確認種リスト" in st["第5項"].note
+    rows = {r.name: r for r in completion.run(p).rows}
+    assert rows["調査業務の成果（調査項目・写真・文献・成果品）"].state == completion.ENGINEER
+    (p / "delivery" / "成果品.yaml").write_text(
+        "成果品:\n  - 名称: 調査報告書\n    ファイル: [output/a.docx]\n  - 名称: 確認種 リスト\n    ファイル: [output/c.xlsx]\n"
+        "  - 名称: 写真台帳\n    ファイル: [output/b.xlsx]\n", encoding="utf-8")
+    res = studyresults.run(p, draft=False)
+    assert not res.missing and not load_workbook(res.path)["調査業務の成果"]["A2"].value.startswith("【下書き】")
+    assert step().status == progress.DONE
+    rows = {r.name: r for r in completion.run(p).rows}
+    assert rows["調査業務の成果（調査項目・写真・文献・成果品）"].state == completion.READY
+    # 設計業務では使わない
+    dz = sample("design")
+    with pytest.raises(studyresults.ResultsError):
+        studyresults.run(dz)
+    assert not any(x.label.startswith("調査業務の成果") for x in progress.steps(dz, ledger.load(dz)))

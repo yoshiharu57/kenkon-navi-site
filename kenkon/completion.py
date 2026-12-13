@@ -21,7 +21,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
-from . import basis as basis_mod, bridgestatus, conditions, ecodesign, delivery, envplan, infosec, inquiries, thirdparty, sensitive, planchange, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
+from . import basis as basis_mod, bridgestatus, conditions, ecodesign, studyresults, delivery, envplan, infosec, inquiries, thirdparty, sensitive, planchange, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
 from .forms import wareki
 from .monthly import month_end, wareki_month
 
@@ -142,6 +142,14 @@ def _goods(p: Path, led, notes: list[str]) -> list[Row]:
                         ACTION if e_open is None else (ENGINEER if e_open else READY),
                         "検討一覧がありません" if e_open is None
                         else (f"未検討・協議待ち {e_open}件" if e_open else "すべて検討の内容か対象外の理由あり（内容は照査で確かめる）"), "eco"))
+
+    if studyresults.applies(led):
+        miss = studyresults.missing_count(p, led)
+        rows.append(Row(GOODS, "調査業務の成果（調査項目・写真・文献・成果品）", "第1210条",
+                        ACTION if miss is None else (ENGINEER if miss else READY),
+                        "報告書の章の下書きがありません" if miss is None
+                        else (f"見当たらない {miss}件（言葉とファイルの有無だけを見る目安）" if miss
+                              else "すべて見つかった（内容は照査で確かめる）"), "results"))
 
     if led.get("業務区分") == "環境調査" and (p / "env" / "observations.csv").exists():
         try:

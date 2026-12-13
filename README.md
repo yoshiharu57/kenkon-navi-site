@@ -90,6 +90,7 @@ python -m kenkon planchange projects/<業務フォルダ>                   # �
 python -m kenkon sensitive projects/<業務フォルダ>                   # 重要種の位置の確認（公開版＝ファイル名に「公開」の文書に、重要種の確認地点・座標が出ていないか。一覧は取扱注意）
 python -m kenkon envplan projects/<業務フォルダ>                     # 環境調査の調査計画と実施状況（drafts/調査計画.csv と確認記録 env/observations.csv の突き合わせ）
 python -m kenkon infosec projects/<業務フォルダ>                     # 行政情報の流出防止対策の記録（使うパソコン・記録媒体、重要情報の移送、社員等への周知。第1136条）
+python -m kenkon results projects/<業務フォルダ>                     # 環境調査・橋梁点検の報告書の章の下書きが調査業務の成果（第1210条：特記仕様書の調査項目への対応、現地の状況を示す写真、理論・公式・文献の明記、成果品の構成）に沿っているかを言葉とファイルの有無で確かめる
 python -m kenkon eco projects/<業務フォルダ>                         # 設計業務の環境配慮（エコマテリアル・現場発生材、グリーン購入、建設リサイクル、建設汚泥。第1212条）と維持管理への配慮（第1213条）の検討一覧（drafts/環境配慮・維持管理の検討.csv。検討の内容・対象外の理由・協議日は技術者が書く）
 python -m kenkon conditions projects/<業務フォルダ>                  # 設計条件（設計。第1209条）・調査条件（環境調査・橋梁点検。第1207条。drafts/調査条件.csv）の一覧と監督職員の承諾（現地踏査・資料収集の調査対象項目と貸与資料との相違、解析方法・特殊な工法・計算プログラム・新技術、リサイクル計画書など。第1209条。drafts/設計条件.csv に記録）
 python -m kenkon basis projects/<業務フォルダ>                        # 使用する技術基準の一覧（監督職員の承諾の記録。drafts/使用する技術基準.csv に記録）

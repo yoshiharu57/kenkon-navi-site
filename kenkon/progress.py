@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import basis, bridgestatus, conditions, ecodesign, envplan, infosec, incidents, inquiries, thirdparty, sensitive, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
+from . import basis, bridgestatus, conditions, ecodesign, studyresults, envplan, infosec, incidents, inquiries, thirdparty, sensitive, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
 PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
@@ -55,6 +55,7 @@ BUTTONS = {
     "bridgestatus": "橋ごとの点検の進み具合を作る",
     "conditions": "設計条件・調査条件の一覧を作る",
     "eco": "環境配慮・維持管理の検討一覧を作る",
+    "results": "調査業務の成果を確かめる",
     "sensitive": "重要種の位置の確認",
     "loans": "貸与資料の管理簿を作る",
     "monthly": "履行状況報告書を作る",
@@ -423,6 +424,16 @@ def steps(project: Path, led) -> list[Step]:
             st = _made(_files(out, conditions.SURVEY_OUT_NAME), _files(p / "drafts", conditions.SURVEY_LIST_NAME), label, "conditions")
             if st.status == DONE and c_open:
                 st.status, st.detail = CHECK, f"承諾・協議の記録がない {c_open}件"
+            s.append(st)
+        label = "調査業務の成果の確認（第1210条）"
+        chs = _files(p / "drafts", "報告書_第*章*.md")
+        if not chs:
+            s.append(Step(label, TODO, "報告書の章の下書きができたら、調査項目・写真・文献・成果品の構成を確かめる", "results"))
+        else:
+            st = _made(_files(out, studyresults.OUT_NAME), chs + [p / "ledger.json"], label, "results")
+            miss = studyresults.missing_count(p, led) if st.status == DONE else None
+            if miss:
+                st.status, st.detail = CHECK, f"見当たらない {miss}件（言葉とファイルの有無だけを見る目安）"
             s.append(st)
 
     ic = p / "drafts" / incidents.LIST_NAME

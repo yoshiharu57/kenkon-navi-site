@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import agenda, basis, conditions, ecodesign, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import agenda, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -163,6 +163,14 @@ def cmd_eco(a):
     if res.created:
         print(f"  一覧（drafts/{ecodesign.LIST_NAME}）を作りました。項目ごとに検討の内容か対象外の理由を書いてください")
     print(f"環境配慮・維持管理の検討一覧を出力しました: {res.path}（{len(res.items)}件、未検討・協議待ち {len(res.open_items)}件）"
+          + ("" if a.final else "（下書き表示つき）"))
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
+def cmd_results(a):
+    res = studyresults.run(_project(a.project), draft=not a.final)
+    print(f"調査業務の成果の確認を出力しました: {res.path}（報告書の章 {res.chapters}件、見当たらない {len(res.missing)}件）"
           + ("" if a.final else "（下書き表示つき）"))
     for w in res.notes:
         print(f"  確認: {w}")
@@ -770,6 +778,11 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_eco)
+
+    s = sub.add_parser("results", help="環境調査・橋梁点検の報告書の下書きが調査業務の成果（調査項目への対応・現地の写真・文献の明記・成果品の構成。共通仕様書 第1210条）に沿っているかを確かめる")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_results)
 
     s = sub.add_parser("inquiries", help="質疑応答の記録（受注者からの質問・発注者からの問合せと回答までの日数。共通仕様書 第1111条）を作る")
     s.add_argument("project")
