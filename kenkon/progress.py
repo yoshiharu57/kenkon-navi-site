@@ -53,7 +53,7 @@ BUTTONS = {
     "inquiries": "質疑応答の記録を作る",
     "thirdparty": "第三者被害・応急措置の記録を作る",
     "bridgestatus": "橋ごとの点検の進み具合を作る",
-    "conditions": "設計条件の一覧を作る",
+    "conditions": "設計条件・調査条件の一覧を作る",
     "sensitive": "重要種の位置の確認",
     "loans": "貸与資料の管理簿を作る",
     "monthly": "履行状況報告書を作る",
@@ -403,6 +403,17 @@ def steps(project: Path, led) -> list[Step]:
         if st.status == DONE and io:
             st.status, st.detail = CHECK, f"確認事項 {io}件（使用の許可・対策・移送の許可・周知の記録）"
         s.append(st)
+
+    if kind in ("環境調査", "橋梁点検"):
+        label = "調査条件の確認と承諾（第1207条）"
+        c_open = conditions.open_count(p, led)
+        if c_open is None:
+            s.append(Step(label, TODO, "調査条件の一覧がまだありません（着手にあたり調査条件を確認し、図書等にない条件は承諾を得る）", "conditions"))
+        else:
+            st = _made(_files(out, conditions.SURVEY_OUT_NAME), _files(p / "drafts", conditions.SURVEY_LIST_NAME), label, "conditions")
+            if st.status == DONE and c_open:
+                st.status, st.detail = CHECK, f"承諾・協議の記録がない {c_open}件"
+            s.append(st)
 
     ic = p / "drafts" / incidents.LIST_NAME
     if ic.exists():

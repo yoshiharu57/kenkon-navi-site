@@ -2485,6 +2485,49 @@ def test_conditions(sample):
     assert "水路の位置」: 貸与資料と相違" not in n
 
 
+
+def test_conditions_study(sample):
+    """調査業務（環境調査・橋梁点検）は第1207条の調査条件の一覧。図書等に示されている調査条件は確認だけ。"""
+    from kenkon import completion, conditions
+    for name in ("env", "bridge"):
+        p = sample(name)
+        led = ledger.load(p)
+        assert conditions.mode_for(led) is conditions.STUDY
+        step = lambda: next(x for x in progress.steps(p, ledger.load(p)) if x.label.startswith("調査条件の確認と承諾"))  # noqa: E731
+        assert step().status == progress.TODO and conditions.open_count(p, led) is None
+        assert not any(x.label.startswith("設計条件") for x in progress.steps(p, led))
+        res = conditions.run(p, today=date(2026, 8, 1))
+        assert res.created and res.path.name == conditions.SURVEY_OUT_NAME and not res.deliverables
+        assert res.notes[0].startswith("調査条件がまだありません。業務の着手にあたり調査条件を確認し、drafts/調査条件.csv")
+        assert not (p / "drafts" / conditions.LIST_NAME).exists()
+    C = conditions.Condition
+    conditions.write_list(p / "drafts" / conditions.SURVEY_LIST_NAME, [
+        C(conditions.COND_SURVEY, "点検の方法", "近接目視", "特記仕様書 p.1", conditions.SHOWN),
+        C(conditions.COND_SURVEY, "交通規制", "片側交互通行", "", conditions.NOT_SHOWN),
+        C(conditions.SURVEY, "点検の対象部材", "上部構造・下部構造・支承", "設計図書 橋梁一覧"),
+        C(conditions.NEWTECH, "点検支援技術", "ドローン", "NETIS 登録技術"),
+        C(conditions.CONDITION, "設計速度", "40km/h", "特記仕様書 p.2", conditions.SHOWN),
+    ])
+    res = conditions.run(p, today=date(2026, 8, 1))
+    by = {x.item: x for x in res.items}
+    assert by["点検の方法"].state() == "確認（図書等に示されている）" and not by["点検の方法"].open
+    assert by["交通規制"].open and by["点検の対象部材"].open and by["点検支援技術"].open
+    n = "\n".join(res.notes)
+    assert "「交通規制」: 図書等に示されていない調査条件です。設定する前に監督職員の指示または承諾を受ける（栃木県 業務委託共通仕様書（令和2年度版）第1207条第1項）" in n
+    assert "「点検の対象部材」: 現地踏査・資料収集の前に" in n and "第1207条第2項" in n
+    assert "「点検支援技術」: 監督職員と協議して" in n and "第1139条）" in n
+    assert "区分は 調査条件／" in n          # 設計条件は調査業務の区分にない
+    assert "点検の方法" not in n
+    wb = load_workbook(res.path)
+    assert wb.sheetnames[0] == "調査条件の一覧" and "あわせて作るもの" not in wb.sheetnames
+    assert "第1207条第1項" in wb["調査条件の一覧"]["A2"].value
+    assert conditions.open_count(p, ledger.load(p)) == 4
+    st = step()
+    assert st.status == progress.CHECK and "4件" in st.detail
+    row = next(r for r in completion.run(p).rows if r.name == "調査条件の確認と承諾")
+    assert row.state == completion.ENGINEER and row.basis == "第1207条"
+
+
 def test_infosec(sample):
     from kenkon import completion, infosec, subcontract
     p = sample("design")

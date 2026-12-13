@@ -151,8 +151,8 @@ def cmd_quantity(a):
 def cmd_conditions(a):
     res = conditions.run(_project(a.project), draft=not a.final)
     if res.created:
-        print(f"  一覧（drafts/{conditions.LIST_NAME}）を作りました。設計条件を1件ずつ書いてください")
-    print(f"設計条件の一覧を出力しました: {res.path}（{len(res.items)}件、承諾・協議の記録がない {len(res.open_items)}件）"
+        print(f"  一覧（drafts/{res.mode.list_name}）を作りました。{res.mode.cond}を1件ずつ書いてください")
+    print(f"{res.mode.cond}の一覧を出力しました: {res.path}（{len(res.items)}件、承諾・協議の記録がない {len(res.open_items)}件）"
           + ("" if a.final else "（下書き表示つき）"))
     for w in res.notes:
         print(f"  確認: {w}")
@@ -751,7 +751,7 @@ def main(argv=None):
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_sensitive)
 
-    s = sub.add_parser("conditions", help="設計条件の一覧と監督職員の承諾（解析方法・特殊な工法・計算プログラム・新技術、リサイクル計画書など。共通仕様書 第1209条）を作る")
+    s = sub.add_parser("conditions", help="設計条件（設計業務。第1209条）・調査条件（環境調査・橋梁点検。第1207条）の一覧と監督職員の承諾（現地踏査の調査対象項目、貸与資料との相違、解析方法・新技術など）を作る")
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_conditions)

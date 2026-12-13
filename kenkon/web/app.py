@@ -723,9 +723,9 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
                 "実績進捗率・実施内容は一覧を開いて技術者が書いてから、もう一度作ってください")
     if action == "conditions":
         res = conditions.run(p, draft=not final)
-        made = f"一覧（drafts/{conditions.LIST_NAME}）を作りました。" if res.created else ""
+        made = f"一覧（drafts/{res.mode.list_name}）を作りました。" if res.created else ""
         return (f"{res.path.name} を作成しました（{len(res.items)}件、承諾・協議の記録がない {len(res.open_items)}件、確認事項 {len(res.notes)}件）。"
-                f"{made}設計条件は一覧を開いて書いてから、もう一度作ってください")
+                f"{made}{res.mode.cond}は一覧を開いて書いてから、もう一度作ってください")
     if action == "bridgestatus":
         res = bridgestatus.run(p, draft=not final)
         counts = "、".join(f"{s} {res.count(s)}橋" for s in bridgestatus.ORDER if res.count(s))

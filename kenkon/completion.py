@@ -248,6 +248,12 @@ def _manage(p: Path, led, today: date, notes: list[str]) -> list[Row]:
                             f"実施の記録がない調査 {len(left)}件（" + "、".join(f"{x.group}・{x.season}" for x in left[:4]) + "）"
                             if left else f"計画 {len(ep.plans)}件すべて実施の記録あり", "envplan"))
 
+    if led.get("業務区分") in ("環境調査", "橋梁点検"):
+        c_open = conditions.open_count(p, led)
+        rows.append(Row(MANAGE, "調査条件の確認と承諾", "第1207条", ACTION if c_open is None else (ENGINEER if c_open else READY),
+                        "調査条件の一覧がありません" if c_open is None
+                        else (f"承諾・協議の記録がない {c_open}件" if c_open else "承諾・協議の記録の抜けなし"), "conditions"))
+
     if led.get("業務区分") == "設計":
         c_open = conditions.open_count(p)
         rows.append(Row(MANAGE, "設計条件の承諾", "第1209条", ACTION if c_open is None else (ENGINEER if c_open else READY),

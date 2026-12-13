@@ -14,7 +14,13 @@
 - 第12項：比較案の検討や工法の選定では、NETIS 等を利用して新技術・新工法の活用を検討し、詳細設計では
   監督職員と協議のうえ採用する工法等を決定する。
 
-設計条件などを1件1行で drafts/設計条件.csv に書き（画面の「編集」）、承諾の記録の抜けを知らせる。
+第1207条（調査業務の条件。原本 p.3-1-24〜25。環境調査・橋梁点検はこちらで扱う。業務の種類は特記仕様書で確かめる）：
+- 第1項：業務の着手にあたり、貸与資料・技術基準等・設計図書を基に調査条件を確認する。これらの図書等に
+  示されていない調査条件を設定する必要がある場合は、事前に監督職員の指示または承諾を受ける。
+- 第2項・第3項・第4項：第1209条第2項〜第4項と同じ（調査事項と照合）。
+第1139条：NETIS・栃木県県土整備部新技術活用制度等により、活用が有用と思われる新技術は監督職員と協議する。
+
+設計条件などを1件1行で drafts/設計条件.csv（調査業務は drafts/調査条件.csv）に書き（画面の「編集」）、承諾の記録の抜けを知らせる。
 設計条件の値を決めるのは技術者。AI が資料から書き写すときは、根拠（資料名とページ）を書き、承諾日は書かない。
 """
 
@@ -34,20 +40,57 @@ from .forms import wareki
 LIST_NAME = "設計条件.csv"     # drafts/ に置く
 OUT_NAME = "設計条件の一覧.xlsx"
 COLUMNS = ("区分", "項目", "設定値", "根拠", "図書等に", "承諾の申請日", "承諾日", "承諾の記録", "備考")
-BASIS = "栃木県 業務委託共通仕様書（令和2年度版）第1209条"
+SPEC = "栃木県 業務委託共通仕様書（令和2年度版）"
+BASIS = SPEC + "第1209条"
 CONDITION, METHOD, SPECIAL, PROGRAM, NEWTECH, OTHER = ("設計条件", "解析方法（基準外）", "特殊な工法（特許工法等）",
                                                          "計算プログラム", "新技術・新工法", "その他")
 SURVEY, DIFF = "調査対象項目（現地踏査・資料収集）", "貸与資料との相違"
 KINDS = {
-    CONDITION: "第1項：設計条件を設定し、監督職員の承諾を得る",
-    SURVEY: "第2項：貸与資料等・設計図書の設計事項と照合して整理し、監督職員の承諾を得る",
-    DIFF: "第3項：調査対象項目・資料収集対象項目を監督職員と協議する",
-    METHOD: "第4項：理論・公式等について理由を付して承諾を得る",
-    SPECIAL: "第5項：監督職員の承諾を得る",
-    PROGRAM: "第10項：プログラムと使用機種について、必要に応じて事前に協議する",
-    NEWTECH: "第12項：監督職員と協議のうえ採用する工法等を決定する",
+    CONDITION: "第1209条第1項：設計条件を設定し、監督職員の承諾を得る",
+    SURVEY: "第1209条第2項：貸与資料等・設計図書の設計事項と照合して整理し、監督職員の承諾を得る",
+    DIFF: "第1209条第3項：調査対象項目・資料収集対象項目を監督職員と協議する",
+    METHOD: "第1209条第4項：理論・公式等について理由を付して承諾を得る",
+    SPECIAL: "第1209条第5項：監督職員の承諾を得る",
+    PROGRAM: "第1209条第10項：プログラムと使用機種について、必要に応じて事前に協議する",
+    NEWTECH: "第1209条第12項：監督職員と協議のうえ採用する工法等を決定する",
     OTHER: "",
 }
+
+# 調査業務（環境調査・橋梁点検）：第1207条
+SURVEY_LIST_NAME = "調査条件.csv"
+SURVEY_OUT_NAME = "調査条件の一覧.xlsx"
+COND_SURVEY = "調査条件"
+SURVEY_KINDS = {
+    COND_SURVEY: "第1207条第1項：調査条件を確認する。図書等に示されていない調査条件は、事前に監督職員の指示または承諾を受ける",
+    SURVEY: "第1207条第2項：貸与資料等・設計図書の調査事項と照合して整理し、監督職員の承諾を得る",
+    DIFF: "第1207条第3項：調査対象項目・資料収集対象項目を監督職員と協議する",
+    METHOD: "第1207条第4項：理論・公式等について理由を付して承諾を得る",
+    NEWTECH: "第1139条：活用が有用と思われる場合は、監督職員と協議する",
+    OTHER: "",
+}
+
+
+@dataclass(frozen=True)
+class Mode:
+    """設計業務（第1209条）と調査業務（第1207条）の違い。"""
+    work: str            # 設計／調査
+    article: str         # 第1209条／第1207条
+    cond: str            # 設計条件／調査条件
+    kinds: dict
+    list_name: str
+    out_name: str
+    approve_shown: bool  # 図書等に示されている条件も承諾を得るか（設計：得る。調査：確認だけ）
+    page: str
+
+
+DESIGN = Mode("設計", "第1209条", CONDITION, KINDS, LIST_NAME, OUT_NAME, True, "原本 p.3-1-25〜26")
+STUDY = Mode("調査", "第1207条", COND_SURVEY, SURVEY_KINDS, SURVEY_LIST_NAME, SURVEY_OUT_NAME, False, "原本 p.3-1-24〜25")
+
+
+def mode_for(led) -> Mode:
+    """業務区分が設計なら第1209条、環境調査・橋梁点検なら調査業務として第1207条。"""
+    kind = (led.get("業務区分") if hasattr(led, "get") else "") or ""
+    return DESIGN if kind in ("設計", "") else STUDY
 SHOWN, NOT_SHOWN = "示されている", "示されていない"
 NOT_NEEDED = "不要"   # 計算プログラム・新技術で協議が要らないと技術者が判断したとき「承諾の記録」に書く
 ROUGH = re.compile(r"概略設計|予備設計")
@@ -68,19 +111,28 @@ class Condition:
     approved: str = ""
     record: str = ""
     note: str = ""
+    mode: Mode = field(default=None, repr=False, compare=False)  # type: ignore[assignment]
 
     def row(self) -> list[str]:
         return [self.kind, self.item, self.value, self.basis, self.shown, self.applied, self.approved, self.record, self.note]
 
     @property
+    def confirm_only(self) -> bool:
+        """調査業務で、図書等に示されている調査条件（確認するだけで承諾は要らない）。"""
+        m = self.mode or DESIGN
+        return not m.approve_shown and self.kind == m.cond and self.shown == SHOWN
+
+    @property
     def open(self) -> bool:
-        if self.approved:
+        if self.approved or self.confirm_only:
             return False
         return not (self.kind in (PROGRAM, NEWTECH) and self.record == NOT_NEEDED)
 
     def state(self) -> str:
         if self.approved:
             return "承諾済み" if self.kind not in (PROGRAM, NEWTECH, DIFF) else "協議済み"
+        if self.confirm_only:
+            return "確認（図書等に示されている）"
         if self.kind in (PROGRAM, NEWTECH) and self.record == NOT_NEEDED:
             return "協議不要（技術者の判断）"
         return "申請中" if self.applied else "承諾の記録なし"
@@ -104,6 +156,7 @@ class Result:
     deliverables: list[Deliverable] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     today: date = field(default_factory=date.today)
+    mode: Mode = DESIGN
 
     @property
     def open_items(self) -> list[Condition]:
@@ -119,7 +172,7 @@ def _day(text: str) -> date | None:
         return None
 
 
-def read_list(path: Path) -> list[Condition]:
+def read_list(path: Path, mode: Mode | None = None) -> list[Condition]:
     raw = path.read_bytes()
     try:
         text = raw.decode("utf-8-sig")
@@ -129,7 +182,7 @@ def read_list(path: Path) -> list[Condition]:
     for r in csv.DictReader(text.splitlines()):
         r = {(k or "").strip(): (v or "").strip() for k, v in r.items() if k}
         if r.get("項目") or r.get("設定値"):
-            out.append(Condition(*(r.get(c, "") for c in COLUMNS)))
+            out.append(Condition(*(r.get(c, "") for c in COLUMNS), mode=mode or DESIGN))
     return out
 
 
@@ -148,12 +201,13 @@ def is_rough(led) -> bool:
     return any(ROUGH.search(w) for w in words)
 
 
-def check(items: list[Condition]) -> list[str]:
+def check(items: list[Condition], mode: Mode = DESIGN) -> list[str]:
     notes = []
+    kinds, basis = mode.kinds, SPEC + mode.article
     for x in items:
         where = f"{x.kind or '（区分なし）'}「{x.item or x.value[:16]}」"
-        if x.kind not in KINDS:
-            notes.append(f"{where}: 区分は {'／'.join(KINDS)} のいずれかにしてください（{x.kind}）")
+        if x.kind not in kinds:
+            notes.append(f"{where}: 区分は {'／'.join(kinds)} のいずれかにしてください（{x.kind}）")
             continue
         if not x.item:
             notes.append(f"{where}: 項目が空欄です")
@@ -167,24 +221,24 @@ def check(items: list[Condition]) -> list[str]:
             notes.append(f"{where}: 承諾の記録（打合せ記録簿の回、承諾書など）が空欄です")
         if not x.basis:
             what = {METHOD: "理由（使用する理論・公式と、基準に示された方法によらない理由）",
-                    SURVEY: "照合した設計事項（貸与資料・設計図書の名前とページ）",
+                    SURVEY: f"照合した{mode.work}事項（貸与資料・設計図書の名前とページ）",
                     DIFF: "相違の内容（貸与資料の名前とページと、現地踏査・資料収集で分かったこと）"}.get(
                 x.kind, "根拠（特記仕様書・貸与資料・技術基準の名前とページや条項）")
             notes.append(f"{where}: {what}が空欄です")
-        if x.kind == CONDITION:
+        if x.kind == mode.cond:
             if x.shown not in (SHOWN, NOT_SHOWN):
                 notes.append(f"{where}: 「図書等に」は {SHOWN}／{NOT_SHOWN} のどちらかを書く（貸与資料・技術基準等・設計図書に示されているか）")
             elif x.shown == NOT_SHOWN and x.open:
-                notes.append(f"{where}: 図書等に示されていない設計条件です。設定する前に監督職員の指示または承諾を受ける（{BASIS}第1項）")
-        if x.open and not (x.kind == CONDITION and x.shown == NOT_SHOWN):
+                notes.append(f"{where}: 図書等に示されていない{mode.cond}です。設定する前に監督職員の指示または承諾を受ける（{basis}第1項）")
+        if x.open and not (x.kind == mode.cond and x.shown in (NOT_SHOWN, "")):
             need = {PROGRAM: "必要なら事前に協議し協議日を書く（協議が要らないと判断したら承諾の記録に「不要」）",
                     NEWTECH: "監督職員と協議して採用する工法等を決め、協議日を書く（協議が要らないと判断したら承諾の記録に「不要」）",
                     DIFF: "貸与資料と相違する事項は、調査対象項目・資料収集対象項目を監督職員と協議し、協議日を「承諾日」の列に書く",
                     SURVEY: "現地踏査・資料収集の前に、調査対象項目・資料収集対象項目について監督職員の承諾を得て、承諾日を書く"}
             if x.kind in need:
-                notes.append(f"{where}: {need[x.kind]}（{BASIS}{KINDS[x.kind].split('：')[0]}）")
+                notes.append(f"{where}: {need[x.kind]}（{SPEC}{kinds[x.kind].split('：')[0]}）")
             elif x.kind != OTHER:
-                notes.append(f"{where}: 承諾日がありません（{BASIS}{KINDS[x.kind]}）")
+                notes.append(f"{where}: 承諾日がありません（{SPEC}{kinds[x.kind]}）")
     return notes
 
 
@@ -270,33 +324,7 @@ def _page(ws) -> None:
     ws.oddFooter.center.text = "&P / &N"
 
 
-def write_excel(res: Result, led, out: Path, draft: bool = True) -> Path:
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "設計条件の一覧"
-    ws["A1"] = f"{led.get('業務名') or ''}　設計条件の一覧と承諾"
-    ws["A1"].font = Font(name="游ゴシック", bold=True, size=14)
-    ws["A2"] = (("【下書き】" if draft else "") + f"業務番号 {led.get('業務番号') or ''}　{wareki(res.today)}現在　全{len(res.items)}件"
-                f"（承諾・協議の記録がない {len(res.open_items)}件）。業務の着手にあたり、貸与資料・技術基準等・設計図書を基に"
-                f"設計条件を設定し、監督職員の承諾を得る（{BASIS}第1項）。設計条件の値は技術者が決める")
-    ws["A2"].font = Font(name="游ゴシック", size=10, bold=draft, color="C00000" if draft else "000000")
-    ws.merge_cells("A2:L2")
-    ws["A2"].alignment = Alignment(wrap_text=True, vertical="top")
-    ws.row_dimensions[2].height = 30
-    _heads(ws, 4, [("No.", 5), ("区分", 16), ("項目", 20), ("設定値", 22), ("根拠・理由", 30), ("図書等に", 14),
-                   ("承諾の申請日", 15), ("承諾日・協議日", 15), ("承諾の記録", 18), ("状態", 14), ("根拠の条項", 26), ("備考", 16)])
-    for n, x in enumerate(res.items, 1):
-        st = x.state()
-        vals = [n, x.kind, x.item, x.value, x.basis, x.shown, _w(x.applied), _w(x.approved), x.record, st, KINDS.get(x.kind, ""), x.note]
-        for c, v in enumerate(vals, 1):
-            cell = ws.cell(row=4 + n, column=c, value=v)
-            cell.font, cell.border, cell.alignment = _F, _BOX, Alignment(wrap_text=True, vertical="top")
-        if x.open:
-            ws.cell(row=4 + n, column=10).fill = _NG if (x.shown == NOT_SHOWN or not x.applied) else _OPEN
-    ws.freeze_panes = "A5"
-    _page(ws)
-
-    ws2 = wb.create_sheet("あわせて作るもの")
+def _extra(ws2, res: Result) -> None:
     ws2["A1"] = f"設計業務であわせて作るもの・検討すること（{BASIS}）"
     ws2["A1"].font = Font(name="游ゴシック", bold=True, size=12)
     ws2["A2"] = (f"この業務は{'概略設計・予備設計' if res.rough else '詳細設計など（概略設計・予備設計の言葉がない）'}として見た"
@@ -312,6 +340,39 @@ def write_excel(res: Result, led, out: Path, draft: bool = True) -> Path:
             ws2.cell(row=4 + n, column=5).fill = _OK if d.found else _OPEN
     _page(ws2)
 
+
+def write_excel(res: Result, led, out: Path, draft: bool = True) -> Path:
+    wb = Workbook()
+    ws = wb.active
+    m = res.mode
+    ws.title = f"{m.cond}の一覧"
+    ws["A1"] = f"{led.get('業務名') or ''}　{m.cond}の一覧と承諾"
+    ws["A1"].font = Font(name="游ゴシック", bold=True, size=14)
+    ws["A2"] = (("【下書き】" if draft else "") + f"業務番号 {led.get('業務番号') or ''}　{wareki(res.today)}現在　全{len(res.items)}件"
+                f"（承諾・協議の記録がない {len(res.open_items)}件）。業務の着手にあたり、貸与資料・技術基準等・設計図書を基に"
+                + (f"設計条件を設定し、監督職員の承諾を得る（{BASIS}第1項）。設計条件の値は技術者が決める" if m is DESIGN else
+                   f"調査条件を確認し、図書等に示されていない調査条件は事前に監督職員の指示または承諾を受ける（{SPEC}第1207条第1項）。"
+                   "調査条件は技術者が決める"))
+    ws["A2"].font = Font(name="游ゴシック", size=10, bold=draft, color="C00000" if draft else "000000")
+    ws.merge_cells("A2:L2")
+    ws["A2"].alignment = Alignment(wrap_text=True, vertical="top")
+    ws.row_dimensions[2].height = 30
+    _heads(ws, 4, [("No.", 5), ("区分", 16), ("項目", 20), ("設定値", 22), ("根拠・理由", 30), ("図書等に", 14),
+                   ("承諾の申請日", 15), ("承諾日・協議日", 15), ("承諾の記録", 18), ("状態", 14), ("根拠の条項", 26), ("備考", 16)])
+    for n, x in enumerate(res.items, 1):
+        st = x.state()
+        vals = [n, x.kind, x.item, x.value, x.basis, x.shown, _w(x.applied), _w(x.approved), x.record, st, m.kinds.get(x.kind, ""), x.note]
+        for c, v in enumerate(vals, 1):
+            cell = ws.cell(row=4 + n, column=c, value=v)
+            cell.font, cell.border, cell.alignment = _F, _BOX, Alignment(wrap_text=True, vertical="top")
+        if x.open:
+            ws.cell(row=4 + n, column=10).fill = _NG if (x.shown == NOT_SHOWN or not x.applied) else _OPEN
+    ws.freeze_panes = "A5"
+    _page(ws)
+
+    if m is DESIGN:
+        _extra(wb.create_sheet("あわせて作るもの"), res)
+
     if res.notes:
         ns = wb.create_sheet("確認事項")
         ns["A1"] = "確認事項"
@@ -324,13 +385,14 @@ def write_excel(res: Result, led, out: Path, draft: bool = True) -> Path:
     return out
 
 
-def open_count(project: Path) -> int | None:
+def open_count(project: Path, led=None) -> int | None:
     """承諾・協議の記録がない件数。一覧がなければ None（進み具合・完了検査準備表で使う）。"""
-    path = Path(project) / "drafts" / LIST_NAME
+    mode = mode_for(led) if led is not None else DESIGN
+    path = Path(project) / "drafts" / mode.list_name
     if not path.exists():
         return None
     try:
-        return sum(1 for x in read_list(path) if x.open)
+        return sum(1 for x in read_list(path, mode) if x.open)
     except (OSError, UnicodeDecodeError, csv.Error):
         return None
 
@@ -339,22 +401,26 @@ def run(project_dir: str | Path, draft: bool = True, today: date | None = None) 
     from . import ledger
     project = Path(project_dir)
     led = ledger.load(project)
-    path = project / "drafts" / LIST_NAME
+    mode = mode_for(led)
+    basis = SPEC + mode.article
+    path = project / "drafts" / mode.list_name
     created = not path.exists()
     if created:
         write_list(path, [])
-    items = read_list(path)
-    res = Result(path, items, created, is_rough(led), deliverables(project, led), check(items), today or date.today())
+    items = read_list(path, mode)
+    res = Result(path, items, created, is_rough(led) if mode is DESIGN else False,
+                 deliverables(project, led) if mode is DESIGN else [], check(items, mode), today or date.today(), mode)
     if not items:
-        res.notes.insert(0, f"設計条件がまだありません。業務の着手にあたり設計条件を設定し、drafts/{LIST_NAME} に書く（{BASIS}第1項）")
+        res.notes.insert(0, f"{mode.cond}がまだありません。業務の着手にあたり" + ("設計条件を設定し" if mode is DESIGN else "調査条件を確認し")
+                         + f"、drafts/{mode.list_name} に書く（{basis}第1項）")
     surveyed = _surveyed(project)
     if surveyed and not any(x.kind == SURVEY for x in items):
         res.notes.append(f"現地踏査・資料収集の記録（{'、'.join(surveyed[:3])}）がありますが、区分「{SURVEY}」の行がありません。"
-                         f"貸与資料等・設計図書の設計事項と照合して調査対象項目・資料収集対象項目を整理し、監督職員の承諾を得る（{BASIS}第2項）")
+                         f"貸与資料等・設計図書の{mode.work}事項と照合して調査対象項目・資料収集対象項目を整理し、監督職員の承諾を得る（{basis}第2項）")
     for d in res.deliverables:
         if d.needed and not d.found:
             res.notes.append(f"{d.name}（{BASIS}{d.basis}）が見つかりません（{d.note}）。ファイル名・下書きに「"
                              + ("リサイクル" if d.basis == "第9項" else "生産性向上" if d.basis == "第11項" else "NETIS／新技術")
                              + "」の言葉がない。特記仕様書の定めとあわせて技術者が確かめる")
-    res.path = write_excel(res, led, project / "output" / OUT_NAME, draft)
+    res.path = write_excel(res, led, project / "output" / mode.out_name, draft)
     return res
