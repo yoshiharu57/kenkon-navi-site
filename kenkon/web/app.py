@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, agenda, basis, envplan, inquiries, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, agenda, basis, envplan, inquiries, thirdparty, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -715,6 +715,12 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         return (f"{res.path.name} を作成しました（予定 {pct(res.plan_total)}、実績 {pct(res.actual_total)}、確認事項 {len(res.notes)}件）"
                 + ("" if final else "（下書き表示つき）") + f"。{added}"
                 "実績進捗率・実施内容は一覧を開いて技術者が書いてから、もう一度作ってください")
+    if action == "thirdparty":
+        res = thirdparty.run(p, draft=not final)
+        made = f"記録の表（drafts/{thirdparty.LIST_NAME}）を作りました。" if res.created else ""
+        unrep = sum(1 for x in res.records if not x.done and not x.reported)
+        return (f"{res.path.name} を作成しました（{len(res.records)}件、措置なし・未報告 {unrep}件、報告の要否を確かめる橋 "
+                f"{len(res.watch)}橋、確認事項 {len(res.notes)}件）。{made}第三者被害のおそれのある箇所は記録の表を開いて書いてから、もう一度作ってください")
     if action == "inquiries":
         res = inquiries.run(p, draft=not final)
         made = f"記録の表（drafts/{inquiries.LIST_NAME}）を作りました。" if res.created else ""

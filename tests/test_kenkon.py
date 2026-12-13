@@ -2136,3 +2136,49 @@ def test_inquiries(sample):
     assert rows["質疑応答（質問・問合せの回答）"].state == completion.ENGINEER
     ws = load_workbook(res.path)["質疑応答の記録"]
     assert ws["B5"].value == "令和8年7月1日" and ws["H5"].value == 2 and ws["A2"].value.startswith("【下書き】")
+
+
+def test_thirdparty(sample):
+    from kenkon import completion, thirdparty
+    p = sample("bridge")
+    step = lambda: next(x for x in progress.steps(p, ledger.load(p)) if x.label.startswith("第三者被害"))  # noqa: E731
+    assert step().status == progress.NA
+    # 区分（案）IV で特記事項のない2橋目
+    src = (p / "bridge" / "inspection.yaml").read_text(encoding="utf-8")
+    iv = (src.replace("橋梁名: サンプル橋", "橋梁名: 第二サンプル橋").replace("健全性の診断の区分（案）: III", "健全性の診断の区分（案）: IV")
+          .replace("特記事項: 応急措置なし。", "特記事項: \"\""))
+    (p / "bridge" / "second.yaml").write_text(iv, encoding="utf-8")
+    st = step()
+    assert st.status == progress.CHECK and "第二サンプル橋" in st.detail
+    today = date(2026, 10, 20)
+    res = thirdparty.run(p, today=today)
+    assert res.created and not res.records
+    assert [(w.bridge, w.draft, w.reported) for w in res.watch] == [("第二サンプル橋", "IV", "")]   # サンプル橋は III で C なし
+    assert any("第二サンプル橋: 区分（案）が IV です" in n for n in res.notes)
+    R = thirdparty.Record
+    thirdparty.write_list(p / "drafts" / thirdparty.LIST_NAME, [
+        R("サンプル橋", "2026-10-15", "G1桁端部", "塗膜片・腐食片の浮き", "たたき落とし", "2026-10-15", "浮きなし", "", "次回点検までの措置は不要"),
+        R("第二サンプル橋", "2026-10-15", "地覆 外側", "コンクリートのうき（路下は市道）", "なし"),
+        R("第二サンプル橋", "2026-10-16", "", "区分（案）IV の報告", "なし", "", "", "2026-10-16", "道路管理者が判断"),
+        R("架空橋", "2026/10/15", "高欄", "高欄のゆるみ", "ボルトの締め直し"),
+    ])
+    res = thirdparty.run(p, today=today)
+    by = {(x.bridge, x.part): x for x in res.records}
+    assert by[("サンプル橋", "G1桁端部")].status() == "応急措置済み" and not by[("サンプル橋", "G1桁端部")].open
+    assert by[("第二サンプル橋", "地覆 外側")].status() == "措置なし・未報告"
+    assert any("地覆 外側: 第三者被害のおそれがあり、応急措置をしていません。発見から3日" in n for n in res.notes)
+    assert any("架空橋 高欄: 橋梁名「架空橋」の点検データ" in n for n in res.notes)
+    assert any("架空橋 高欄: 応急措置（ボルトの締め直し）の措置日が空欄" in n for n in res.notes)
+    assert any(n.startswith("第二サンプル橋: 第三者被害の記録がありますが") for n in res.notes)
+    assert not any(n.startswith("サンプル橋: 第三者被害の記録がありますが") for n in res.notes)
+    assert not any("第二サンプル橋: 区分（案）が IV です" in n for n in res.notes)   # 報告日の記録がある
+    assert res.watch[0].reported == "2026-10-16"
+    assert thirdparty.open_count(p) == 2
+    st = step()
+    assert st.status == progress.CHECK and "2件" in st.detail
+    rows = {r.name: r for r in completion.run(p, today=today).rows}
+    assert rows["第三者被害・応急措置の記録"].state == completion.ENGINEER
+    wb = load_workbook(res.path)
+    ws = wb["第三者被害・応急措置"]
+    assert ws["A2"].value.startswith("【下書き】") and ws["C5"].value == "令和8年10月15日"
+    assert "報告の要否を確かめる橋" in wb.sheetnames and "確認事項" in wb.sheetnames

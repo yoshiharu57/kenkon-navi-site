@@ -21,7 +21,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
-from . import basis as basis_mod, delivery, envplan, inquiries, planchange, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
+from . import basis as basis_mod, delivery, envplan, inquiries, thirdparty, planchange, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
 from .forms import wareki
 from .monthly import month_end, wareki_month
 
@@ -227,6 +227,13 @@ def _manage(p: Path, led, today: date, notes: list[str]) -> list[Row]:
             rows.append(Row(MANAGE, "調査計画のとおりの実施", "特記仕様書", ACTION if left else READY,
                             f"実施の記録がない調査 {len(left)}件（" + "、".join(f"{x.group}・{x.season}" for x in left[:4]) + "）"
                             if left else f"計画 {len(ep.plans)}件すべて実施の記録あり", "envplan"))
+
+    if led.get("業務区分") == "橋梁点検":
+        t_open = thirdparty.open_count(p)
+        if t_open is not None:
+            rows.append(Row(MANAGE, "第三者被害・応急措置の記録", "道路橋定期点検要領 様式3", ENGINEER if t_open else READY,
+                            f"対応が残っている記録 {t_open}件（措置なし・未報告、または措置の要否が空欄）" if t_open
+                            else "すべて措置または報告と措置の要否の記録あり", "thirdparty"))
 
     q_open = inquiries.open_items(p)
     if q_open is not None:

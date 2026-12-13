@@ -87,6 +87,7 @@ python -m kenkon deadlines [--days 30]                               # すべて
 python -m kenkon planchange projects/<業務フォルダ>                   # 提出した業務計画書から業務台帳が変わった項目（変更業務計画書。drafts/変更業務計画書.csv に提出・判断を記録）
 python -m kenkon envplan projects/<業務フォルダ>                     # 環境調査の調査計画と実施状況（drafts/調査計画.csv と確認記録 env/observations.csv の突き合わせ）
 python -m kenkon basis projects/<業務フォルダ>                        # 使用する技術基準の一覧（監督職員の承諾の記録。drafts/使用する技術基準.csv に記録）
+python -m kenkon thirdparty projects/<業務フォルダ>                  # 第三者被害のおそれと応急措置の記録（橋梁点検。drafts/第三者被害の記録.csv に記録。区分（案）IV の橋の報告の確認）
 python -m kenkon inquiries projects/<業務フォルダ>                   # 質疑応答の記録（質問・問合せと回答までの日数。ワンデーレスポンス。drafts/質疑応答.csv に記録）
 python -m kenkon loans projects/<業務フォルダ>                        # 貸与資料管理簿（受領から返却・消去まで。drafts/貸与資料管理簿.csv に記録）
 python -m kenkon meetings projects/<業務フォルダ>                     # 打合せの協議・指示事項の処理一覧（drafts/協議事項一覧.csv に対応状況を書く）

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import basis, envplan, incidents, inquiries, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
+from . import basis, envplan, incidents, inquiries, thirdparty, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
 PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
@@ -51,6 +51,7 @@ BUTTONS = {
     "basis": "使用する技術基準の一覧を作る",
     "planchange": "業務計画書の変更を確かめる",
     "inquiries": "質疑応答の記録を作る",
+    "thirdparty": "第三者被害・応急措置の記録を作る",
     "loans": "貸与資料の管理簿を作る",
     "monthly": "履行状況報告書を作る",
     "changes": "業務内容の変更対比表を作る",
@@ -85,6 +86,21 @@ def _made(outs: list[Path], sources: list[Path], label: str, action: str, what: 
     if sources and _newest(sources) > min(o.stat().st_mtime for o in outs) + 1:
         return Step(label, CHECK, "元のデータが成果より新しくなっています。作り直してください", action)
     return Step(label, DONE, "、".join(o.name for o in outs[:3]) + (" ほか" if len(outs) > 3 else ""), action)
+
+
+def _thirdparty_step(p: Path) -> Step:
+    label = "第三者被害・応急措置の記録（様式3 特記事項）"
+    n = thirdparty.open_count(p)
+    if n is None:
+        iv = thirdparty.iv_drafts(p)
+        if iv:
+            return Step(label, CHECK, f"区分（案）IV の橋があります（{'、'.join(iv[:3])}）。監督職員への報告の要否を記録する", "thirdparty")
+        return Step(label, NA, "第三者被害のおそれ（うき・剥離、腐食片など）があったら記録する", "thirdparty")
+    st = _made(_files(p / "output", thirdparty.OUT_NAME), _files(p / "drafts", thirdparty.LIST_NAME) + _files(p / "bridge", "*.yaml"),
+               label, "thirdparty")
+    if st.status == DONE and n:
+        st.status, st.detail = CHECK, f"対応が残っている記録 {n}件（措置なし・未報告、または措置の要否が空欄）"
+    return st
 
 
 def _planchange_step(p: Path, led) -> Step:
@@ -189,6 +205,7 @@ def steps(project: Path, led) -> list[Step]:
             if not _files(out, SUMMARY_NAME) or made < len(data):
                 st.status, st.detail = CHECK, f"点検データ {len(data)}橋のうち国交省様式 {made}件。作り直してください"
         s.append(st)
+        s.append(_thirdparty_step(p))
     if kind == "環境調査":
         ep = envplan.load(p, led)
         if ep is None:

@@ -110,6 +110,9 @@ def main() -> int:
             media = [n for n in z.namelist() if n.startswith("xl/media/kenkon_")]
         assert drawings and len(media) == 6, (drawings, media)
         step(f"国交省様式：写真 {len(media)} 枚")
+        msg = run(c, b, "thirdparty")
+        assert "第三者被害・応急措置の記録.xlsx を作成しました（0件" in msg, msg
+        step("第三者被害・応急措置の記録")
         download(c, b, "output/点検調書_サンプル橋.xlsx")
         download(c, b, "output/点検結果総括表.xlsx")
         assert "写真台帳.xlsx" in run(c, b, "photos")
