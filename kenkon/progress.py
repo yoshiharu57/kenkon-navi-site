@@ -56,8 +56,8 @@ BUTTONS = {
     "conditions": "設計条件・調査条件の一覧を作る",
     "eco": "環境配慮・維持管理の検討一覧を作る",
     "results": "調査業務の成果を確かめる",
-    "deliverables": "道路設計の成果品一覧表と照らし合わせる",
-    "roadwork": "道路設計の業務内容と貸与資料を確かめる",
+    "deliverables": "設計種別の成果品一覧表と照らし合わせる",
+    "roadwork": "設計種別の業務内容と貸与資料を確かめる",
     "sensitive": "重要種の位置の確認",
     "loans": "貸与資料の管理簿を作る",
     "monthly": "履行状況報告書を作る",
@@ -248,7 +248,7 @@ def steps(project: Path, led) -> list[Step]:
             s.append(st)
         r_miss = roadwork.missing_count(p, led)
         if r_miss is not None:
-            label = "道路設計の業務内容と貸与資料（道路編 第6403条〜第6432条・第6803条〜第6810条）"
+            label = "設計種別の業務内容と貸与資料（道路編・河川編）"
             st = _made(_files(out, roadwork.OUT_NAME), [p / "ledger.json"] + _files(p / "drafts", "*.md") + _files(p / "drafts", "貸与資料管理簿.csv"),
                        label, "roadwork")
             if st.status == DONE and r_miss:
@@ -258,7 +258,7 @@ def steps(project: Path, led) -> list[Step]:
             s.append(st)
         d_miss = deliverables.missing_count(p, led)
         if d_miss is not None:
-            label = "道路設計の成果品一覧表との照合（道路編 第6433条・第6811条）"
+            label = "設計種別の成果品一覧表との照合（道路編・河川編）"
             st = _made(_files(out, deliverables.OUT_NAME), [p / "ledger.json"] + _files(p / "delivery", "成果品.yaml"), label, "deliverables")
             if st.status == DONE and d_miss:
                 st.status, st.detail = CHECK, f"名前が見当たらない成果品 {d_miss}件（名前だけを見る目安）"

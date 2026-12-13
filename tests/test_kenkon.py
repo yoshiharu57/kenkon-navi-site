@@ -2829,8 +2829,8 @@ def test_roadwork(sample):
     from kenkon import completion, roadwork
     _, kinds = roadwork.load()
     names = [k.name for k in kinds]
-    assert len(kinds) == 29 and "道路予備修正設計(B)" in names and "落石防護柵詳細設計" in names and "橋梁拡幅詳細設計" in names
-    assert all(k.article.startswith(("第64", "第68")) and k.page.startswith("3-6-") and k.works and k.loans for k in kinds)
+    assert len(kinds) == 29 + 14 and "道路予備修正設計(B)" in names and "落石防護柵詳細設計" in names and "橋梁拡幅詳細設計" in names
+    assert all(k.article.startswith(("第64", "第68", "第23")) and k.page.startswith(("3-6-", "3-2-")) and k.works and k.loans for k in kinds)
     assert all(set(k.conditional) <= set(k.works) for k in kinds)
     assert all(k.works[0] == "設計計画" and k.works[-1] == "報告書作成" and "照査" in k.works for k in kinds)
     by = {k.name: k for k in kinds}
@@ -2846,7 +2846,7 @@ def test_roadwork(sample):
     assert roadwork.received("交通量関係の資料", ["地質調査報告書"]) == []
     p = sample("design")  # 業務内容：道路詳細設計・現地踏査・擁壁工詳細設計。貸与資料：路線測量成果
     shutil.rmtree(p / "output", ignore_errors=True)
-    step = lambda: next(x for x in progress.steps(p, ledger.load(p)) if x.label.startswith("道路設計の業務内容"))  # noqa: E731
+    step = lambda: next(x for x in progress.steps(p, ledger.load(p)) if x.label.startswith("設計種別の業務内容"))  # noqa: E731
     assert step().status == progress.TODO
     res = roadwork.run(p)
     assert [k.name for _, k, _ in res.kinds] == ["道路詳細設計", "一般構造物詳細設計"] and res.unmatched == ["現地踏査"]
@@ -2882,7 +2882,7 @@ def test_roadwork(sample):
     assert rows[("一般構造物詳細設計", roadwork.LOAN, "地質調査報告書")].where == "地質調査報告書"
     assert len(res.missing) < n_miss
     rows_c = {r.name: r for r in completion.run(p).rows}
-    assert rows_c["道路設計の業務内容と設計概要書"].state == completion.ENGINEER
+    assert rows_c["設計種別の業務内容と設計概要書"].state == completion.ENGINEER
     # 「設計図書」は「設計図」と見ない
     (p / "drawings" / "01_平面図.pdf").unlink()
     (p / "drafts" / "報告書_第2章_設計.md").write_text("設計図書に基づき行った。", encoding="utf-8")
@@ -2890,12 +2890,12 @@ def test_roadwork(sample):
     assert rows[(*detail, "設計図")].state == roadwork.MISSING
     # 道路編の種別がない設計業務・設計以外の業務
     data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
-    data["業務内容"] = [{"項目": "河川護岸詳細設計", "数量": 1, "単位": "式", "備考": ""}]
+    data["業務内容"] = [{"項目": "下水道管渠詳細設計", "数量": 1, "単位": "式", "備考": ""}]
     (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     res = roadwork.run(p)
-    assert not res.rows and any("道路編の設計種別" in n for n in res.notes)
+    assert not res.rows and any("道路編・河川編の設計種別" in n for n in res.notes)
     assert roadwork.missing_count(p, ledger.load(p)) is None
-    assert not any(x.label.startswith("道路設計の業務内容") for x in progress.steps(p, ledger.load(p)))
+    assert not any(x.label.startswith("設計種別の業務内容") for x in progress.steps(p, ledger.load(p)))
     with pytest.raises(roadwork.RoadworkError):
         roadwork.run(sample("env"))
 
@@ -2937,12 +2937,56 @@ def test_bridge_design(sample):
     assert any("補修設計" in n and "表6.8.3" in n for n in dres.notes)
 
 
+def test_river_design(sample):
+    """河川構造物設計（河川編 第2303条〜第2323条）：業務内容・貸与資料と成果品一覧表（表2.3.1・2.3.2）。"""
+    from kenkon import deliverables, roadwork
+    from kenkon import articles
+    arts = {x.no: x for x in articles.load()}
+    assert "roadwork" in arts[1206].commands and "roadwork" not in arts[1204].commands   # 設計業務の内容（調査業務の内容ではない）
+    assert not any(c in ("roadwork", "deliverables", "eco") for x in arts.values() if x.group == "調査" for c in x.commands)
+    _, kinds = roadwork.load()
+    by = {k.name: k for k in kinds}
+    assert by["樋門詳細設計"].part == "河川編" and by["樋門詳細設計"].article == "第2310条" and not by["樋門詳細設計"].summary
+    assert "水理実験" in by["床止め予備設計"].conditional and "パース作成" in by["護岸予備設計"].works
+    m, rest = roadwork.match(["樋管詳細設計", "堤防詳細設計", "排水機場予備設計", "下水道管渠詳細設計"], kinds)
+    assert [k.name for _, k, _ in m] == ["樋門詳細設計", "築堤詳細設計", "排水機場予備設計"] and rest == ["下水道管渠詳細設計"]
+    _, dkinds = deliverables.load()
+    d = {k.name: k for k in dkinds}
+    assert "築堤詳細設計" not in d   # 築堤は表2.3.1・2.3.2 にない
+    names = lambda k: [x.name for x in d[k].products]  # noqa: E731
+    assert "機電設備詳細図" in names("樋門詳細設計") and "建屋構造詳細図" in names("排水機場詳細設計")
+    assert "機電設備詳細図" not in names("護岸詳細設計") and "機電設備工一般図" not in names("床止め予備設計")
+    assert d["護岸予備設計"].table == "表2.3.1" and d["護岸詳細設計"].page == "3-2-100"
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    data["業務内容"] = [{"項目": "護岸詳細設計", "数量": 200, "単位": "m", "備考": ""},
+                    {"項目": "築堤詳細設計", "数量": 1, "単位": "式", "備考": ""}]
+    data["貸与資料"] = ["護岸予備設計報告書", "地質調査報告書"]
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    (p / "drawings").mkdir()
+    (p / "drawings" / "05_本体工構造詳細図.pdf").write_bytes(b"%PDF-1.4")
+    res = roadwork.run(p)
+    assert [k.name for _, k, _ in res.kinds] == ["護岸詳細設計", "築堤詳細設計"]
+    rows = {(r.kind.name, r.group, r.item): r for r in res.rows}
+    assert rows[("護岸詳細設計", roadwork.LOAN, "護岸の予備設計報告書")].state == roadwork.GOT
+    assert rows[("護岸詳細設計", roadwork.LOAN, "設計範囲の地質調査報告書")].state == roadwork.GOT
+    assert not any(r.group == roadwork.SUMMARY for r in res.rows)   # 河川編には設計概要書の項目がない
+    ws = load_workbook(res.path)["業務内容と貸与資料"]
+    assert ws["C5"].value.startswith("護岸詳細設計\n河川編 第2307条")
+    dres = deliverables.run(p)
+    assert [x.kind.name for x in dres.matches] == ["護岸詳細設計"] and dres.unmatched == ["築堤詳細設計"]
+    drows = {r.product.name: r for r in dres.rows}
+    assert drows["本体工構造詳細図"].state == deliverables.FOUND and drows["配筋図"].state == deliverables.MISSING
+    assert any("築堤" in n and "表2.3.1" in n for n in dres.notes)
+
+
 def test_deliverables(sample):
     from kenkon import completion, deliverables
     _, kinds = deliverables.load()
     names = [k.name for k in kinds]
-    assert "道路詳細設計" in names and "一般構造物詳細設計" in names and "橋梁補強詳細設計" in names and len(kinds) == 23
-    assert all(k.table.startswith(("表6.4.", "表6.8.")) and k.page.startswith("3-6-") and k.products for k in kinds)
+    assert "道路詳細設計" in names and "一般構造物詳細設計" in names and "橋梁補強詳細設計" in names and len(kinds) == 23 + 12
+    assert all(k.table.startswith(("表6.4.", "表6.8.", "表2.3.")) and k.page.startswith(("3-6-", "3-2-")) and k.products for k in kinds)
     # 修正設計・別名・全角の括弧も同じ種別として見る。長い名前を先に見る
     m, rest = deliverables.match(["道路予備修正設計（Ｂ）", "歩道詳細設計", "函渠詳細設計 1基", "測量"], kinds)
     assert [x.kind.name for x in m] == ["道路予備設計(B)", "歩道詳細設計", "一般構造物詳細設計"] and rest == ["測量"]
@@ -2950,7 +2994,7 @@ def test_deliverables(sample):
     shutil.rmtree(p / "output", ignore_errors=True)
     (p / "output").mkdir()
     (p / "output" / "数量計算書_土工.xlsx").write_bytes(b"PK")
-    step = lambda: next(x for x in progress.steps(p, ledger.load(p)) if x.label.startswith("道路設計の成果品一覧表"))  # noqa: E731
+    step = lambda: next(x for x in progress.steps(p, ledger.load(p)) if x.label.startswith("設計種別の成果品一覧表"))  # noqa: E731
     assert step().status == progress.TODO
     res = deliverables.run(p)
     assert [x.kind.name for x in res.matches] == ["道路詳細設計", "一般構造物詳細設計"] and res.unmatched == ["現地踏査"]
@@ -2974,13 +3018,13 @@ def test_deliverables(sample):
     assert "成果品の構成「報告書」" in rows[("一般構造物詳細設計", "報告書")].where
     assert len(res.missing) == n_miss - 3 * 1 - 2  # 路線図・平面図・縦断図（道路詳細設計）と報告書（2種別）
     rows_c = {r.name: r for r in completion.run(p).rows}
-    assert rows_c["道路設計の成果品一覧表（図面・計算書）"].state == completion.ENGINEER
+    assert rows_c["設計種別の成果品一覧表（図面・計算書）"].state == completion.ENGINEER
     # 道路編の種別がない設計業務・設計以外の業務
     data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
-    data["業務内容"] = [{"項目": "河川護岸詳細設計", "数量": 1, "単位": "式", "備考": ""}]
+    data["業務内容"] = [{"項目": "下水道管渠詳細設計", "数量": 1, "単位": "式", "備考": ""}]
     (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     res = deliverables.run(p)
-    assert not res.rows and any("道路編の設計種別" in n for n in res.notes)
-    assert not any(x.label.startswith("道路設計の成果品一覧表") for x in progress.steps(p, ledger.load(p)))
+    assert not res.rows and any("道路編・河川編の設計種別" in n for n in res.notes)
+    assert not any(x.label.startswith("設計種別の成果品一覧表") for x in progress.steps(p, ledger.load(p)))
     with pytest.raises(deliverables.DeliverablesError):
         deliverables.run(sample("env"))

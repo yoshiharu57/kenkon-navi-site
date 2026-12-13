@@ -139,12 +139,12 @@ def _goods(p: Path, led, notes: list[str]) -> list[Row]:
                                 _few(d.found) if d.found else f"見つかりません（{d.note}）。特記仕様書の定めとあわせて確かめる", "conditions"))
         d_miss = deliverables.missing_count(p, led)
         if d_miss is not None:
-            rows.append(Row(GOODS, "道路設計の成果品一覧表（図面・計算書）", "道路編 第6433条・第6811条", ENGINEER if d_miss else READY,
+            rows.append(Row(GOODS, "設計種別の成果品一覧表（図面・計算書）", "道路編 第6433条・第6811条、河川編 第2323条", ENGINEER if d_miss else READY,
                             f"名前が見当たらない成果品 {d_miss}件（特記仕様書の定めとあわせて確かめる）" if d_miss
                             else "一覧表の成果品の名前がすべて見つかった（縮尺・内容は照査で確かめる）", "deliverables"))
         r_miss = roadwork.missing_count(p, led)
         if r_miss is not None:
-            rows.append(Row(GOODS, "道路設計の業務内容と設計概要書", "道路編 第6403条〜第6432条・第6803条〜第6810条", ENGINEER if r_miss else READY,
+            rows.append(Row(GOODS, "設計種別の業務内容と設計概要書", "道路編 第6403条〜第6432条・第6803条〜第6810条、河川編 第2303条〜第2322条", ENGINEER if r_miss else READY,
                             f"下書き・記録に見当たらない項目 {r_miss}件（特記仕様書の業務内容とあわせて確かめる）" if r_miss
                             else "業務内容・設計概要書の項目の言葉がすべて見つかった（内容は照査で確かめる）", "roadwork"))
         e_open = ecodesign.open_count(p)

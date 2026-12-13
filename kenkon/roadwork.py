@@ -1,13 +1,15 @@
-"""道路設計の業務内容と標準の貸与資料の確認（python -m kenkon roadwork、画面の「道路設計の業務内容と貸与資料を確かめる」）。
+"""設計種別の業務内容と標準の貸与資料の確認（python -m kenkon roadwork、画面の「設計種別の業務内容と貸与資料を確かめる」）。
 
+栃木県 設計業務等共通仕様書（令和2年度版）第2編 河川編 第3章 河川構造物設計 第2303条〜第2322条：築堤・護岸・樋門・床止め・
+堰・水門・排水機場の予備設計・詳細設計の業務内容と貸与資料の標準（原本 p.3-2-56〜97。設計概要書の項目の定めはない）。
 栃木県 設計業務等共通仕様書（令和2年度版）第6編 道路編 第4章 道路設計 第6403条〜第6432条・第8章 橋梁設計 第6803条〜
 第6810条：設計種別ごとに「２．業務内容」（設計計画・現地踏査・…・照査・報告書作成）、報告書作成で取りまとめる
 「設計概要書」の項目、「３．貸与資料」の標準を定めている（原本 p.3-6-24〜63・p.3-6-167〜181）。
 景観検討・動的照査・仮橋設計・復元設計など、定めがあるとき・条件のときだけ行う項目は「条件つき」として、
 見当たらなくても抜けとは数えず、要否を確かめるよう示す。橋梁の補修設計は道路編にない（特記仕様書による）。
 
-- 写しは standards/design/道路設計_業務内容.yaml（社内の整理。原本を正とする）。
-- 業務台帳の業務内容の項目名から設計種別を探し（道路設計の成果品一覧表と同じ考え方。修正設計を予備設計より先に見る）、
+- 写しは standards/design/道路設計_業務内容.yaml・河川構造物設計_業務内容.yaml（社内の整理。原本を正とする）。
+- 業務台帳の業務内容の項目名から設計種別を探し（成果品一覧表との照合と同じ考え方。修正設計を予備設計より先に見る）、
   その種別の業務内容の項目名が下書き（drafts/*.md）にあるか、設計概要書の項目が報告書・設計業務成果概要書の下書きに
   あるかを、言葉の有無で確かめる（業務計画書は予定なので見ない。「設計図書」は「設計図」と見ない）。設計計画・数量計算・
   照査・報告書作成は記録のファイル（業務計画書・数量計算データ・記入済みの照査チェックリスト・報告書の章）で、
@@ -29,8 +31,9 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
 ROOT = Path(__file__).resolve().parent.parent
-FILE = ROOT / "standards" / "design" / "道路設計_業務内容.yaml"
-OUT_NAME = "道路設計の業務内容の確認.xlsx"
+FILES = (ROOT / "standards" / "design" / "道路設計_業務内容.yaml", ROOT / "standards" / "design" / "河川構造物設計_業務内容.yaml")
+FILE = FILES[0]
+OUT_NAME = "設計種別の業務内容の確認.xlsx"
 
 WORK, SUMMARY, LOAN = "業務内容", "設計概要書", "貸与資料"
 FOUND, MISSING, OPTIONAL = "あり", "見当たらない", "条件つき（要否を確かめる）"
@@ -51,6 +54,7 @@ class Kind:
     summary: list[str]
     loans: list[str]
     follows: str = ""
+    part: str = ""     # 編（道路編・河川編）
     conditional: dict[str, str] = field(default_factory=dict)   # 項目 → 行う条件
 
 
@@ -93,17 +97,22 @@ def _norm(text: str) -> str:
     return re.sub(r"\s", "", unicodedata.normalize("NFKC", str(text or "")))
 
 
-def load(path: Path = FILE) -> tuple[str, list[Kind]]:
+def load(path: Path | None = None) -> tuple[str, list[Kind]]:
+    """写しを読む。path を省くと道路編・河川編のすべて（出典は「；」でつなぐ）。"""
+    if path is None:
+        parts = [load(f) for f in FILES]
+        return "；".join(s for s, _ in parts), [k for _, ks in parts for k in ks]
     try:
         raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as e:
         raise RoadworkError(f"{Path(path).name} を読み込めません: {e}") from None
     kinds = []
+    part = str(raw.get("編") or "")
     for k in raw.get("種別") or []:
         lst = lambda key: [str(x) for x in k.get(key) or []]  # noqa: E731
         kinds.append(Kind(str(k["名称"]), lst("別名"), str(k.get("条") or ""), str(k.get("ページ") or ""),
-                          lst("業務内容"), lst("設計概要書"), lst("貸与資料"), str(k.get("準ずる") or ""),
-                          {str(a): str(b or "") for a, b in (k.get("条件つき") or {}).items()}))
+                          lst("業務内容"), lst("設計概要書"), lst("貸与資料"), follows=str(k.get("準ずる") or ""), part=part,
+                          conditional={str(a): str(b or "") for a, b in (k.get("条件つき") or {}).items()}))
     return str(raw.get("出典") or ""), kinds
 
 
@@ -198,10 +207,11 @@ def _core(name: str) -> list[str]:
 
 
 def received(standard: str, names: list[str]) -> list[str]:
-    cores = _core(standard)
+    no = lambda t: t.replace("の", "")  # noqa: E731  「護岸の予備設計報告書」と「護岸予備設計報告書」を同じに見る
+    cores = [no(c) for c in _core(standard)]
     hits = []
     for n in names:
-        nn, nc = _norm(n), _core(n)
+        nn, nc = no(_norm(n)), [no(c) for c in _core(n)]
         if any(c in nn for c in cores) or any(c and any(c in s for s in cores) for c in nc):
             hits.append(n)
     return hits
@@ -251,18 +261,18 @@ def run(project_dir: str | Path, draft: bool = True) -> Result:
     project = Path(project_dir)
     led = ledger.load(project)
     if str(led.get("業務区分") or "") not in ("設計", ""):
-        raise RoadworkError("道路設計の業務内容は設計業務のものです（第6編 道路編 第6403条〜第6432条・第6803条〜第6810条）")
+        raise RoadworkError("設計種別の業務内容は設計業務のものです（道路編 第6403条〜第6432条・第6803条〜第6810条、河川編 第2303条〜第2322条）")
     source, kinds = load()
     rows, matched, rest = build(project, led, kinds)
     notes = []
     if not matched:
-        notes.append("業務台帳の業務内容に、道路編の設計種別（道路詳細設計・一般構造物詳細設計・橋梁詳細設計など）が見当たりません。"
-                     "道路編以外の設計は対象外です（特記仕様書の業務内容に従う）")
+        notes.append("業務台帳の業務内容に、道路編・河川編の設計種別（道路詳細設計・一般構造物詳細設計・橋梁詳細設計・護岸詳細設計・樋門詳細設計など）が見当たりません。"
+                     "それ以外の設計は対象外です（特記仕様書の業務内容に従う）")
     for work, k, alias in matched:
         if alias:
-            notes.append(f"業務内容「{work}」を「{k.name}」（{k.article}）として見ました（{alias}）。違うときは技術者が判断してください")
+            notes.append(f"業務内容「{work}」を「{k.name}」（{k.part} {k.article}）として見ました（{alias}）。違うときは技術者が判断してください")
         if k.follows:
-            notes.append(f"「{k.name}」（{k.article}）の業務内容は {k.follows} に準ずる")
+            notes.append(f"「{k.name}」（{k.part} {k.article}）の業務内容は {k.follows} に準ずる")
     repair = [w for w in rest if "補修設計" in _norm(w)]
     if repair:
         notes.append("橋梁などの補修設計（" + "、".join(repair) + "）は道路編の設計種別にありません。業務内容・貸与資料は特記仕様書による"
@@ -303,7 +313,7 @@ def run(project_dir: str | Path, draft: bool = True) -> Result:
 
 
 def missing_count(project: Path, led) -> int | None:
-    """下書き・記録に見当たらない業務内容と設計概要書の項目の件数。道路編の設計種別がなければ None。"""
+    """下書き・記録に見当たらない業務内容と設計概要書の項目の件数。道路編・河川編の設計種別がなければ None。"""
     try:
         _, kinds = load()
     except RoadworkError:
@@ -327,11 +337,11 @@ def write_excel(res: Result, led, out: Path, draft: bool = True) -> Path:
     wb = Workbook()
     ws = wb.active
     ws.title = "業務内容と貸与資料"
-    ws["A1"] = f"{led.get('業務名') or ''}　道路設計の業務内容と貸与資料"
+    ws["A1"] = f"{led.get('業務名') or ''}　設計種別の業務内容と貸与資料"
     ws["A1"].font = Font(name="游ゴシック", bold=True, size=14)
     ws["A2"] = ("【下書き】" if draft else "") + f"業務番号 {led.get('業務番号') or ''}　設計種別 {len(res.kinds)}件、" \
         f"見当たらない項目 {len(res.missing)}件、条件つき {len(res.optional)}件、受領の記録がない標準の貸与資料 {len(res.not_received)}件。" \
-        "栃木県 設計業務等共通仕様書 第6編 道路編 第6403条〜第6432条・第6803条〜第6810条（各条の第2項 業務内容・第3項 貸与資料）。" \
+        "栃木県 設計業務等共通仕様書 道路編 第6403条〜第6432条・第6803条〜第6810条、河川編 第2303条〜第2322条（各条の第2項 業務内容・第3項 貸与資料）。" \
         "言葉の有無だけを見る目安で、業務内容・貸与資料は特記仕様書による"
     ws["A2"].font = Font(name="游ゴシック", size=10, bold=draft, color="C00000" if draft else "000000")
     ws.merge_cells("A2:H2")
@@ -345,7 +355,7 @@ def write_excel(res: Result, led, out: Path, draft: bool = True) -> Path:
         cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
         ws.column_dimensions[cell.column_letter].width = w
     for n, r in enumerate(res.rows, 1):
-        vals = [n, r.work, f"{r.kind.name}\n{r.kind.article}（p.{r.kind.page}）", r.group, r.item, r.state, r.where, ""]
+        vals = [n, r.work, f"{r.kind.name}\n{r.kind.part} {r.kind.article}（p.{r.kind.page}）", r.group, r.item, r.state, r.where, ""]
         for c, v in enumerate(vals, 1):
             cell = ws.cell(row=4 + n, column=c, value=v)
             cell.font, cell.border, cell.alignment = _F, _BOX, Alignment(wrap_text=True, vertical="top")
