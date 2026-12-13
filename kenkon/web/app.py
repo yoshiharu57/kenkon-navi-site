@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, agenda, references, basis, conditions, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, agenda, references, basis, conditions, ecodesign, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -726,6 +726,11 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         made = f"一覧（drafts/{res.mode.list_name}）を作りました。" if res.created else ""
         return (f"{res.path.name} を作成しました（{len(res.items)}件、承諾・協議の記録がない {len(res.open_items)}件、確認事項 {len(res.notes)}件）。"
                 f"{made}{res.mode.cond}は一覧を開いて書いてから、もう一度作ってください")
+    if action == "eco":
+        res = ecodesign.run(p, draft=not final)
+        made = f"一覧（drafts/{ecodesign.LIST_NAME}）を作りました。" if res.created else ""
+        return (f"{res.path.name} を作成しました（{len(res.items)}件、未検討・協議待ち {len(res.open_items)}件、確認事項 {len(res.notes)}件）。"
+                f"{made}検討の内容・設計への反映・対象外の理由・協議日は一覧を開いて技術者が書いてから、もう一度作ってください")
     if action == "bridgestatus":
         res = bridgestatus.run(p, draft=not final)
         counts = "、".join(f"{s} {res.count(s)}橋" for s in bridgestatus.ORDER if res.count(s))

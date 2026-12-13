@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import basis, bridgestatus, conditions, envplan, infosec, incidents, inquiries, thirdparty, sensitive, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
+from . import basis, bridgestatus, conditions, ecodesign, envplan, infosec, incidents, inquiries, thirdparty, sensitive, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
 PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
@@ -54,6 +54,7 @@ BUTTONS = {
     "thirdparty": "第三者被害・応急措置の記録を作る",
     "bridgestatus": "橋ごとの点検の進み具合を作る",
     "conditions": "設計条件・調査条件の一覧を作る",
+    "eco": "環境配慮・維持管理の検討一覧を作る",
     "sensitive": "重要種の位置の確認",
     "loans": "貸与資料の管理簿を作る",
     "monthly": "履行状況報告書を作る",
@@ -232,6 +233,15 @@ def steps(project: Path, led) -> list[Step]:
             st = _made(_files(out, conditions.OUT_NAME), _files(p / "drafts", conditions.LIST_NAME), "設計条件の承諾（第1209条）", "conditions")
             if st.status == DONE and c_open:
                 st.status, st.detail = CHECK, f"承諾・協議の記録がない {c_open}件"
+            s.append(st)
+        e_open = ecodesign.open_count(p)
+        label = "環境配慮・維持管理への配慮の検討（第1212条・第1213条）"
+        if e_open is None:
+            s.append(Step(label, TODO, "検討一覧がまだありません（エコマテリアル・グリーン購入・建設リサイクル・建設汚泥・維持管理）", "eco"))
+        else:
+            st = _made(_files(out, ecodesign.OUT_NAME), _files(p / "drafts", ecodesign.LIST_NAME), label, "eco")
+            if st.status == DONE and e_open:
+                st.status, st.detail = CHECK, f"未検討・協議待ち {e_open}件"
             s.append(st)
         yamls = _files(p / "quantities", "*.yaml")
         if yamls:

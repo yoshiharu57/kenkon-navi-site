@@ -2606,3 +2606,55 @@ def test_infosec(sample):
     wb = load_workbook(res.path)
     assert wb.sheetnames[:3] == ["機器・媒体", "重要情報の移送", "社員等への周知"]
     assert "情報管理責任者：主任 太郎" in wb["機器・媒体"]["A2"].value
+
+
+def test_ecodesign(sample):
+    from kenkon import completion, ecodesign
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)
+    step = lambda: next(x for x in progress.steps(p, ledger.load(p)) if x.label.startswith("環境配慮"))  # noqa: E731
+    assert step().status == progress.TODO and step().action == "eco"
+    rows = {r.name: r for r in completion.run(p).rows}
+    assert rows["環境配慮・維持管理への配慮の検討"].state == completion.ACTION
+    res = ecodesign.run(p)
+    assert res.created and len(res.items) == 5 and len(res.open_items) == 5
+    assert [x.basis for x in res.items] == ["第1212条第1項", "第1212条第2項", "第1212条第3項", "第1212条第4項", "第1213条第1項"]
+    assert any("5件" in n and "第1212条・第1213条" in n for n in res.notes)
+    ws = load_workbook(res.path)["環境配慮・維持管理"]
+    assert ws["A2"].value.startswith("【下書き】") and ws["I5"].value == ecodesign.TODO and ws["K5"].value is None
+    assert step().status == progress.CHECK and "未検討・協議待ち 5件" in step().detail
+    # 技術者が書く：エコマテリアルは反映するが協議日なし、建設汚泥は対象外、維持管理は検討済み（下書きに言葉なし）
+    path = p / "drafts" / ecodesign.LIST_NAME
+    a, b, c, d, e = ecodesign.read_list(path)
+    a.study, a.reflect = "掘削土を盛土材に流用する案を比較した", "盛土材に流用"
+    b.study, b.where = "再生アスファルト混合物を指定", "第5章"
+    c.study, c.where = "再生砕石を路盤材に使う", "第5章"
+    d.excluded = "汚泥が発生する工種がない"
+    e.study = "点検通路を設ける"
+    (p / "drafts" / "報告書_第5章_設計.md").write_text("# 第5章\n\n再生アスファルト混合物（グリーン購入法の特定調達品目）を指定する。\n再生砕石 を使う。\n",
+                                                   encoding="utf-8")
+    ecodesign.write_list(path, [a, b, c, d, e])
+    res = ecodesign.run(p)
+    assert not res.created and [x.state for x in res.items] == [ecodesign.WAIT, ecodesign.DONE, ecodesign.DONE, ecodesign.OUT, ecodesign.DONE]
+    assert any("協議日がありません" in n and "第1212条第1項" in n for n in res.notes)
+    assert any(n.startswith("維持管理の方法") and "記載箇所" in n for n in res.notes)
+    assert any(n.startswith("維持管理の方法") and "言葉が見当たりません" in n for n in res.notes)
+    assert not any(n.startswith("環境物品等") and "言葉が見当たりません" in n for n in res.notes)
+    ws = load_workbook(res.path)["環境配慮・維持管理"]
+    assert ws["K6"].value == "あり" and ws["K9"].value == "なし" and ws["I8"].value == ecodesign.OUT
+    rows = {r.name: r for r in completion.run(p).rows}
+    assert rows["環境配慮・維持管理への配慮の検討"].state == completion.ENGINEER and "1件" in rows["環境配慮・維持管理への配慮の検討"].detail
+    # 協議の記録と記載箇所を書く。行を消すと知らせる
+    a.consulted, a.record = "2026/7/3", "打合せ記録簿 第2回"
+    e.where = "第6章"
+    ecodesign.write_list(path, [a, b, c, e])
+    res = ecodesign.run(p, draft=False)
+    assert not res.open_items and any("建設汚泥" in n and "行がありません" in n for n in res.notes)
+    ws = load_workbook(res.path)["環境配慮・維持管理"]
+    assert ws["G5"].value == "令和8年7月3日" and not ws["A2"].value.startswith("【下書き】")
+    assert step().status == progress.DONE
+    # 設計業務以外では作らない
+    b2 = sample("bridge")
+    with pytest.raises(ecodesign.EcoError):
+        ecodesign.run(b2)
+    assert not any(x.label.startswith("環境配慮") for x in progress.steps(b2, ledger.load(b2)))

@@ -21,7 +21,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
-from . import basis as basis_mod, bridgestatus, conditions, delivery, envplan, infosec, inquiries, thirdparty, sensitive, planchange, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
+from . import basis as basis_mod, bridgestatus, conditions, ecodesign, delivery, envplan, infosec, inquiries, thirdparty, sensitive, planchange, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
 from .forms import wareki
 from .monthly import month_end, wareki_month
 
@@ -137,6 +137,11 @@ def _goods(p: Path, led, notes: list[str]) -> list[Row]:
             if d.needed:
                 rows.append(Row(GOODS, d.name, f"第1209条{d.basis}", READY if d.found else ENGINEER,
                                 _few(d.found) if d.found else f"見つかりません（{d.note}）。特記仕様書の定めとあわせて確かめる", "conditions"))
+        e_open = ecodesign.open_count(p)
+        rows.append(Row(GOODS, "環境配慮・維持管理への配慮の検討", "第1212条・第1213条",
+                        ACTION if e_open is None else (ENGINEER if e_open else READY),
+                        "検討一覧がありません" if e_open is None
+                        else (f"未検討・協議待ち {e_open}件" if e_open else "すべて検討の内容か対象外の理由あり（内容は照査で確かめる）"), "eco"))
 
     if led.get("業務区分") == "環境調査" and (p / "env" / "observations.csv").exists():
         try:
