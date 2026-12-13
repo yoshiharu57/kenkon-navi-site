@@ -1928,3 +1928,61 @@ def test_staff(sample, tmp_path):
     wb = load_workbook(out)
     assert wb.sheetnames == ["技術者ごとの件数", "配置", "資格", "確認事項"]
     assert wb["資格"]["F5"].value == "（挙げられていない）" and wb["資格"]["F6"].value == "土木学会認定土木技術者"
+
+
+def test_planchange(sample):
+    from kenkon import completion, planchange, submittals
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)
+    step = lambda: next(x for x in progress.steps(p, ledger.load(p)) if x.label.startswith("業務計画書の変更"))  # noqa: E731
+    assert step().status == progress.NA
+    with pytest.raises(planchange.PlanChangeError):
+        planchange.run(p)
+    # 業務計画書を提出した
+    submittals.run(p, today=date(2026, 6, 5))
+    sp = p / "drafts" / submittals.LIST_NAME
+    rows = submittals.read_list(sp)
+    next(r for r in rows if r["書類"] == submittals.PLAN)["提出日"] = "2026-06-10"
+    submittals.write_list(sp, rows)
+    assert step().status == progress.TODO
+    res = planchange.run(p, today=date(2026, 6, 10))
+    assert not res.diffs and res.base["区分"] == "業務計画書" and res.base["日付"] == "2026-06-10"
+    assert step().status == progress.DONE
+    snap = json.loads((p / "drafts" / planchange.SNAP_NAME).read_text(encoding="utf-8"))
+    assert snap["基準"][0]["内容"]["主任技術者"] == "主任 太郎"
+    # 提出後に台帳が変わった（照査技術者・履行期間）
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    data["体制"]["照査技術者"] = "照査 次郎"
+    data["履行期間"]["完了"] = "2027-03-19"
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    res = planchange.run(p, today=date(2026, 9, 1))
+    assert [d.item for d in res.diffs] == ["履行期間", "照査技術者"]
+    assert "第1108条第3項" in res.diffs[1].why and "第1123条" in res.diffs[0].why
+    assert any("2項目が変わっています" in n for n in res.notes)
+    st = step()
+    assert st.status == progress.CHECK and "履行期間、照査技術者" in st.detail
+    rows = {r.name: r for r in completion.run(p).rows}
+    assert rows["変更業務計画書"].state == completion.ENGINEER
+    wb = load_workbook(res.path)
+    ws = wb["変わった項目"]
+    assert ws["A2"].value.startswith("【下書き】") and ws["D10"].value == "変わった" and ws["C10"].value == "照査 次郎" and ws["D7"].value == "変わった"
+    # 変更業務計画書を提出した（理由なし）→ その日の台帳が基準になる
+    lp = p / "drafts" / planchange.LIST_NAME
+    planchange.write_list(lp, [planchange.Record("2026/9/2", "提出", "照査技術者の変更・履行期間の延長")])
+    res = planchange.run(p, today=date(2026, 9, 2))
+    assert not res.diffs and res.base["区分"] == "変更業務計画書" and res.base["日付"] == "2026-09-02"
+    assert any("理由が空欄" in n for n in res.notes)
+    assert step().status == progress.DONE
+    hist = load_workbook(res.path)["提出・判断の記録"]
+    assert hist["B6"].value == "変更業務計画書" and hist["C6"].value == "照査技術者の変更・履行期間の延長"
+    # 打合せ回数が変わった → 不要と判断（判断した人なし）
+    data["打合せ"]["回数"] = 4
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    assert planchange.run(p, today=date(2026, 10, 1)).diffs[0].item == "打合せ回数"
+    recs = planchange.read_list(lp) + [planchange.Record("2026-10-01", "不要と判断", "打合せ回数", "協議で1回追加。計画書の重要な内容ではない"),
+                                       planchange.Record("2026-10-02", "あとで", "x", "y")]
+    planchange.write_list(lp, recs)
+    res = planchange.run(p, today=date(2026, 10, 2))
+    assert not res.diffs and res.base["区分"] == "変更業務計画書は不要と判断"
+    assert any("不要と判断した人が空欄" in n for n in res.notes) and any("区分は 提出／不要と判断" in n for n in res.notes)
+    assert len(res.history) == 3

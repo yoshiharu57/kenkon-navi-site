@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import agenda, basis, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import agenda, basis, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -220,6 +220,16 @@ def cmd_basis(a):
           + ("" if a.final else "（下書き表示つき）"))
     if res.added:
         print(f"  一覧（drafts/{basis.LIST_NAME}）に業務台帳の適用基準 {res.added}件を追加しました。承諾の申請日・承諾日・承諾の記録を書いてください")
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
+def cmd_planchange(a):
+    res = planchange.run(_project(a.project), draft=not a.final)
+    print(f"業務計画書の変更の確認を出力しました: {res.path}（{res.base['区分']}（{res.base['日付']}）から変わった項目 {len(res.diffs)}）"
+          + ("" if a.final else "（下書き表示つき）"))
+    for d in res.diffs:
+        print(f"  変わった: {d.item}　{d.before or '（空欄）'} → {d.now or '（空欄）'}")
     for w in res.notes:
         print(f"  確認: {w}")
 
@@ -622,6 +632,11 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_basis)
+
+    s = sub.add_parser("planchange", help="提出した業務計画書から業務台帳が変わった項目を一覧にする（変更業務計画書。共通仕様書 第1112条第3項）")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_planchange)
 
     s = sub.add_parser("loans", help="貸与資料の管理簿（受領から返却・消去まで。共通仕様書 第1130条）を作る")
     s.add_argument("project")

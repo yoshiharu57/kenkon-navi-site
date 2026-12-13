@@ -21,7 +21,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
-from . import basis as basis_mod, delivery, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
+from . import basis as basis_mod, delivery, planchange, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
 from .forms import wareki
 from .monthly import month_end, wareki_month
 
@@ -217,6 +217,17 @@ def _manage(p: Path, led, today: date, notes: list[str]) -> list[Row]:
     else:
         rows.append(Row(MANAGE, "現地作業の記録", "第1135条・第1116条", ENGINEER,
                         "記録がありません。現地作業がなかったか確かめる", "sitework"))
+
+    try:
+        found = planchange.latest_diffs(p, led)
+    except ValueError:
+        found = None
+    if found is not None:
+        base, diffs = found
+        rows.append(Row(MANAGE, "変更業務計画書", "第1112条第3項", ENGINEER if diffs else READY,
+                        f"{base['区分']}（{base['日付']}）のあとに台帳の {len(diffs)}項目が変わった（"
+                        + "、".join(d.item for d in diffs[:4]) + "）。変更業務計画書が要るか確かめる" if diffs
+                        else f"{base['区分']}（{base['日付']}）から台帳は変わっていない", "planchange"))
 
     b_open = basis_mod.open_count(p)
     if b_open is None:

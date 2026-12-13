@@ -84,6 +84,7 @@ python -m kenkon incidents projects/<業務フォルダ>                    # �
 python -m kenkon privacy projects/<業務フォルダ>                      # 個人情報の管理台帳（資料の複製・承諾・返却等、従事者への周知。第1131条。記録は drafts/個人情報管理台帳.csv・個人情報_周知.csv）
 python -m kenkon staff [--days 90]                                    # 技術者の配置（業務ごとの体制）と資格の有効期限。会社の技術者名簿は projects/技術者名簿.csv
 python -m kenkon deadlines [--days 30]                               # すべての業務の期限の一覧（過ぎたもの・近いもの）。期限一覧.xlsx と予定表に取り込める 期限一覧.ics も出す
+python -m kenkon planchange projects/<業務フォルダ>                   # 提出した業務計画書から業務台帳が変わった項目（変更業務計画書。drafts/変更業務計画書.csv に提出・判断を記録）
 python -m kenkon basis projects/<業務フォルダ>                        # 使用する技術基準の一覧（監督職員の承諾の記録。drafts/使用する技術基準.csv に記録）
 python -m kenkon loans projects/<業務フォルダ>                        # 貸与資料管理簿（受領から返却・消去まで。drafts/貸与資料管理簿.csv に記録）
 python -m kenkon meetings projects/<業務フォルダ>                     # 打合せの協議・指示事項の処理一覧（drafts/協議事項一覧.csv に対応状況を書く）

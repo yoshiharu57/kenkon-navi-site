@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import basis, incidents, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
+from . import basis, incidents, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
 PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
@@ -48,6 +48,7 @@ BUTTONS = {
     "meetings": "打合せの協議・指示事項の処理一覧を作る",
     "report": "報告書をまとめる",
     "basis": "使用する技術基準の一覧を作る",
+    "planchange": "業務計画書の変更を確かめる",
     "loans": "貸与資料の管理簿を作る",
     "monthly": "履行状況報告書を作る",
     "changes": "業務内容の変更対比表を作る",
@@ -82,6 +83,25 @@ def _made(outs: list[Path], sources: list[Path], label: str, action: str, what: 
     if sources and _newest(sources) > min(o.stat().st_mtime for o in outs) + 1:
         return Step(label, CHECK, "元のデータが成果より新しくなっています。作り直してください", action)
     return Step(label, DONE, "、".join(o.name for o in outs[:3]) + (" ほか" if len(outs) > 3 else ""), action)
+
+
+def _planchange_step(p: Path, led) -> Step:
+    label = "業務計画書の変更（変更業務計画書。第1112条第3項）"
+    try:
+        found = planchange.latest_diffs(p, led)
+    except ValueError:
+        return Step(label, CHECK, f"drafts/{planchange.SNAP_NAME} を読めません", "planchange")
+    if found is None:
+        submitted = any(x.name == submittals.PLAN and x.submitted for x in submittals.items(p, led))
+        return Step(label, TODO if submitted else NA,
+                    "提出した業務計画書の時点の台帳を記録していません" if submitted
+                    else "業務計画書の提出日を記録すると、提出後の台帳の変更を知らせる", "planchange")
+    base, diffs = found
+    if diffs:
+        return Step(label, CHECK, f"{base['区分']}（{base['日付']}）のあとに台帳の {len(diffs)}項目が変わった（"
+                    + "、".join(d.item for d in diffs[:4]) + (" ほか" if len(diffs) > 4 else "")
+                    + "）。重要な変更なら変更業務計画書を提出する", "planchange")
+    return Step(label, DONE, f"{base['区分']}（{base['日付']}）から台帳は変わっていません", "planchange")
 
 
 def _edelivery_ng(path: Path) -> int | None:
@@ -241,6 +261,8 @@ def steps(project: Path, led) -> list[Step]:
                        "履行期間の変更（延長理由書・変更工程表）", "extension"))
     else:
         s.append(Step("履行期間の変更（延長理由書・変更工程表）", NA, "履行期間を変更しなければ不要です（第1123条）", "extension"))
+
+    s.append(_planchange_step(p, led))
 
     b_open = basis.open_count(p)
     if b_open is None:

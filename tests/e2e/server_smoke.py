@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import io
 import os
 import re
@@ -208,6 +209,20 @@ def main() -> int:
         # （着手は打合せ記録簿の下書きの打合年月日から「済」になる）
         assert "（5件、未提出 4件" in run(c, d, "submittals")
         download(c, d, "output/提出書類管理簿.xlsx")
+        # 業務計画書の変更の確認：業務計画書の提出日を管理簿に書いてから、提出時の台帳を記録する
+        r = c.get(f"/p/{d}/file", params={"path": "drafts/提出書類管理簿.csv"})
+        rows = list(csv.reader(r.content.decode("utf-8-sig").splitlines()))
+        for row in rows:
+            if row and row[0] == "業務計画書":
+                row[3] = "2026-06-10"
+        buf = io.StringIO()
+        csv.writer(buf, lineterminator="\n").writerows(rows)
+        text = buf.getvalue()
+        r = c.post(f"/p/{d}/edit", data={"csrf": csrf(c, f"/p/{d}/edit?path=drafts/提出書類管理簿.csv"),
+                                         "path": "drafts/提出書類管理簿.csv", "text": text})
+        message(r)
+        assert "変わった項目 0" in run(c, d, "planchange")
+        download(c, d, "output/業務計画書の変更の確認.xlsx")
         # 業務計画書の記載事項チェック（業務計画書.md の下書きを上で送っている）
         assert "業務計画書_記載事項チェック.xlsx を作成しました" in run(c, d, "plancheck")
         download(c, d, "output/業務計画書_記載事項チェック.xlsx")
