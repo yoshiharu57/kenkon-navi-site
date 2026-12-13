@@ -408,6 +408,9 @@ def deadlines(project: Path, led, today: date | None = None) -> list[Deadline]:
     for it in submittals.items(p, led):
         if it.due is None or it.name == submittals.PRODUCTS:  # 成果品は下の「履行期限」で示す
             continue
+        if it.optional and not it.submitted:
+            items.append(Deadline(it.name, it.due, (it.due - today).days, True, "省略できる（業務完了まで15日に満たない）"))
+            continue
         done, note = bool(it.submitted), ""
         if it.submitted:
             note = f"{it.submitted.isoformat()} に提出（提出書類管理簿）"

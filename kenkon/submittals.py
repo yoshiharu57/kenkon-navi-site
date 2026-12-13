@@ -15,7 +15,11 @@
 
 - 記録は drafts/提出書類管理簿.csv。なければ上の書類で作り、記入済みの行は書き換えない。
   提出日は技術者が書く。特記仕様書で期限が違うときは「期限」の欄に書くと、計算した期限より優先する。
-  ほかの書類（変更時のテクリス登録、事故報告書など）は行を足し、期限を書く。
+  ほかの書類（事故報告書など）は行を足し、期限を書く。
+- テクリスの登録内容（技術者・履行期間・契約金額など）が変わったときは「テクリス登録（変更時）」で始まる行を足し、
+  「起算日」に変更があった日を書くと、15日（休日等を除く）以内の期限を計算する（第1110条第3項）。
+  業務完了（成果品・業務完了報告書の提出日、記録がなければ履行期限）までが15日（休日等を除く）に満たなければ、
+  変更時の登録申請は省略できる（状態は「省略できる」）。
 - 休日等は土曜・日曜・祝日・年末年始（kenkon/holidays.py）。
 """
 
@@ -34,13 +38,14 @@ from .holidays import add_business_days
 
 LIST_NAME = "提出書類管理簿.csv"     # drafts/ に置く
 OUT_NAME = "提出書類管理簿.xlsx"
-COLUMNS = ("書類", "根拠", "期限", "提出日", "提出先", "備考")
+COLUMNS = ("書類", "根拠", "起算日", "期限", "提出日", "提出先", "備考")
 TECRIS_MIN = 1_000_000
 PLAN = "業務計画書"
 START = "業務の着手（着手時の打合せ）"
 TECRIS_ORDER = "テクリス登録（受注時）"
 PRODUCTS = "成果品・業務完了報告書"
 TECRIS_DONE = "テクリス登録（完了時）"
+TECRIS_CHANGE = "テクリス登録（変更時）"   # 行の書類名はこの言葉で始める（「テクリス登録（変更時）：照査技術者の変更」など）
 BASIS = "栃木県 業務委託共通仕様書（令和2年度版）"
 
 
@@ -55,10 +60,13 @@ class Item:
     note: str = ""
     standard: bool = False
     source: str = ""     # 提出日を記録以外から求めたとき、その出どころ
+    optional: str = ""   # 提出を省略できるとき、その理由
 
     def state(self, today: date) -> str:
         if self.submitted:
             return "提出済み" + ("（期限後）" if self.due and self.submitted > self.due else "")
+        if self.optional:
+            return "省略できる"
         if self.due is None:
             return "期限未定"
         return "期限を過ぎている" if today > self.due else "未提出"
@@ -146,15 +154,38 @@ def merge(std: list[Item], rows: list[dict], notes: list[str] | None = None) -> 
             _apply(it, r, notes)
         out.append(it)
     names = {it.name for it in std}
+    prod = next((x for x in out if x.name == PRODUCTS), None)
+    finish = (prod.submitted or prod.due) if prod else None
     for r in rows:
         if r["書類"] in names:
             continue
         it = Item(r["書類"], r.get("根拠", ""), None, "記入")
         _apply(it, r, notes)
-        if it.due is None and not it.submitted:
+        if it.name.startswith(TECRIS_CHANGE):
+            _tecris_change(it, r, finish, notes)
+        if it.due is None and not it.submitted and not it.name.startswith(TECRIS_CHANGE):
             notes.append(f"{it.name}：期限が空欄です")
         out.append(it)
     return out
+
+
+def _tecris_change(it: Item, r: dict, finish: date | None, notes: list[str]) -> None:
+    """テクリス登録（変更時）：変更があった日（起算日）から15日（休日等を除く）以内。完了まで15日に満たなければ省略できる。"""
+    it.basis = it.basis or "第1110条第3項"
+    base = _day(r.get("起算日"))
+    if r.get("起算日") and base is None:
+        notes.append(f"{it.name}：起算日は YYYY-MM-DD で書いてください（{r['起算日']}）")
+    if base is None:
+        if it.due is None and not it.submitted:
+            notes.append(f"{it.name}：起算日（登録内容の変更があった日）を書いてください。15日（休日等を除く）以内の期限を計算する")
+        return
+    calc = add_business_days(base, 15)
+    if it.due is None:
+        it.due, it.how = calc, f"変更があった日（{base.isoformat()}）から15日（休日等を除く）以内"
+    if finish and finish < calc:
+        it.optional = (f"業務完了（{finish.isoformat()}）まで15日（休日等を除く）に満たないため、"
+                       "変更時の登録申請は省略できる（第1110条第3項）")
+        it.note = "；".join(x for x in (it.note, it.optional) if x)
 
 
 def _apply(it: Item, r: dict, notes: list[str]) -> None:
@@ -274,7 +305,7 @@ def write_excel(res: Result, led, out: Path, draft: bool) -> Path:
         if state.startswith("期限を過ぎ") or "期限後" in state:
             ws.cell(row=4 + n, column=7).font = _RED
             ws.cell(row=4 + n, column=7).fill = _LATE
-        elif state.startswith("提出済み"):
+        elif state.startswith("提出済み") or state == "省略できる":
             ws.cell(row=4 + n, column=7).fill = _DONE
         if not x.due:
             ws.cell(row=4 + n, column=4).font = _RED
@@ -317,10 +348,14 @@ def run(project_dir: str | Path, draft: bool = True, today: date | None = None) 
     for x in its:
         if x.submitted and x.due and x.submitted > x.due:
             notes.append(f"{x.name}：期限（{x.due.isoformat()}）より後に提出しています（{x.submitted.isoformat()}）")
-        elif not x.submitted and x.due and today > x.due:
+        elif not x.submitted and not x.optional and x.due and today > x.due:
             notes.append(f"{x.name}：期限（{x.due.isoformat()}）を過ぎています。提出したら提出日を書いてください")
     if not _day(led.get("契約日")):
         notes.append("業務台帳に契約日がないため、着手・テクリス登録（受注時）の期限を計算していません")
+    from . import planchange
+    hint = planchange.tecris_hint(project, led)
+    if hint:
+        notes.append(hint)
     res = Result(Path(), its, len(added), notes, today)
     res.path = write_excel(res, led, project / "output" / OUT_NAME, draft)
     return res

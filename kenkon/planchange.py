@@ -42,6 +42,7 @@ WHY = {
     "業務内容": "業務内容の変更（第1121条・第1122条。「業務内容の変更対比表を作る」）",
     "打合せ回数": "打合せの回数（第1111条。特記仕様書又は数量総括表による）",
     "適用基準": "使用する技術基準は事前に監督職員の承諾を得る（第1201条）",
+    "契約金額": "変更契約。テクリスの登録内容の変更（第1110条第3項）",
 }
 
 
@@ -99,6 +100,8 @@ def contents(led) -> dict[str, str]:
         "業務箇所": str(led.get("業務箇所") or ""),
         "履行期間": f"{period.get('着手') or ''}〜{period.get('完了') or ''}",
         "業務内容": "、".join(work),
+        "契約金額": "" if led.get("契約金額") in (None, "") else f"{led.get('契約金額'):,}円"
+        if isinstance(led.get("契約金額"), (int, float)) else str(led.get("契約金額")),
         "主任技術者": str(body.get("主任技術者") or ""),
         "照査技術者": str(body.get("照査技術者") or ""),
         "担当技術者": "、".join(sorted(str(s) for s in staff if s)),
@@ -161,7 +164,39 @@ def save_snaps(project: Path, snaps: list[dict]) -> None:
 
 
 def compare(before: dict, now: dict) -> list[Diff]:
-    return [Diff(k, before.get(k, ""), v) for k, v in now.items() if before.get(k, "") != v]
+    """記録した基準にある項目だけを比べる（あとから比べる項目を足しても、古い記録で違いにしない）。"""
+    return [Diff(k, before[k], v) for k, v in now.items() if k in before and before[k] != v]
+
+
+# テクリスの登録内容に当たる項目（変わったら変更時の登録申請。第1110条第3項）
+TECRIS_ITEMS = ("業務名", "履行期間", "契約金額", "業務内容", "主任技術者", "照査技術者", "担当技術者")
+
+
+def tecris_hint(project: Path, led) -> str:
+    """提出した業務計画書のあとでテクリスの登録内容に当たる項目が変わり、提出書類管理簿に
+    「テクリス登録（変更時）」の行（起算日がその後のもの）がなければ、知らせる文。なければ空。"""
+    from . import submittals
+    amount = led.get("契約金額")
+    if isinstance(amount, (int, float)) and amount < submittals.TECRIS_MIN:
+        return ""
+    try:
+        snaps = load_snaps(project)
+    except PlanChangeError:
+        return ""
+    first = min((s for s in snaps if s.get("区分") == "業務計画書"), key=lambda s: s.get("日付") or "", default=None)
+    if not first:
+        return ""
+    items = [d.item for d in compare(first["内容"], contents(led)) if d.item in TECRIS_ITEMS]
+    if not items:
+        return ""
+    path = Path(project) / "drafts" / submittals.LIST_NAME
+    rows = submittals.read_list(path) if path.exists() else []
+    if any(r["書類"].startswith(submittals.TECRIS_CHANGE) and (r.get("起算日") or "") >= first["日付"] for r in rows):
+        return ""
+    return (f"業務計画書（{first['日付']}）のあとにテクリスの登録内容に当たる項目（{'、'.join(items)}）が変わっています。"
+            "変更があった日から15日（休日等を除く）以内に変更時の登録申請をする（第1110条第3項）。"
+            f"提出書類管理簿に「{submittals.TECRIS_CHANGE}」で始まる行を足し、起算日に変更があった日を書く"
+            "（業務完了まで15日に満たなければ省略できる）")
 
 
 def _key(s: dict) -> str:
@@ -241,6 +276,9 @@ def run(project_dir: str | Path, draft: bool = True, today: date | None = None) 
         notes.append(f"{base['区分']}（{base['日付']}）のあとに業務台帳の {len(diffs)}項目が変わっています。"
                      f"重要な内容の変更なら、理由を明確にして変更業務計画書を提出する（{BASIS}）。"
                      f"提出したとき・不要と判断したときは drafts/{LIST_NAME} に書く")
+    hint = tecris_hint(project, led)
+    if hint:
+        notes.append(hint)
     history = sorted(snaps, key=lambda s: s.get("日付") or "")
     out = write_excel(base, diffs, history, recs, notes, led, project / "output" / OUT_NAME, draft)
     return Result(out, base, diffs, history, notes)

@@ -1965,7 +1965,7 @@ def test_planchange(sample):
     assert rows["変更業務計画書"].state == completion.ENGINEER
     wb = load_workbook(res.path)
     ws = wb["変わった項目"]
-    assert ws["A2"].value.startswith("【下書き】") and ws["D10"].value == "変わった" and ws["C10"].value == "照査 次郎" and ws["D7"].value == "変わった"
+    assert ws["A2"].value.startswith("【下書き】") and ws["D11"].value == "変わった" and ws["C11"].value == "照査 次郎" and ws["D7"].value == "変わった"
     # 変更業務計画書を提出した（理由なし）→ その日の台帳が基準になる
     lp = p / "drafts" / planchange.LIST_NAME
     planchange.write_list(lp, [planchange.Record("2026/9/2", "提出", "照査技術者の変更・履行期間の延長")])
@@ -2034,3 +2034,63 @@ def test_envplan(sample):
     envplan.write_plan(path, plans)
     res = envplan.run(p, today=today)
     assert not res.late and any("実施日（2026-06-05）が予定期間" in n for n in res.notes)
+
+
+def test_tecris_change(sample):
+    from kenkon import completion, planchange, submittals
+    p = sample("design")   # 履行期間 2026-06-01〜2027-02-26
+    today = date(2026, 9, 1)
+    submittals.run(p, today=today)
+    sp = p / "drafts" / submittals.LIST_NAME
+    rows = submittals.read_list(sp)
+    next(r for r in rows if r["書類"] == submittals.PLAN)["提出日"] = "2026-06-10"
+    submittals.write_list(sp, rows)
+    planchange.run(p, today=date(2026, 6, 10))
+    # 古い記録（契約金額を比べていなかったころ）でも契約金額を違いにしない
+    snap = p / "drafts" / planchange.SNAP_NAME
+    data = json.loads(snap.read_text(encoding="utf-8"))
+    data["基準"][0]["内容"].pop("契約金額", None)
+    snap.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    assert not planchange.run(p, today=today).diffs
+    # 照査技術者が変わった → テクリスの変更時登録を知らせる
+    led = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    led["体制"]["照査技術者"] = "照査 次郎"
+    (p / "ledger.json").write_text(json.dumps(led, ensure_ascii=False), encoding="utf-8")
+    res = planchange.run(p, today=today)
+    assert any("テクリスの登録内容に当たる項目（照査技術者）" in n for n in res.notes)
+    assert any("テクリス登録（変更時）" in n for n in submittals.run(p, today=today).notes)
+    # 行を足す（起算日なし → 知らせる。起算日あり → 期限を計算）
+    rows = submittals.read_list(sp)
+    rows.append({"書類": "テクリス登録（変更時）：照査技術者の変更"})
+    submittals.write_list(sp, rows)
+    res = submittals.run(p, today=today)
+    assert any("起算日（登録内容の変更があった日）を書いて" in n for n in res.notes)
+    rows = submittals.read_list(sp)
+    rows[-1]["起算日"] = "2026-08-20"
+    submittals.write_list(sp, rows)
+    res = submittals.run(p, today=today)
+    it = next(x for x in res.items if x.name.startswith(submittals.TECRIS_CHANGE))
+    assert it.due == date(2026, 9, 10) and it.basis == "第1110条第3項" and it.state(today) == "未提出"
+    assert not any("テクリスの登録内容に当たる項目" in n for n in res.notes)
+    assert not any("テクリスの登録内容" in n for n in planchange.run(p, today=today).notes)
+    dl = {d.label: d for d in progress.deadlines(p, ledger.load(p), today=today)}
+    assert dl["テクリス登録（変更時）：照査技術者の変更の提出"].left == 9
+    rows_c = {r.name: r for r in completion.run(p, today=today).rows}
+    assert rows_c["そのほかの提出書類"].state == completion.ACTION
+    # 業務完了の直前の変更は省略できる（成果品・業務完了報告書の提出日 2027-02-20、変更 2027-02-10）
+    rows = submittals.read_list(sp)
+    rows[-1]["起算日"] = "2027-02-10"
+    next(r for r in rows if r["書類"] == submittals.PRODUCTS)["提出日"] = "2027-02-20"
+    submittals.write_list(sp, rows)
+    res = submittals.run(p, today=date(2027, 3, 10))
+    it = next(x for x in res.items if x.name.startswith(submittals.TECRIS_CHANGE))
+    assert it.optional and it.state(date(2027, 3, 10)) == "省略できる" and "省略できる" in it.note
+    assert not any("照査技術者の変更：期限" in n for n in res.notes)
+    dl = {d.label: d for d in progress.deadlines(p, ledger.load(p), today=date(2027, 3, 10))}
+    assert dl["テクリス登録（変更時）：照査技術者の変更"].done
+    rows_c = {r.name: r for r in completion.run(p, today=date(2027, 3, 10)).rows}
+    assert "照査技術者の変更" not in rows_c["そのほかの提出書類"].detail
+    # 契約金額が100万円未満なら知らせない
+    led["契約金額"] = 800000
+    (p / "ledger.json").write_text(json.dumps(led, ensure_ascii=False), encoding="utf-8")
+    assert planchange.tecris_hint(p, ledger.load(p)) == ""

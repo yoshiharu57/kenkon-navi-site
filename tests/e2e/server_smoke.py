@@ -218,9 +218,10 @@ def main() -> int:
         # 業務計画書の変更の確認：業務計画書の提出日を管理簿に書いてから、提出時の台帳を記録する
         r = c.get(f"/p/{d}/file", params={"path": "drafts/提出書類管理簿.csv"})
         rows = list(csv.reader(r.content.decode("utf-8-sig").splitlines()))
+        at = rows[0].index("提出日")
         for row in rows:
             if row and row[0] == "業務計画書":
-                row[3] = "2026-06-10"
+                row[at] = "2026-06-10"
         buf = io.StringIO()
         csv.writer(buf, lineterminator="\n").writerows(rows)
         text = buf.getvalue()
