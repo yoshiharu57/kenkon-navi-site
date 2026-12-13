@@ -21,7 +21,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
-from . import delivery, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
+from . import basis as basis_mod, delivery, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
 from .forms import wareki
 from .monthly import month_end, wareki_month
 
@@ -217,6 +217,14 @@ def _manage(p: Path, led, today: date, notes: list[str]) -> list[Row]:
     else:
         rows.append(Row(MANAGE, "現地作業の記録", "第1135条・第1116条", ENGINEER,
                         "記録がありません。現地作業がなかったか確かめる", "sitework"))
+
+    b_open = basis_mod.open_count(p)
+    if b_open is None:
+        rows.append(Row(MANAGE, "使用する技術基準の承諾", "第1201条", ACTION if basis_mod.ledger_names(led) else NA,
+                        "一覧がありません（承諾の記録を確かめる）" if basis_mod.ledger_names(led) else "業務台帳に適用基準がありません", "basis"))
+    else:
+        rows.append(Row(MANAGE, "使用する技術基準の承諾", "第1201条", ACTION if b_open else READY,
+                        f"承諾の記録がない基準 {b_open}件" if b_open else "すべて承諾の記録あり", "basis"))
 
     n_open = loans.open_count(p)
     if n_open is None:

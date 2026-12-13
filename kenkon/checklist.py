@@ -17,6 +17,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.worksheet.datavalidation import DataValidation
 
+from . import basis as basis_mod
 from . import bridge as bridge_mod
 from . import env as env_mod
 from . import ledger as ledger_mod
@@ -270,7 +271,7 @@ def _standards(c: _Context) -> Auto:
     if not items:
         return Auto(NG, ["業務台帳に適用基準がありません"])
     hits = [f"版（年月・年度）が書かれていません: {s}" for s in items
-            if not re.search(r"(令和|平成|昭和|R|H)\s*\d+|\d{4}|元年|版", str(s))]
+            if not basis_mod.VERSION.search(str(s))]
     return Auto(NG, hits) if hits else Auto(OK)
 
 

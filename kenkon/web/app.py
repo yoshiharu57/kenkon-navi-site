@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, agenda, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, agenda, basis, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -665,6 +665,11 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         return (f"{res.path.name} を作成しました（予定 {pct(res.plan_total)}、実績 {pct(res.actual_total)}、確認事項 {len(res.notes)}件）"
                 + ("" if final else "（下書き表示つき）") + f"。{added}"
                 "実績進捗率・実施内容は一覧を開いて技術者が書いてから、もう一度作ってください")
+    if action == "basis":
+        res = basis.run(p, draft=not final)
+        added = f"一覧（drafts/{basis.LIST_NAME}）に業務台帳の適用基準 {res.added}件を追加しました。" if res.added else ""
+        return (f"{res.path.name} を作成しました（{len(res.items)}件、承諾の記録なし {len(res.open_items)}件、"
+                f"確認事項 {len(res.notes)}件）。{added}承諾の申請日・承諾日・承諾の記録は一覧を開いて書いてから、もう一度作ってください")
     if action == "loans":
         res = loans.run(p, draft=not final)
         added = f"管理簿（drafts/{loans.LIST_NAME}）に業務台帳の貸与資料 {res.added}件を追加しました。" if res.added else ""

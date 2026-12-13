@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import incidents, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
+from . import basis, incidents, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
 PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
@@ -47,6 +47,7 @@ BUTTONS = {
     "photos": "写真台帳を作る",
     "meetings": "打合せの協議・指示事項の処理一覧を作る",
     "report": "報告書をまとめる",
+    "basis": "使用する技術基準の一覧を作る",
     "loans": "貸与資料の管理簿を作る",
     "monthly": "履行状況報告書を作る",
     "changes": "業務内容の変更対比表を作る",
@@ -240,6 +241,18 @@ def steps(project: Path, led) -> list[Step]:
                        "履行期間の変更（延長理由書・変更工程表）", "extension"))
     else:
         s.append(Step("履行期間の変更（延長理由書・変更工程表）", NA, "履行期間を変更しなければ不要です（第1123条）", "extension"))
+
+    b_open = basis.open_count(p)
+    if b_open is None:
+        s.append(Step("使用する技術基準の承諾（第1201条）", TODO if basis.ledger_names(led) else NA,
+                      "一覧がまだありません（使用の前に監督職員の承諾を得る）" if basis.ledger_names(led)
+                      else "業務台帳に適用基準がありません", "basis"))
+    else:
+        st = _made(_files(out, basis.OUT_NAME), _files(p / "drafts", basis.LIST_NAME) + [p / "ledger.json"],
+                   "使用する技術基準の承諾（第1201条）", "basis")
+        if st.status == DONE and b_open:
+            st.status, st.detail = CHECK, f"承諾の記録なし {b_open}件（使用の前に監督職員の承諾を得る）"
+        s.append(st)
 
     names = loans.ledger_names(led)
     n_open = loans.open_count(p)

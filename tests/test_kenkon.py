@@ -398,6 +398,66 @@ def test_report(sample):
     assert not any("飛んで" in n or "下書きがない章" in n for n in res.notes)
 
 
+def test_basis(sample):
+    from kenkon import basis, completion
+    p = sample("design")  # 適用基準：道路構造令（架空版）、栃木県業務委託共通仕様書（令和2(2020)年度版…）
+    shutil.rmtree(p / "output", ignore_errors=True)
+    step = lambda: next(x for x in progress.steps(p, ledger.load(p)) if x.label.startswith("使用する技術基準"))  # noqa: E731
+    assert step().status == progress.TODO and "一覧がまだ" in step().detail
+    assert basis.core_name("道路橋定期点検要領（技術的助言の解説・運用標準）令和6年3月 国土交通省道路局") == "道路橋定期点検要領"
+    assert basis.core_name("道路土工要綱 平成21年度版") == "道路土工要綱" and basis.core_name("道路土工要綱平成21年度版") == "道路土工要綱"
+    res = basis.run(p)
+    assert res.added == 2 and len(res.open_items) == 2 and res.plan and res.plan.name == "業務計画書.md"
+    assert any(n.startswith("道路構造令（架空版）: 版") for n in res.notes)
+    assert not any(n.startswith("栃木県業務委託共通仕様書") and "版" in n.split(":")[1][:4] for n in res.notes)
+    assert any("業務計画書の下書きに名前が見当たらない" in n and "道路構造令" in n for n in res.notes)
+    ws = load_workbook(res.path)["使用する技術基準"]
+    assert ws["A2"].value.startswith("【下書き】") and ws["G5"].value == basis.NOT_YET and ws["I5"].value == "なし"
+    assert step().status == progress.CHECK and "承諾の記録なし 2件" in step().detail
+    # 技術者が承諾の記録を書き、計画書に基準を書く。台帳に増えた基準は末尾に足し、書いた記録は残す
+    path = p / "drafts" / basis.LIST_NAME
+    a, b = basis.read_list(path)
+    a.asked, a.approved, a.record = "2026-06-03", "2026/6/3", "打合せ記録簿 第1回"
+    b.asked, b.approved = "2026-06-05", "2026-06-04"
+    basis.write_list(path, [a, b])
+    plan = p / "drafts" / "業務計画書.md"
+    plan.write_text(plan.read_text(encoding="utf-8") + "\n## 使用する主な図書及び基準\n\n- 道路構造令\n- 栃木県 業務委託共通仕様書\n",
+                    encoding="utf-8")
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    data["適用基準"].append("道路土工要綱（平成21年度版）")
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    res = basis.run(p, draft=False)
+    assert res.added == 1 and [x.state for x in res.items] == [basis.APPROVED, basis.APPROVED, basis.NOT_YET]
+    assert res.items[0].record == "打合せ記録簿 第1回"
+    assert any("承諾日が申請日より前" in n for n in res.notes) and any("承諾の記録（打合せ記録簿" in n for n in res.notes)
+    assert any("名前が見当たらない" in n and "道路土工要綱" in n and "道路構造令" not in n for n in res.notes)
+    ws = load_workbook(res.path)["使用する技術基準"]
+    assert ws["F5"].value == "令和8年6月3日" and ws["I5"].value == "あり" and not ws["A2"].value.startswith("【下書き】")
+    rows = {r.name: r for r in completion.run(p).rows}
+    assert rows["使用する技術基準の承諾"].state == completion.ACTION and "1件" in rows["使用する技術基準の承諾"].detail
+    # 台帳にない基準（一覧の名前を直した）を知らせる
+    c = basis.read_list(path)
+    c[2].name, c[2].approved, c[2].record = "道路土工要綱", "2026-06-10", "協議書"
+    basis.write_list(path, c)
+    res = basis.run(p)
+    assert res.added == 1 and [x.name for x in res.open_items] == ["道路土工要綱（平成21年度版）"]  # 台帳の基準を足し直す
+    assert any("業務台帳の適用基準にない基準：道路土工要綱（台帳に" in n for n in res.notes)
+    assert step().status == progress.CHECK and "承諾の記録なし 1件" in step().detail
+    c = basis.read_list(path)
+    c[3].approved, c[3].record = "2026-06-10", "協議書"
+    basis.write_list(path, [x for x in c if x.name != "道路土工要綱"])
+    res = basis.run(p)
+    assert not res.open_items and not any("台帳の適用基準にない" in n for n in res.notes)
+    assert step().status == progress.DONE
+    # 適用基準のない業務
+    data["適用基準"] = []
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    path.unlink()
+    with pytest.raises(basis.BasisError):
+        basis.run(p)
+    assert step().status == progress.NA
+
+
 def test_loans(sample):
     p = sample("design")  # 貸与資料：路線測量成果
     shutil.rmtree(p / "output", ignore_errors=True)

@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import agenda, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import agenda, basis, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -190,6 +190,16 @@ def cmd_report(a):
     res = report.run(_project(a.project), title=a.title, final=a.final)
     print(f"報告書を出力しました: {res.path}（{len(res.chapters)}章：" + "、".join(f"第{c.no}章" for c in res.chapters) + "）"
           + ("" if a.final else "（下書き表示つき）"))
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
+def cmd_basis(a):
+    res = basis.run(_project(a.project), draft=not a.final)
+    print(f"使用する技術基準の一覧を出力しました: {res.path}（{len(res.items)}件、承諾の記録なし {len(res.open_items)}件）"
+          + ("" if a.final else "（下書き表示つき）"))
+    if res.added:
+        print(f"  一覧（drafts/{basis.LIST_NAME}）に業務台帳の適用基準 {res.added}件を追加しました。承諾の申請日・承諾日・承諾の記録を書いてください")
     for w in res.notes:
         print(f"  確認: {w}")
 
@@ -581,6 +591,11 @@ def main(argv=None):
     s.add_argument("--month", help="報告月（YYYY-MM）。省略時は今月（履行期間の外なら最初か最後の月）")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_monthly)
+
+    s = sub.add_parser("basis", help="使用する技術基準の一覧と監督職員の承諾の記録（共通仕様書 第1201条）を作る")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_basis)
 
     s = sub.add_parser("loans", help="貸与資料の管理簿（受領から返却・消去まで。共通仕様書 第1130条）を作る")
     s.add_argument("project")
