@@ -2860,8 +2860,8 @@ def test_roadwork(sample):
     from kenkon import completion, roadwork
     _, kinds = roadwork.load()
     names = [k.name for k in kinds]
-    assert len(kinds) == 29 + 14 and "道路予備修正設計(B)" in names and "落石防護柵詳細設計" in names and "橋梁拡幅詳細設計" in names
-    assert all(k.article.startswith(("第64", "第68", "第23")) and k.page.startswith(("3-6-", "3-2-")) and k.works and k.loans for k in kinds)
+    assert len(kinds) == 29 + 12 + 14 and "道路予備修正設計(B)" in names and "落石防護柵詳細設計" in names and "橋梁拡幅詳細設計" in names
+    assert all(k.article.startswith(("第64", "第65", "第68", "第23")) and k.page.startswith(("3-6-", "3-2-")) and k.works and k.loans for k in kinds)
     assert all(set(k.conditional) <= set(k.works) for k in kinds)
     assert all(k.works[0] == "設計計画" and k.works[-1] == "報告書作成" and "照査" in k.works for k in kinds)
     by = {k.name: k for k in kinds}
@@ -3106,7 +3106,7 @@ def test_kinds(tmp_path):
     from kenkon import cli, kinds, roadwork
     es = kinds.load()
     by = {(e.kind, e.name): e for e in es}
-    assert len([e for e in es if e.kind == "設計"]) == 43 and len([e for e in es if e.kind == "環境調査"]) == 25
+    assert len([e for e in es if e.kind == "設計"]) == 55 and len([e for e in es if e.kind == "環境調査"]) == 25
     road = by[("設計", "道路詳細設計")]
     assert road.series == "道路設計" and road.table.startswith("道路編 第6433条 表6.4.1") and road.loans and road.summary
     assert any("縦断図" in x for x in road.products)
@@ -3129,8 +3129,8 @@ def test_deliverables(sample):
     from kenkon import completion, deliverables
     _, kinds = deliverables.load()
     names = [k.name for k in kinds]
-    assert "道路詳細設計" in names and "一般構造物詳細設計" in names and "橋梁補強詳細設計" in names and len(kinds) == 23 + 12
-    assert all(k.table.startswith(("表6.4.", "表6.8.", "表2.3.")) and k.page.startswith(("3-6-", "3-2-")) and k.products for k in kinds)
+    assert "道路詳細設計" in names and "一般構造物詳細設計" in names and "橋梁補強詳細設計" in names and len(kinds) == 23 + 12 + 12
+    assert all(k.table.startswith(("表6.4.", "表6.5.", "表6.8.", "表2.3.")) and k.page.startswith(("3-6-", "3-2-")) and k.products for k in kinds)
     # 修正設計・別名・全角の括弧も同じ種別として見る。長い名前を先に見る
     m, rest = deliverables.match(["道路予備修正設計（Ｂ）", "歩道詳細設計", "函渠詳細設計 1基", "測量"], kinds)
     assert [x.kind.name for x in m] == ["道路予備設計(B)", "歩道詳細設計", "一般構造物詳細設計"] and rest == ["測量"]
@@ -3172,3 +3172,53 @@ def test_deliverables(sample):
     assert not any(x.label.startswith("設計種別の成果品一覧表") for x in progress.steps(p, ledger.load(p)))
     with pytest.raises(deliverables.DeliverablesError):
         deliverables.run(sample("env"))
+
+
+def test_underground_structures(sample):
+    """道路編 第5章 地下構造物設計（第6503条〜第6516条）と成果品一覧表（第6517条 表6.5.1〜6.5.12）。"""
+    from kenkon import deliverables, kinds, roadwork
+    _, ks = roadwork.load()
+    under = [k for k in ks if k.article.startswith("第65")]
+    assert [k.article for k in under] == ["第6503条", "第6504条", "第6505条", "第6507条", "第6508条", "第6509条", "第6510条",
+                                          "第6511条", "第6512条", "第6513条", "第6515条", "第6516条"]
+    by = {k.name: k for k in under}
+    assert by["地下横断歩道等予備設計"].conditional["景観検討"].startswith("特記仕様書又は数量総括表")
+    assert "特殊設計・検討・協議" in by["電線共同溝詳細設計"].conditional and "試掘調査報告書" in by["電線共同溝予備設計"].loans
+    assert by["電線共同溝予備設計"].checks[0].cond == "監督職員が指示した場合"
+    # 「地下横断歩道詳細設計」を歩道詳細設計と取り違えない。立坑を先に、無電柱化は電線共同溝として見る
+    works = ["地下横断歩道詳細設計", "電線共同溝詳細設計（L=500m）", "シールド共同溝立坑予備設計", "無電柱化予備設計", "歩道詳細設計"]
+    m, rest = roadwork.match(works, ks)
+    assert [k.name for _, k, _ in m] == ["地下横断歩道等詳細設計", "電線共同溝詳細設計", "シールド共同溝立坑予備設計",
+                                         "電線共同溝予備設計", "歩道詳細設計"] and not rest
+    _, dks = deliverables.load()
+    dm, _ = deliverables.match(works, dks)
+    assert [(x.kind.name, x.kind.table) for x in dm][:3] == [("地下横断歩道等詳細設計", "表6.5.3"), ("電線共同溝詳細設計", "表6.5.12"),
+                                                             ("シールド共同溝立坑予備設計", "表6.5.8")]
+    e = {x.name: x for x in kinds.load("設計")}["電線共同溝予備設計"]
+    assert e.series == "地下構造物設計" and e.table.startswith("道路編 第6517条 表6.5.11") and any("ケーブル収容図" in x for x in e.products)
+    # 業務で確かめる
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    data["業務内容"] = [{"項目": "電線共同溝予備設計", "数量": 1, "単位": "式", "備考": ""}]
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    res = roadwork.run(p)
+    rows = {(r.group, r.item): r for r in res.rows}
+    assert [k.name for _, k, _ in res.kinds] == ["電線共同溝予備設計"]
+    check = (roadwork.CHECK, by["電線共同溝予備設計"].checks[0].item)
+    assert rows[check].state == roadwork.OPTIONAL and rows[(roadwork.WORK, "管路部設計")].state == roadwork.MISSING
+    assert rows[(roadwork.LOAN, "試掘調査報告書")].state == roadwork.NOT_GOT
+    assert any("公益事業者との相互打合せ" in n for n in res.notes)
+    (p / "drafts" / "第2回打合せ記録簿.md").write_text("# 打合せ記録簿\n\n特殊部の配置について各公益事業者と相互打合せを行った。\n", encoding="utf-8")
+    (p / "drafts" / "報告書_第3章_管路部設計.md").write_text("# 第3章 管路部設計\n\n管路口径と条数を定めた。\n", encoding="utf-8")
+    res = roadwork.run(p)
+    rows = {(r.group, r.item): r for r in res.rows}
+    assert rows[check].state == roadwork.FOUND and "打合せ記録簿" in rows[check].where
+    assert rows[(roadwork.WORK, "管路部設計")].state == roadwork.FOUND
+    got = deliverables.run(p)
+    goods = {r.product.name: r for r in got.rows}
+    assert goods["ケーブル収容図"].state == deliverables.MISSING and goods["ケーブル収容図"].product.scale == "1:10"
+    (p / "drawings").mkdir(exist_ok=True)
+    (p / "drawings" / "05_ケーブル収容図.pdf").write_bytes(b"%PDF-1.4")
+    goods = {r.product.name: r for r in deliverables.run(p).rows}
+    assert goods["ケーブル収容図"].state == deliverables.FOUND
