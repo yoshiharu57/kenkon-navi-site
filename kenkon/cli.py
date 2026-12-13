@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import agenda, articles, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -180,6 +180,13 @@ def cmd_articles(a):
     items = articles.for_kind(articles.load(), a.kind)
     out = articles.write_excel(items, Path(a.out) if a.out else Path(articles.OUT_NAME), a.kind)
     print(f"条文の対応表を出力しました: {out}（{len(items)}条、建コンナビで扱う条文 {sum(1 for x in items if x.handled)}条）")
+
+
+def cmd_kinds(a):
+    items = kinds.load(a.kind)
+    out = kinds.write_excel(items, Path(a.out) if a.out else Path(kinds.OUT_NAME), a.kind)
+    note = "（橋梁点検には共通仕様書の種別ごとの条がありません。道路橋定期点検要領による）" if a.kind == "橋梁点検" else ""
+    print(f"設計種別・調査種別の一覧を出力しました: {out}（{len(items)}種別）{note}")
 
 
 def cmd_roadwork(a):
@@ -853,6 +860,11 @@ def main(argv=None):
     s.add_argument("--kind", choices=ledger.BUSINESS_TYPES, help="業務区分に当たる条文だけにする")
     s.add_argument("--out", help=f"出力先（省略時は {articles.OUT_NAME}）")
     s.set_defaults(func=cmd_articles)
+
+    s = sub.add_parser("kinds", help="設計種別・調査種別ごとの業務内容・設計概要書の項目・標準の貸与資料・条文が求めること・成果品一覧表（道路編・河川編の写し）を一覧にする（Excel）")
+    s.add_argument("--kind", choices=ledger.BUSINESS_TYPES, help="業務区分で絞る")
+    s.add_argument("--out", help=f"出力先（省略時は {kinds.OUT_NAME}）")
+    s.set_defaults(func=cmd_kinds)
 
     s = sub.add_parser("serve", help="社内サーバーとしてブラウザ画面を起動する")
     s.add_argument("--host", default="127.0.0.1", help="待ち受けるアドレス（社内LANに公開するときは 0.0.0.0）")

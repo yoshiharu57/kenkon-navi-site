@@ -316,6 +316,12 @@ def main() -> int:
         r = c.get("/standards/articles.xlsx", params={"kind": "設計"})
         assert r.status_code == 200 and r.content[:2] == b"PK", "条文の対応表.xlsx を取得できません"
         print("- 条文の対応表（画面・Excel）: OK")
+        # 設計種別・調査種別の一覧（画面・Excel）
+        r = c.get("/standards/kinds")
+        assert r.status_code == 200 and "道路詳細設計" in r.text and "魚類調査" in r.text, "設計種別・調査種別の一覧が出ません"
+        r = c.get("/standards/kinds.xlsx", params={"kind": "環境調査"})
+        assert r.status_code == 200 and r.content[:2] == b"PK", "設計種別・調査種別の一覧.xlsx を取得できません"
+        print("- 設計種別・調査種別の一覧（画面・Excel）: OK")
         # 参考報告書：追加・PDF のアップロード・読み込み・削除（試験用の名前で作って最後に消す）
         from pypdf import PdfWriter
         buf = io.BytesIO()

@@ -24,7 +24,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, agenda, articles, deliverables, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, agenda, articles, kinds, deliverables, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -903,6 +903,26 @@ def articles_excel(request: Request, kind: str = ""):
     articles.write_excel(articles.for_kind(articles.load(), kind or None), buf, kind or None)
     return Response(buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(articles.OUT_NAME)}"})
+
+
+@app.get("/standards/kinds", response_class=HTMLResponse)
+def kinds_page(request: Request, kind: str = ""):
+    if not _user(request):
+        return _redirect("/login")
+    kind = kind if kind in kinds.KINDS else ""
+    items = kinds.load(kind or None)
+    return templates.TemplateResponse(request, "kinds.html", _ctx(request, items=items, kind=kind, kinds=kinds.KINDS))
+
+
+@app.get("/standards/kinds.xlsx")
+def kinds_excel(request: Request, kind: str = ""):
+    if not _user(request):
+        return _redirect("/login")
+    kind = kind if kind in kinds.KINDS else ""
+    buf = io.BytesIO()
+    kinds.write_excel(kinds.load(kind or None), buf, kind or None)
+    return Response(buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(kinds.OUT_NAME)}"})
 
 
 @app.get("/parts", response_class=HTMLResponse)

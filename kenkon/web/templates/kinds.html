@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}設計種別・調査種別の一覧 - 建コンナビ{% endblock %}
+{% block body %}
+<h1>設計種別・調査種別の一覧</h1>
+<p class="note">栃木県 設計業務等共通仕様書（令和2年度版）道路編・河川編の種別ごとの業務内容（各条の第2項）・設計概要書の項目・標準の貸与資料（第3項）・成果品一覧表と、環境調査（環境影響評価・河川水辺環境調査）の業務内容・条文が求めることを社内で写したもの。原本（PDF）を正とする。業務内容・貸与資料・成果品は標準で、実際は特記仕様書による。業務ごとの照らし合わせは、業務の画面の「業務内容を確かめる」「設計種別の成果品一覧表と照らし合わせる」で行う。橋梁点検には種別ごとの条がない（道路橋定期点検要領による）。</p>
+<p>
+  <a class="button{% if kind %} secondary{% endif %}" href="/standards/kinds">すべて</a>
+  {% for k in kinds %}<a class="button{% if kind != k %} secondary{% endif %}" href="/standards/kinds?kind={{ k | urlencode }}">{{ k }}</a> {% endfor %}
+  <a class="button secondary" href="/standards/kinds.xlsx{% if kind %}?kind={{ kind | urlencode }}{% endif %}">Excel で保存</a>
+</p>
+<p>{{ items | length }}種別</p>
+<table class="list">
+<thead><tr><th>区分</th><th>種別（別名）</th><th>条・ページ</th><th>業務内容</th><th>設計概要書の項目／条文が求めること</th><th>標準の貸与資料</th><th>成果品一覧表</th></tr></thead>
+<tbody>{% for e in items %}<tr>
+<td>{{ e.kind }}<br>{{ e.series }}</td>
+<td>{{ e.name }}{% if e.aliases %}<br><small>（{{ e.aliases | join('・') }}）</small>{% endif %}</td>
+<td style="white-space:nowrap">{{ e.part }} {{ e.article }}<br>p.{{ e.page }}</td>
+<td>{% for w in e.works %}{{ w }}{% if w in e.conditional %} <small>（条件つき：{{ e.conditional[w] }}）</small>{% endif %}<br>{% endfor %}{% if e.follows %}<small>※{{ e.follows }} に準ずる</small>{% endif %}</td>
+<td>{% for x in e.summary %}{{ x }}<br>{% endfor %}{% for x in e.checks %}{{ x }}<br>{% endfor %}</td>
+<td>{% for x in e.loans %}{{ x }}<br>{% endfor %}</td>
+<td>{% if e.table %}<small>{{ e.table }}</small><br>{% endif %}{% for x in e.products %}{{ x }}<br>{% endfor %}{% if e.kind == '設計' and not e.products %}<small>表にない（特記仕様書による）</small>{% endif %}</td>
+</tr>{% endfor %}</tbody>
+</table>
+{% endblock %}

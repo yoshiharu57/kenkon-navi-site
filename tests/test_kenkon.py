@@ -3070,6 +3070,30 @@ def test_environmental_impact_assessment(sample):
     assert not any("河川水辺の国勢調査" in n for n in res.notes)
 
 
+def test_kinds(tmp_path):
+    """設計種別・調査種別の一覧：roadwork・deliverables の写しを種別ごとに並べる。"""
+    from kenkon import cli, kinds, roadwork
+    es = kinds.load()
+    by = {(e.kind, e.name): e for e in es}
+    assert len([e for e in es if e.kind == "設計"]) == 43 and len([e for e in es if e.kind == "環境調査"]) == 25
+    road = by[("設計", "道路詳細設計")]
+    assert road.series == "道路設計" and road.table.startswith("道路編 第6433条 表6.4.1") and road.loans and road.summary
+    assert any("縦断図" in x for x in road.products)
+    assert by[("設計", "橋梁詳細設計")].series == "橋梁設計" and "第6811条" in by[("設計", "橋梁詳細設計")].table
+    assert by[("設計", "護岸詳細設計")].table.startswith("河川編 第2323条 表2.3.2")
+    assert not by[("設計", "築堤詳細設計")].products   # 築堤は表2.3.1・2.3.2 にない
+    assert by[("環境調査", "魚類調査")].series == roadwork.RIVERSIDE and any("標本" in c for c in by[("環境調査", "魚類調査")].checks)
+    assert kinds.load("橋梁点検") == []
+    out = tmp_path / "k.xlsx"
+    cli.main(["kinds", "--out", str(out)])
+    wb = load_workbook(out)
+    assert wb.sheetnames == ["設計種別", "調査種別"]
+    ws = wb["設計種別"]
+    assert ws["A1"].value.startswith("設計種別") and ws["B5"].value.startswith("道路概略設計")
+    cli.main(["kinds", "--kind", "橋梁点検", "--out", str(tmp_path / "b.xlsx")])
+    assert "道路橋定期点検要領" in load_workbook(tmp_path / "b.xlsx").active["A1"].value
+
+
 def test_deliverables(sample):
     from kenkon import completion, deliverables
     _, kinds = deliverables.load()

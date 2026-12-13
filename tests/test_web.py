@@ -474,6 +474,21 @@ def test_articles_page(web):
     assert ws["A1"].value.endswith("（設計）")
 
 
+def test_kinds_page(web):
+    import io
+    from openpyxl import load_workbook
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    assert "/standards/kinds" in taro.get("/standards").text
+    page = taro.get("/standards/kinds")
+    assert page.status_code == 200 and "道路詳細設計" in page.text and "魚類調査" in page.text and "表6.4.1" in page.text
+    page = taro.get("/standards/kinds", params={"kind": "環境調査"})
+    assert "方法書（案）の作成" in page.text and "道路詳細設計" not in page.text
+    r = taro.get("/standards/kinds.xlsx", params={"kind": "設計"})
+    assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
+    assert load_workbook(io.BytesIO(r.content)).sheetnames == ["設計種別"]
+
+
 def test_run_does_not_shadow_modules():
     """_run の中で、読み込んだモジュールと同じ名前の変数を作らない（その関数のすべてのボタンが UnboundLocalError になる）。"""
     import ast
