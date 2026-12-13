@@ -262,6 +262,9 @@ def main() -> int:
         msg = run(c, d, "conditions")
         assert "設計条件の一覧.xlsx を作成しました（0件" in msg, msg
         step("設計条件の一覧")
+        msg = run(c, d, "infosec")
+        assert "行政情報の流出防止対策.xlsx を作成しました（機器・媒体 0件" in msg, msg
+        step("行政情報の流出防止対策")
         download(c, d, "output/質疑応答記録.xlsx")
         # 再委託の管理表：記録の表（見出しだけ）を作る
         assert "再委託管理表.xlsx を作成しました" in run(c, d, "subcontract")

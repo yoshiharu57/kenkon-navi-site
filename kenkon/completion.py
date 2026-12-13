@@ -21,7 +21,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
-from . import basis as basis_mod, bridgestatus, conditions, delivery, envplan, inquiries, thirdparty, sensitive, planchange, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
+from . import basis as basis_mod, bridgestatus, conditions, delivery, envplan, infosec, inquiries, thirdparty, sensitive, planchange, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
 from .forms import wareki
 from .monthly import month_end, wareki_month
 
@@ -308,6 +308,11 @@ def _manage(p: Path, led, today: date, notes: list[str]) -> list[Row]:
                            "管理の責任者が業務台帳にない" if not has_manager else "") if x]
         rows.append(Row(MANAGE, "個人情報の管理", "第1131条", ACTION if why else READY,
                         "、".join(why) or "返却等・承諾・周知の記録あり", "privacy"))
+
+    io = infosec.open_count(p, led, today)
+    rows.append(Row(MANAGE, "行政情報の流出防止対策", "第1136条", ACTION if io is None or io else READY,
+                    "使うパソコン・記録媒体と周知の記録がありません" if io is None
+                    else (f"確認事項 {io}件（使用の許可・対策・移送の許可・周知・業務完了後の消去）" if io else "記録の抜けなし"), "infosec"))
 
     evs = incidents.open_items(p)
     if evs is not None:

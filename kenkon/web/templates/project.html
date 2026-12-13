@@ -35,7 +35,7 @@
 <section class="card">
   <h2>② 計算・様式・チェック</h2>
   {% set all3 = ['設計','橋梁点検','環境調査'] %}
-  {% set final_plain = ('schedule', 'quantity', 'photos', 'meetings', 'loans', 'changes', 'extension', 'sitework', 'submittals', 'completion', 'repairs', 'subcontract', 'liaison', 'incidents', 'privacy', 'basis', 'planchange', 'envplan', 'inquiries', 'thirdparty', 'sensitive', 'bridgestatus', 'conditions') %}
+  {% set final_plain = ('schedule', 'quantity', 'photos', 'meetings', 'loans', 'changes', 'extension', 'sitework', 'submittals', 'completion', 'repairs', 'subcontract', 'liaison', 'incidents', 'privacy', 'basis', 'planchange', 'envplan', 'inquiries', 'thirdparty', 'sensitive', 'bridgestatus', 'conditions', 'infosec') %}
   {% for group, acts in [
       ('書類をつくる', [
         ('extract', '発注者資料（PDF）から文字を取り出す', all3),
@@ -59,7 +59,8 @@
         ('monthly', '履行状況報告書を作る（Excel、月ごと）', all3),
         ('sitework', '現地作業の管理表を作る（休日・夜間の届出、身分証明書）', all3),
         ('loans', '貸与資料の管理簿を作る（Excel）', all3),
-        ('privacy', '個人情報の管理台帳を作る（複製・返却等、従事者への周知）', all3)]),
+        ('privacy', '個人情報の管理台帳を作る（複製・返却等、従事者への周知）', all3),
+        ('infosec', '行政情報の流出防止対策の記録を作る（パソコン・媒体、移送、周知。第1136条）', all3)]),
       ('起きたときに記録する（変更・協議・再委託・事故）', [
         ('planchange', '業務計画書の変更を確かめる（変更業務計画書。第1112条第3項）', all3),
         ('changes', '業務内容の変更対比表を作る（Excel、変更契約の協議用）', all3),

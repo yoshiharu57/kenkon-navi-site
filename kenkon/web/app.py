@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, agenda, basis, conditions, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, agenda, basis, conditions, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -692,6 +692,11 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         return (f"{made}{res.path.name} を作成しました（{len(res.events)}件、記録が足りないもの・中止中 {len(res.open)}件、"
                 f"確認事項 {len(res.notes)}件。安全確認表のシートつき）" + ("" if final else "（下書き表示つき）")
                 + "。記録は表を開いて技術者が書いてください")
+    if action == "infosec":
+        res = infosec.run(p, draft=not final)
+        made = f"記録の表（{'、'.join('drafts/' + n for n in res.created)}）を作りました。" if res.created else ""
+        return (f"{made}{res.path.name} を作成しました（機器・媒体 {len(res.devices)}件、移送 {len(res.moves)}件、周知の対象 {len(res.staff)}人、"
+                f"確認事項 {len(res.notes)}件）" + ("" if final else "（下書き表示つき）") + "。記録は表を開いて技術者が書いてください")
     if action == "privacy":
         res = privacy.run(p, draft=not final)
         made = f"記録の表（{'、'.join('drafts/' + n for n in res.created)}）を作りました。" if res.created else ""

@@ -128,6 +128,14 @@ def check(text: str, led, project: Path) -> list[Row]:
         rows.append(Row(C, "個人情報の管理体制（管理の責任者）", "第1131条第10項", NA,
                         "業務台帳に管理の責任者がなく、個人情報管理台帳もない（個人情報を扱うなら書く）"))
 
+    imgr = str((led.get("体制") or {}).get("情報管理責任者") or "").strip()
+    if imgr:
+        rows.append(Row(C, "情報管理責任者（行政情報流出防止対策）", "第1136条", FOUND if imgr in text else MISSING,
+                        f"情報管理責任者「{imgr}」あり" if imgr in text else f"業務台帳の情報管理責任者「{imgr}」が見当たらない"))
+    else:
+        rows.append(Row(C, "情報管理責任者（行政情報流出防止対策）", "第1136条", MISSING,
+                        "業務台帳（体制の「情報管理責任者」）に書き、業務計画書に記載する"))
+
     rows.append(Row(C, "緊急時の連絡体制", "第1112条", FOUND if has("緊急") else MISSING,
                     "「緊急」の記載あり" if has("緊急") else "連絡体制に緊急時を含める"))
 

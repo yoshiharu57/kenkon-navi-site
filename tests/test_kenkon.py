@@ -1847,6 +1847,11 @@ def test_plancheck(sample):
     (p / "drafts" / "照査計画書.md").write_text("# 照査計画書\n", encoding="utf-8")
     assert plancheck.find_plan(p).name == "業務計画書.md"
     res = plancheck.run(p)
+    assert {r.name: r for r in res.rows}["情報管理責任者（行政情報流出防止対策）"].state == plancheck.MISSING   # 台帳にない
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    data["体制"]["情報管理責任者"] = "主任 太郎"
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    res = plancheck.run(p)
     rows = {r.name: r for r in res.rows}
     assert res.count(plancheck.MISSING) == 0, [r for r in res.rows if r.state == plancheck.MISSING]
     assert rows["成果品の内容、部数"].detail == "見出し「7 成果品の内容、部数」"  # 品質の見出しと取り違えない
@@ -2320,3 +2325,59 @@ def test_conditions(sample):
     # 概略設計・予備設計の業務では生産性向上の提案が要る
     led = ledger.load(p)
     assert conditions.is_rough({"業務名": "○○線道路予備設計業務委託"}) and not conditions.is_rough(led.data)
+
+
+def test_infosec(sample):
+    from kenkon import completion, infosec, subcontract
+    p = sample("design")
+    step = lambda: next(x for x in progress.steps(p, ledger.load(p)) if x.label.startswith("行政情報の流出防止対策"))  # noqa: E731
+    assert step().status == progress.TODO
+    (p / "drafts").mkdir(exist_ok=True)
+    with (p / "drafts" / subcontract.LIST_NAME).open("w", encoding="utf-8-sig", newline="") as f:
+        f.write("協力者,再委託の内容\n架空測量株式会社,現地測量\n")
+    today = date(2026, 8, 1)
+    res = infosec.run(p, today=today)
+    assert sorted(res.created) == sorted([infosec.DEVICE_NAME, infosec.MOVE_NAME, infosec.STAFF_NAME])
+    assert [(s.name, s.role) for s in res.staff] == [("主任 太郎", "主任技術者"), ("照査 花子", "照査技術者"),
+                                                     ("担当 一郎", "担当技術者"), ("架空測量株式会社", infosec.SUB_ROLE)]
+    assert any("情報管理責任者が業務台帳" in n for n in res.notes)
+    assert any("パソコン・記録媒体の記録がありません" in n for n in res.notes)
+    assert any("架空測量株式会社（再委託先（確認・指導））: 流出防止対策に関する確認・指導をした日" in n for n in res.notes)
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    data["体制"]["情報管理責任者"] = "主任 太郎"
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    D, M = infosec.Device, infosec.Move
+    infosec._write(p / "drafts" / infosec.DEVICE_NAME, infosec.DEVICE_COLUMNS, [
+        D("設計用PC-01", "パソコン", "担当 一郎", "暗号化・ウイルス対策", "2026-07-01").row(),
+        D("USBメモリ-03", "記録媒体", "担当 一郎", "", "2026-07-01").row(),
+        D("私物のPC", "ノート", "担当 一郎").row()])
+    infosec._write(p / "drafts" / infosec.MOVE_NAME, infosec.MOVE_COLUMNS, [
+        M("2026-07-20", "平面図データ", "暗号化USB", "暗号化", "照査 花子", "主任 太郎").row(),
+        M("2026/7/25", "数量計算書", "メール", "", "協力会社", "担当 一郎").row()])
+    staff = infosec.load_staff(p / "drafts" / infosec.STAFF_NAME)
+    for s in staff:
+        s.told = "2026-07-01" if s.role != infosec.SUB_ROLE else ""
+    infosec._write(p / "drafts" / infosec.STAFF_NAME, infosec.STAFF_COLUMNS, [s.row() for s in staff])
+    (p / "drafts" / "業務計画書.md").write_text("# 業務計画書\n行政情報の流出防止策を講じる。\n", encoding="utf-8")
+    res = infosec.run(p, today=today)
+    n = res.notes
+    assert not any("情報管理責任者が業務台帳" in x for x in n)
+    assert any("業務計画書の下書きに情報管理責任者「主任 太郎」の名前が見当たりません" in x for x in n)
+    assert not any("流出防止策（「流出」の言葉）" in x for x in n)
+    assert any("USBメモリ-03」: セキュリティ機能" in x for x in n)
+    assert any("私物のPC」: 種類は" in x for x in n) and any("私物のPC」: 情報管理責任者が使用を認めた日が空欄" in x for x in n)
+    assert any("数量計算書」: 許可した人「担当 一郎」が情報管理責任者「主任 太郎」と違います" in x for x in n)
+    assert any("数量計算書」: 移送のセキュリティ対策" in x for x in n)
+    assert not any("平面図データ" in x for x in n)
+    assert len(res.staff) == 4   # 書いた周知日は残り、人は増えない
+    assert infosec.open_count(p, ledger.load(p), today) == len(n)
+    st = step()
+    assert st.status == progress.CHECK and f"確認事項 {len(n)}件" in st.detail
+    # 業務完了後は消去日を求める
+    res = infosec.run(p, today=date(2027, 4, 1))
+    assert any("設計用PC-01」: 業務が完了しています" in x for x in res.notes)
+    rows = {r.name: r for r in completion.run(p, today=today).rows}
+    assert rows["行政情報の流出防止対策"].state == completion.ACTION
+    wb = load_workbook(res.path)
+    assert wb.sheetnames[:3] == ["機器・媒体", "重要情報の移送", "社員等への周知"]
+    assert "情報管理責任者：主任 太郎" in wb["機器・媒体"]["A2"].value

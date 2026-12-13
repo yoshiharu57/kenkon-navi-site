@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import agenda, basis, conditions, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import agenda, basis, conditions, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -406,6 +406,16 @@ def cmd_privacy(a):
         print(f"  確認: {w}")
 
 
+def cmd_infosec(a):
+    res = infosec.run(_project(a.project), draft=not a.final)
+    if res.created:
+        print(f"記録の表（{'、'.join('drafts/' + n for n in res.created)}）を作りました。使うパソコン・記録媒体、移送、周知日を書いてください")
+    print(f"行政情報の流出防止対策の記録を出力しました: {res.path}（機器・媒体 {len(res.devices)}件、移送 {len(res.moves)}件、"
+          f"周知の対象 {len(res.staff)}人、確認事項 {len(res.notes)}件）" + ("" if a.final else "（下書き表示つき）"))
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
 def cmd_plancheck(a):
     try:
         res = plancheck.run(_project(a.project))
@@ -678,6 +688,11 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_privacy)
+
+    s = sub.add_parser("infosec", help="行政情報の流出防止対策の記録（使うパソコン・記録媒体、重要情報の移送、社員等への周知。共通仕様書 第1136条）を作る")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_infosec)
 
     s = sub.add_parser("plancheck", help="業務計画書の下書きに第1112条の記載事項などがあるかを確かめる")
     s.add_argument("project")

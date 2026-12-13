@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import basis, bridgestatus, conditions, envplan, incidents, inquiries, thirdparty, sensitive, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
+from . import basis, bridgestatus, conditions, envplan, infosec, incidents, inquiries, thirdparty, sensitive, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
 PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
@@ -71,6 +71,7 @@ BUTTONS = {
     "liaison": "関係者との協議記録を作る",
     "incidents": "事故・一時中止等の記録を作る",
     "privacy": "個人情報の管理台帳を作る",
+    "infosec": "行政情報の流出防止対策の記録を作る",
 }
 
 
@@ -391,6 +392,16 @@ def steps(project: Path, led) -> list[Step]:
             st.status, st.detail = CHECK, "、".join(why) + "（第1131条）"
         elif st.status == DONE and recs:
             st.detail = f"返却等・承諾の記録がない資料 {recs}件（契約の終了後速やかに返却等）"
+        s.append(st)
+
+    label = "行政情報の流出防止対策（第1136条）"
+    io = infosec.open_count(p, led)
+    if io is None:
+        s.append(Step(label, TODO, "使うパソコン・記録媒体と社員等への周知の記録がまだありません（情報管理責任者が使用を認める）", "infosec"))
+    else:
+        st = _made(_files(out, infosec.OUT_NAME), _files(p / "drafts", "情報管理_*.csv") + [p / "ledger.json"], label, "infosec")
+        if st.status == DONE and io:
+            st.status, st.detail = CHECK, f"確認事項 {io}件（使用の許可・対策・移送の許可・周知の記録）"
         s.append(st)
 
     ic = p / "drafts" / incidents.LIST_NAME
