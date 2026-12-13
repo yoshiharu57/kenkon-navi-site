@@ -147,6 +147,10 @@ def main() -> int:
         upload(c, e, "env", [ROOT / "samples" / "env" / "env" / "observations.csv"])
         assert "（計画 4件、実施済み 4件" in run(c, e, "envplan")
         download(c, e, "output/調査計画と実施状況.xlsx")
+        msg = run(c, e, "sensitive")
+        assert "重要種の位置の確認.xlsx を作成しました（重要種 1種" in msg, msg
+        download(c, e, "output/重要種の位置の確認.xlsx")
+        step("重要種の位置の確認")
 
         # 設計：数量計算書（ひな形の数量計算データ）と Word 化
         d = new_project(c, "CI-002", "町道サンプル線道路設計", "設計")

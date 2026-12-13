@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import agenda, basis, envplan, inquiries, thirdparty, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import agenda, basis, envplan, inquiries, thirdparty, sensitive, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -230,6 +230,15 @@ def cmd_planchange(a):
           + ("" if a.final else "（下書き表示つき）"))
     for d in res.diffs:
         print(f"  変わった: {d.item}　{d.before or '（空欄）'} → {d.now or '（空欄）'}")
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
+def cmd_sensitive(a):
+    res = sensitive.run(_project(a.project), draft=not a.final)
+    print(f"重要種の位置の確認を出力しました: {res.path}（重要種 {len(res.species)}種、文書 {len(res.files)}件（公開版 {len(res.public_files)}件）、"
+          f"公開版で要修正 {len(res.public_hits)}箇所、参考 {len(res.hits) - len(res.public_hits)}箇所）" + ("" if a.final else "（下書き表示つき）"))
+    print("  この一覧は重要種の確認位置を含むため取扱注意（社外に出さない）")
     for w in res.notes:
         print(f"  確認: {w}")
 
@@ -675,6 +684,11 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_envplan)
+
+    s = sub.add_parser("sensitive", help="重要種の位置の確認（公開版の文書に重要種の確認地点・座標が出ていないか。環境調査）")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_sensitive)
 
     s = sub.add_parser("inquiries", help="質疑応答の記録（受注者からの質問・発注者からの問合せと回答までの日数。共通仕様書 第1111条）を作る")
     s.add_argument("project")

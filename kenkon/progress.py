@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import basis, envplan, incidents, inquiries, thirdparty, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
+from . import basis, envplan, incidents, inquiries, thirdparty, sensitive, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
 PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
@@ -52,6 +52,7 @@ BUTTONS = {
     "planchange": "業務計画書の変更を確かめる",
     "inquiries": "質疑応答の記録を作る",
     "thirdparty": "第三者被害・応急措置の記録を作る",
+    "sensitive": "重要種の位置の確認",
     "loans": "貸与資料の管理簿を作る",
     "monthly": "履行状況報告書を作る",
     "changes": "業務内容の変更対比表を作る",
@@ -86,6 +87,25 @@ def _made(outs: list[Path], sources: list[Path], label: str, action: str, what: 
     if sources and _newest(sources) > min(o.stat().st_mtime for o in outs) + 1:
         return Step(label, CHECK, "元のデータが成果より新しくなっています。作り直してください", action)
     return Step(label, DONE, "、".join(o.name for o in outs[:3]) + (" ほか" if len(outs) > 3 else ""), action)
+
+
+def _sensitive_step(p: Path) -> Step:
+    label = "重要種の位置の確認（公開版）"
+    if not (p / "env" / "observations.csv").exists():
+        return Step(label, TODO, "確認記録（env/observations.csv）がありません", "sensitive")
+    docs = [f for f in sensitive.target_files(p) if f.name != "確認種リスト.xlsx"]
+    st = _made(_files(p / "output", sensitive.OUT_NAME), docs + [p / "env" / "observations.csv"], label, "sensitive",
+               "報告書の公開版を作る前に確かめる")
+    if st.status == DONE:
+        try:
+            res = sensitive.scan(p)
+        except (OSError, ValueError):
+            return st
+        if res.public_hits:
+            st.status, st.detail = CHECK, f"公開版に重要種の位置の手がかり {len(res.public_hits)}箇所（位置を伏せる）"
+        elif not res.public_files and res.species:
+            st.detail = "公開版（ファイル名に「公開」）はまだありません"
+    return st
 
 
 def _thirdparty_step(p: Path) -> Step:
@@ -217,6 +237,7 @@ def steps(project: Path, led) -> list[Step]:
                                                + "、".join(f"{x.group}・{x.season}" for x in ep.late[:3]) + "）")
             s.append(st)
         s.append(_made(_files(out, "確認種リスト*.xlsx"), _files(p / "env", "*"), "確認種リスト・重要種の照合", "env"))
+        s.append(_sensitive_step(p))
 
     chs = report.chapters(p)
     name = report.default_title(led)

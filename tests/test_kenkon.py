@@ -2182,3 +2182,39 @@ def test_thirdparty(sample):
     ws = wb["第三者被害・応急措置"]
     assert ws["A2"].value.startswith("【下書き】") and ws["C5"].value == "令和8年10月15日"
     assert "報告の要否を確かめる橋" in wb.sheetnames and "確認事項" in wb.sheetnames
+
+
+def test_sensitive(sample):
+    from kenkon import completion, delivery, sensitive
+    p = sample("env")
+    step = lambda: next(x for x in progress.steps(p, ledger.load(p)) if x.label.startswith("重要種の位置"))  # noqa: E731
+    assert step().status == progress.TODO
+    body = ("# 第3章 調査結果\n\nホトケドジョウは St.2 で確認した。\n\nホトケドジョウ（St.20）は誤記の例。\n\n"
+            "| 種名 | 位置 |\n|---|---|\n| ほとけどじょう | 36.55551, 139.88882 |\n\nオイカワは St.1 で多い。\n")
+    (p / "drafts" / "報告書_第3章.md").write_text(body, encoding="utf-8")
+    (p / "drafts" / "報告書_第3章_公開.md").write_text(body, encoding="utf-8")
+    res = sensitive.run(p)
+    assert res.species == {"ホトケドジョウ": {"St.2"}}
+    pub = [(h.where, h.clue) for h in res.public_hits]
+    assert pub == [("3行目", "地点 St.2"), ("9行目", "位置 36.55551、位置 139.88882")]   # St.20 は別の地点
+    assert len(res.hits) == 4 and all(not h.public for h in res.hits if h.file == "drafts/報告書_第3章.md")
+    assert any("公開版に重要種「ホトケドジョウ」" in n for n in res.notes)
+    ws = load_workbook(res.path)["重要種の位置の確認"]
+    assert "取扱注意" in ws["A2"].value and ws["B5"].value == "要修正"
+    st = step()
+    assert st.status == progress.CHECK and "2箇所" in st.detail
+    rows = {r.name: r for r in completion.run(p).rows}
+    assert rows["重要種の位置の取扱い（公開版）"].state == completion.ACTION
+    # 成果品の確認でも、公開版の位置の手がかりを指摘する
+    (p / "delivery").mkdir(exist_ok=True)
+    (p / "delivery" / "報告書_公開.md").write_text(body, encoding="utf-8")
+    assert any("公開版に重要種の位置の手がかりが 2箇所" in x for x in delivery.check_file(p, "delivery/報告書_公開.md"))
+    # 伏せると要修正がなくなる
+    hidden = body.replace("St.2 で", "調査地区内で").replace("36.55551, 139.88882", "（位置は伏せる）")
+    for f in ("drafts/報告書_第3章_公開.md", "delivery/報告書_公開.md"):
+        (p / f).write_text(hidden, encoding="utf-8")
+    res = sensitive.run(p)
+    assert not res.public_hits and len(res.public_files) == 2
+    assert step().status == progress.DONE
+    assert completion.run(p).rows and {r.name: r for r in completion.run(p).rows}["重要種の位置の取扱い（公開版）"].state == completion.READY
+    assert not delivery.check_file(p, "delivery/報告書_公開.md")

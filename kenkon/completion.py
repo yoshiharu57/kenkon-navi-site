@@ -21,7 +21,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
-from . import basis as basis_mod, delivery, envplan, inquiries, thirdparty, planchange, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
+from . import basis as basis_mod, delivery, envplan, inquiries, thirdparty, sensitive, planchange, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
 from .forms import wareki
 from .monthly import month_end, wareki_month
 
@@ -131,6 +131,20 @@ def _goods(p: Path, led, notes: list[str]) -> list[Row]:
                         ENGINEER if ng is None else (ACTION if ng else READY),
                         "結果を読めませんでした。電子納品_事前確認.xlsx を開いて確かめる" if ng is None
                         else (f"要修正 {ng}件" if ng else "要修正なし"), "edelivery"))
+
+    if led.get("業務区分") == "環境調査" and (p / "env" / "observations.csv").exists():
+        try:
+            sres = sensitive.scan(p)
+        except (OSError, ValueError):
+            sres = None
+        if sres is not None and sres.species:
+            if sres.public_hits:
+                state, text = ACTION, f"公開版に重要種の位置の手がかり {len(sres.public_hits)}箇所（{sres.public_hits[0].file}）"
+            elif sres.public_files:
+                state, text = READY, f"公開版 {len(sres.public_files)}件に重要種の位置の手がかりなし（図面・地図・写真は技術者が見る）"
+            else:
+                state, text = ENGINEER, "公開版（ファイル名に「公開」）がありません。公開版が要るか特記仕様書・監督職員の指示で確かめる"
+            rows.append(Row(GOODS, "重要種の位置の取扱い（公開版）", "特記仕様書・社内の取扱い", state, text, "sensitive"))
     return rows
 
 

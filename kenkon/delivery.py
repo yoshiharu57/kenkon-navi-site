@@ -167,6 +167,9 @@ def check_file(project: Path, rel: str) -> list[str]:
     pending = PENDING.findall(text)
     if pending:
         problems.append(f"[要確認] が {len(pending)}件残っています（例: {pending[0][:40]}）")
+    if suffix in (".docx", ".xlsx", ".md", ".txt", ".csv"):
+        from . import sensitive
+        problems += sensitive.public_problems(project, path)
     return problems
 
 

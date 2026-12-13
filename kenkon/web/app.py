@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, agenda, basis, envplan, inquiries, thirdparty, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, agenda, basis, envplan, inquiries, thirdparty, sensitive, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -727,6 +727,11 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         asked = sum(1 for x in res.open_items if x.kind == inquiries.ASKED)
         return (f"{res.path.name} を作成しました（{len(res.items)}件、発注者からの問合せで未回答 {asked}件、受注者からの質問で回答待ち "
                 f"{sum(1 for x in res.open_items if x.kind == inquiries.ASK)}件、確認事項 {len(res.notes)}件）。{made}質問・問合せは記録の表を開いて書いてから、もう一度作ってください")
+    if action == "sensitive":
+        res = sensitive.run(p, draft=not final)
+        return (f"{res.path.name} を作成しました（重要種 {len(res.species)}種、文書 {len(res.files)}件のうち公開版 {len(res.public_files)}件、"
+                f"公開版で要修正 {len(res.public_hits)}箇所、参考 {len(res.hits) - len(res.public_hits)}箇所、確認事項 {len(res.notes)}件）。"
+                "この一覧は重要種の確認位置を含むため社外に出さない。公開版はファイル名に「公開」を入れる")
     if action == "envplan":
         res = envplan.run(p, draft=not final)
         made = f"調査計画のひな形（drafts/{envplan.LIST_NAME}）を作りました。" if res.created else ""

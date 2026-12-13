@@ -35,7 +35,7 @@
 <section class="card">
   <h2>② 計算・様式・チェック</h2>
   {% set all3 = ['設計','橋梁点検','環境調査'] %}
-  {% set final_plain = ('schedule', 'quantity', 'photos', 'meetings', 'loans', 'changes', 'extension', 'sitework', 'submittals', 'completion', 'repairs', 'subcontract', 'liaison', 'incidents', 'privacy', 'basis', 'planchange', 'envplan', 'inquiries', 'thirdparty') %}
+  {% set final_plain = ('schedule', 'quantity', 'photos', 'meetings', 'loans', 'changes', 'extension', 'sitework', 'submittals', 'completion', 'repairs', 'subcontract', 'liaison', 'incidents', 'privacy', 'basis', 'planchange', 'envplan', 'inquiries', 'thirdparty', 'sensitive') %}
   {% for group, acts in [
       ('書類をつくる', [
         ('extract', '発注者資料（PDF）から文字を取り出す', all3),
@@ -46,6 +46,7 @@
         ('thirdparty', '第三者被害・応急措置の記録を作る（報告の要否を確かめる橋）', ['橋梁点検']),
         ('envplan', '調査計画と実施状況を作る（Excel。確認記録と突き合わせ）', ['環境調査']),
         ('env', '確認種リスト・重要種照合を作る（Excel）', ['環境調査']),
+        ('sensitive', '重要種の位置の確認（公開版に確認地点・座標が出ていないか）', ['環境調査']),
         ('report', '報告書をまとめる（章の下書きを順に、目次つきWord）', all3),
         ('photos', '写真台帳を作る（Excel、A4に3枚）', all3)]),
       ('業務の管理（期限・打合せ・報告・現地作業・資料）', [

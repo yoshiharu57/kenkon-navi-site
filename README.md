@@ -85,6 +85,7 @@ python -m kenkon privacy projects/<業務フォルダ>                      # �
 python -m kenkon staff [--days 90]                                    # 技術者の配置（業務ごとの体制）と資格の有効期限。会社の技術者名簿は projects/技術者名簿.csv
 python -m kenkon deadlines [--days 30]                               # すべての業務の期限の一覧（過ぎたもの・近いもの）。期限一覧.xlsx と予定表に取り込める 期限一覧.ics も出す
 python -m kenkon planchange projects/<業務フォルダ>                   # 提出した業務計画書から業務台帳が変わった項目（変更業務計画書。drafts/変更業務計画書.csv に提出・判断を記録）
+python -m kenkon sensitive projects/<業務フォルダ>                   # 重要種の位置の確認（公開版＝ファイル名に「公開」の文書に、重要種の確認地点・座標が出ていないか。一覧は取扱注意）
 python -m kenkon envplan projects/<業務フォルダ>                     # 環境調査の調査計画と実施状況（drafts/調査計画.csv と確認記録 env/observations.csv の突き合わせ）
 python -m kenkon basis projects/<業務フォルダ>                        # 使用する技術基準の一覧（監督職員の承諾の記録。drafts/使用する技術基準.csv に記録）
 python -m kenkon thirdparty projects/<業務フォルダ>                  # 第三者被害のおそれと応急措置の記録（橋梁点検。drafts/第三者被害の記録.csv に記録。区分（案）IV の橋の報告の確認）
