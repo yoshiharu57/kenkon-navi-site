@@ -948,7 +948,7 @@ def test_edelivery(sample):
                                   "delivery/003D0CS2-横断図.dxf, delivery/004D0LSZ-縦断図.sfc, ../ledger.json]")
     (p / edelivery.FILE).write_text(raw, encoding="utf-8")
     res = edelivery.run(p)
-    got = {(f.target, f.status): f.message for f in res.findings}
+    got = {(f.target, f.status): f.message for f in res.findings if f.area != "DRAWING/CAD"}  # 中身の確認は test_cad_drawing
     assert "半角数字9桁" in got[("設計書コード", "要修正")]
     assert "業務台帳と違います" in got[("業務名称", "要確認")]
     assert got[("delivery/001D0PLZ-平面図.SFC", "OK")] == "ファイル名の規則に合っています"
@@ -3289,3 +3289,64 @@ def test_underground_parking(sample):
     assert rows[(roadwork.WORK, "計画準備")].state == roadwork.FOUND   # 業務計画書の下書き
     assert rows[(roadwork.WORK, "交通実態調査")].state == roadwork.OPTIONAL
     assert rows[(roadwork.LOAN, "資料収集整理（第6603条第2項(2)）に必要な資料一式")].state == roadwork.NOT_GOT
+
+
+def _sfc(layers, feats):
+    """テスト用の SFC（SXF の簡易形式）。"""
+    lines = ["ISO-10303-21;", "HEADER;", "FILE_DESCRIPTION(('SCADEC level2 feature_mode'),'2;1');", "ENDSEC;", "DATA;"]
+    for n, f in enumerate([f"layer_feature('{x}','1')" for x in layers] + feats, 1):
+        lines += ["/*SXF", f"#{n * 10} = {f}", "SXF*/"]
+    return "\n".join(lines + ["ENDSEC;", "END-ISO-10303-21;"]).encode("cp932")
+
+
+def test_cad_drawing(sample):
+    from kenkon import cad
+    p = sample("design")
+    d = p / "delivery"
+    d.mkdir(exist_ok=True)
+    txt = lambda layer, s: f"text_string_feature('{layer}','8','1','{s}','0','0','3.5','3.5','0','0','0','1','0')"  # noqa: E731
+    title = [txt(1, w) for w in ("工 事 名", "令和8年度 町道サンプル線道路詳細設計業務委託", "図 面 名", "平面図", "作成年月日",
+                                 "縮　尺", "図面番号", "会 社 名", "事務所名")]
+    good = _sfc(["D-TTL", "D-STR", "D-BGD-HTXT-既設道路", "S-SUV"],
+                ["line_feature('1','5','1','1','0','0','100','0')", "line_feature('2','2','1','1','0','0','100','0')"] + title)
+    (d / "001D0PLZ-平面図.SFC").write_bytes(good)
+    bad = _sfc(["0", "D-STR", "D-ABC", "C-STR", "D-ORD", "D-STR-TOOLONG"],
+               [txt(2, "①擁壁 10㎡ It''s"), "line_feature('2','2','1','1','0','0','1','0')"])
+    (d / "002D0STZ-擁壁構造図.SFC").write_bytes(bad)
+    import zipfile
+    with zipfile.ZipFile(d / "003D0LSZ-縦断図.SFZ", "w") as z:
+        z.writestr("003D0LSZ.SFC", good)
+    (d / "004D0CSZ-横断図.SFC").write_bytes(b"not sxf")
+    res, sfc = cad.check("x", d / "001D0PLZ-平面図.SFC", {"業務名": "町道サンプル線道路詳細設計業務委託", "業務区分": "設計"})
+    assert [s for s, _, _ in res] == ["OK"] and [ly.name for ly in sfc.layers] == ["D-TTL", "D-STR", "D-BGD-HTXT-既設道路", "S-SUV"]
+    assert sfc.layers[0].count == 10 and sfc.layers[0].colours == {5, 8} and cad.colour_name(2) == "赤"
+    res, sfc = cad.check("x", d / "002D0STZ-擁壁構造図.SFC", {"業務名": "町道サンプル線道路詳細設計業務委託", "業務区分": "設計"})
+    got = {s: [] for s, _, _ in res}
+    for s, m, _ in res:
+        got[s].append(m)
+    ng = " ".join(got["要修正"])
+    assert "「0」" in ng and "「D-ABC」" in ng and "「D-STR-TOOLONG」" in ng and "「D-STR」" not in ng
+    assert "①㎡" in ng and "It's" in ng
+    info = " ".join(got["要確認"])
+    assert "D-ORD" in info and "C-STR" in info and "TTL" in info and "図面名" in info and "業務名" in info and "擁壁構造図" in info
+    assert "OK" not in got
+    assert cad.nbytes("D-STR-あ") == 8
+    res, _ = cad.check("x", d / "003D0LSZ-縦断図.SFZ", {})
+    assert any("縦断図" in m for _, m, _ in res)  # SFZ の中の SFC を読む。図面名は縦断図ではない
+    res, sfc = cad.check("x", d / "004D0CSZ-横断図.SFC", {})
+    assert sfc is None and res[0][0] == "要修正" and "SFC" in res[0][1]
+    # 電子納品の事前確認に組み込まれる
+    edelivery.run(p)
+    raw = (p / edelivery.FILE).read_text(encoding="utf-8").replace(
+        "図面: []", "図面: [delivery/001D0PLZ-平面図.SFC, delivery/002D0STZ-擁壁構造図.SFC, delivery/003D0LSZ-縦断図.SFZ]")
+    (p / edelivery.FILE).write_text(raw, encoding="utf-8")
+    r = edelivery.run(p)
+    cadf = [f for f in r.findings if f.area == "DRAWING/CAD"]
+    assert {f.target for f in cadf if f.status == "要修正"} == {"delivery/002D0STZ-擁壁構造図.SFC"}
+    assert any(f.target == "基準点情報" and "左上と右下" in f.message for f in r.findings)
+    wb = load_workbook(r.path)
+    ws = wb["図面のレイヤ"]
+    rows = [tuple(c.value for c in row) for row in ws.iter_rows(min_row=5)]
+    assert ("delivery/002D0STZ-擁壁構造図.SFC", "0", "合わない", 0, None) in rows
+    assert ("delivery/001D0PLZ-平面図.SFC", "D-TTL", "合う", 10, "黄・白") in rows
+    assert ws.cell(row=5, column=1).value == "delivery/001D0PLZ-平面図.SFC"

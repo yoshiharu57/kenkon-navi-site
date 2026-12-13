@@ -5,6 +5,8 @@
 - 業務管理項目（INDEX_D.XML に書く値）：必須の値があるか、設計書コードが半角数字9桁か、台帳と一致するか
 - REPORT：報告書が PDF か、1ファイル 30MB 以下か、オリジナルファイル（ORG）があるか
 - DRAWING：SXF（SFC・SFZ）か（DXF・DWG・P21 は不可）、ファイル名の規則（栃木県CAD製図基準運用ガイドライン 3-5）
+- DRAWING/CAD：図面データの中身（cad.py）。レイヤ名（3-6）・禁則文字（3-4）・表題欄の項目の言葉（3-2）。
+  読み取ったレイヤは「図面のレイヤ」のシートに図面ごとに並べる
 - PHOTO：写真帳として整理する場合だけ。JPEG か、有効画素数 100万〜300万画素程度か
 管理ファイル（INDEX_D.XML・REPORT.XML 等）と DTD は作らない。電子納品作成ソフトで作り、
 国土交通省の電子納品チェックシステムで確かめる（要領・DTD は国土交通省の電子納品ホームページによる）。
@@ -61,6 +63,7 @@ class Result:
     path: Path
     findings: list[Finding] = field(default_factory=list)
     created: bool = False
+    layers: list[tuple] = field(default_factory=list)  # (図面, レイヤ名, 規則, 要素の数, 線色)
 
     @property
     def errors(self) -> list[Finding]:
@@ -89,7 +92,7 @@ def template(led: dict, company: dict) -> str:
         "# 電子納品するファイル（業務フォルダからのパス。delivery/ に図面の SFC・報告書の PDF を入れる）",
         "報告書: []          # REPORT：PDF（例 delivery/報告書.pdf）",
         "オリジナル: []      # REPORT/ORG：PDF にする前の Word・Excel（例 output/報告書.docx）",
-        "図面: []            # DRAWING：SFC・SFZ（例 delivery/001D0PLZ-平面図.SFC）",
+        "図面: []            # DRAWING：SFC・SFZ（例 delivery/001D0PLZ-平面図.SFC）。レイヤ名・禁則文字・表題欄の言葉も確かめる",
         "",
     ])
 
@@ -124,8 +127,9 @@ def _files(project: Path, raw, key: str, out: list[Finding], area: str) -> list[
     return items
 
 
-def check(project: Path, led: dict, raw: dict, company: dict) -> list[Finding]:
+def check(project: Path, led: dict, raw: dict, company: dict, layers: list | None = None) -> list[Finding]:
     fs: list[Finding] = []
+    layers = [] if layers is None else layers
     kind = str(led.get("業務区分") or "")
     if kind != "設計":
         fs.append(Finding("適用", kind, INFO, "設計・測量・地質以外の業務は「その他業務」で、電子納品の対象と範囲は事前協議で決め、"
@@ -209,10 +213,21 @@ def check(project: Path, led: dict, raw: dict, company: dict) -> list[Finding]:
             if not mt.group(6):
                 notes.append("ユーザ定義領域（-図面名）がない（図面表題欄の図面名を入れるのが原則）")
             fs.append(Finding("DRAWING", rel, INFO if notes else OK, "、".join(notes) or "ファイル名の規則に合っています", basis))
+        from . import cad
+        res, sfc = cad.check(rel, p, led)
+        fs += [Finding("DRAWING/CAD", rel, st, msg, b) for st, msg, b in res]
+        for ly in (sfc.layers if sfc else []):
+            layers.append((rel, ly.name, "合う" if ly.valid else "合わない", ly.count,
+                           "・".join(cad.colour_name(c) for c in sorted(ly.colours))))
     names = [p.name for _, p in drawings if p is not None]
     numbers = [n[:3] for n in names if DRAWING_NAME.match(n)]
     for n in sorted({x for x in numbers if numbers.count(x) > 1}):
         fs.append(Finding("DRAWING", n, INFO, f"図面番号 {n} が重複しています（整理番号で区別しているか確かめる）", basis))
+    plans = [n for n in names if (mt := DRAWING_NAME.match(n)) and mt.group(4) == "PL"]
+    if plans:
+        fs.append(Finding("DRAWING", "基準点情報", INFO, f"平面図（{'、'.join(plans[:3])}{'ほか' if len(plans) > 3 else ''}）は、"
+                          "図面管理ファイルに世界測地系の平面直角座標で図面の左上と右下の2点を記入する（任意座標の図面は左上の代表点1点）。"
+                          "2点を入力できないソフトはテキストエディタで直接編集する", f"{CAD_GUIDE} 3-7（p.7〜8）"))
 
     # PHOTO
     how = str(raw.get("写真の提出") or "報告書に貼付け").strip()
@@ -243,7 +258,7 @@ def check(project: Path, led: dict, raw: dict, company: dict) -> list[Finding]:
     return fs
 
 
-def write(findings: list[Finding], title: str, out: Path) -> Path:
+def write(findings: list[Finding], title: str, out: Path, layers: list | None = None) -> Path:
     wb = Workbook()
     ws = wb.active
     ws.title = "電子納品の事前確認"
@@ -269,9 +284,34 @@ def write(findings: list[Finding], title: str, out: Path) -> Path:
     ws.page_setup.orientation = "landscape"
     ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
     ws.sheet_properties.pageSetUpPr.fitToPage = True
+    _layer_sheet(wb, layers or [])
     out.parent.mkdir(parents=True, exist_ok=True)
     wb.save(str(out))
     return out
+
+
+def _layer_sheet(wb, layers: list) -> None:
+    """図面ごとのレイヤの一覧（SFC から読み取ったもの）。"""
+    ws = wb.create_sheet("図面のレイヤ")
+    ws["A1"] = "図面のレイヤ（SFC から読み取ったもの）"
+    ws["A1"].font = Font(name="游ゴシック", bold=True, size=14)
+    ws["A2"] = (f"【下書き】{CAD_GUIDE} 3-6 のレイヤ名の規則に合うかと、レイヤごとの要素の数・線色（SXF の既定義色の番号から）。"
+                "レイヤが作図内容に沿っているか、線色が正しいかは SXF ブラウザで目視する（5-1）。")
+    ws["A2"].font = Font(name="游ゴシック", size=10, bold=True, color="C00000")
+    heads = [("図面", 36), ("レイヤ名", 30), ("名前の規則", 10), ("要素の数", 9), ("線色", 30)]
+    for c, (h, w) in enumerate(heads, 1):
+        cell = ws.cell(row=4, column=c, value=h)
+        cell.font, cell.fill, cell.border = Font(name="游ゴシック", size=10, bold=True, color="FFFFFF"), _HEAD, _BOX
+        ws.column_dimensions[cell.column_letter].width = w
+    for r, row in enumerate(layers, 5):
+        for c, v in enumerate(row, 1):
+            cell = ws.cell(row=r, column=c, value=v)
+            cell.font, cell.border, cell.alignment = _F, _BOX, Alignment(wrap_text=True, vertical="top")
+        if row[2] != "合う":
+            ws.cell(row=r, column=3).fill = _FILL[NG]
+    if not layers:
+        ws.cell(row=5, column=1, value="読み取った図面はありません").font = _F
+    ws.freeze_panes = "A5"
 
 
 def run(project_dir: str | Path) -> Result:
@@ -290,6 +330,7 @@ def run(project_dir: str | Path) -> Result:
         raise EDeliveryError(f"{FILE.as_posix()} を読み込めません: {e}") from None
     if not isinstance(raw, dict):
         raise EDeliveryError(f"{FILE.as_posix()}: 「業務管理項目:」などの項目で書いてください")
-    findings = check(project, led, raw, company)
-    out = write(findings, str(led.get("業務名") or project.name), project / "output" / OUT_NAME)
-    return Result(out, findings, created)
+    layers: list[tuple] = []
+    findings = check(project, led, raw, company, layers)
+    out = write(findings, str(led.get("業務名") or project.name), project / "output" / OUT_NAME, layers)
+    return Result(out, findings, created, layers)

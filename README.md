@@ -69,7 +69,7 @@ python -m kenkon form    projects/<業務フォルダ> [差し込み定義] [--d
 python -m kenkon photos  projects/<業務フォルダ> [--final]            # 写真台帳（photos/写真台帳.csv の順、A4縦に3枚）
 python -m kenkon check   projects/<業務フォルダ>                      # 整合チェックと照査チェックリスト（Excel）。review/ の記入済みのものから記入を引き継ぐ
 python -m kenkon delivery projects/<業務フォルダ>                     # 成果品の取りまとめ（下書き・[要確認]の残りを調べ、なければZIP）
-python -m kenkon edelivery projects/<業務フォルダ>                    # 電子納品の事前確認（栃木県 電子納品運用ガイドライン 第11版）
+python -m kenkon edelivery projects/<業務フォルダ>                    # 電子納品の事前確認（栃木県 電子納品運用ガイドライン 第11版。図面の SFC のレイヤ名・禁則文字・表題欄も）
 python -m kenkon report projects/<業務フォルダ>                       # 報告書のとりまとめ（drafts/報告書_第n章*.md を順につなぎ、表紙・目次・ページ番号つきWord）
 python -m kenkon monthly projects/<業務フォルダ> [--month 2026-10]     # 履行状況報告書（工程表から予定の進捗率を計算。実績は drafts/履行状況.csv に技術者が記入）
 python -m kenkon changes projects/<業務フォルダ>                      # 業務内容の変更対比表（当初と変更の数量・増減。drafts/業務内容の変更.csv に記入）

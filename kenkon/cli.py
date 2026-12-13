@@ -685,7 +685,7 @@ def main(argv=None):
     s.add_argument("--redlist", help="重要種リストCSV（省略時は standards/environment/redlist.csv）")
     s.set_defaults(func=cmd_env)
 
-    s = sub.add_parser("edelivery", help="電子納品の事前確認（栃木県 電子納品運用ガイドライン 第11版、設計業務等）")
+    s = sub.add_parser("edelivery", help="電子納品の事前確認（栃木県 電子納品運用ガイドライン 第11版、設計業務等。図面の SFC のレイヤ名・禁則文字・表題欄）")
     s.add_argument("project")
     s.set_defaults(func=cmd_edelivery)
 
