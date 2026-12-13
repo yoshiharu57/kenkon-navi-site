@@ -22,6 +22,12 @@
   河川空間利用実態調査・河川水辺総括資料作成調査）の業務内容と、条文が求めること（マニュアルに基づく・学識経験者の助言・
   現地調査計画の承諾・入出力システムによるデータの入力・標本）を確かめる（standards/environment/河川水辺環境調査_業務内容.yaml。
   出力は output/調査種別の業務内容の確認.xlsx）。成果品は報告書で、設計図書の指示により標本を提出する（第2121条第2項）。
+- 環境調査の業務の環境影響評価（道路編 第1章 第6101条〜第6110条、河川編 第1章 第2節 第2102条〜第2110条・第2121条第1項）は、
+  計画段階配慮書（案）・方法書（案）・項目と手法の選定・調査・予測及び評価並びに環境保全措置の検討・準備書（案）・評価書（案）・
+  評価書の補正等の業務内容と、技術指針省令への準拠・要約書・成果品（表6.1.1・表2.1.1）を確かめる
+  （standards/environment/環境影響評価_道路編_業務内容.yaml・環境影響評価_河川編_業務内容.yaml）。両編の業務内容は同じで、
+  技術指針省令（道路事業／堰・湖沼水位調節施設・放水路事業）が違う。業務名・業務内容に河川・堰・放水路・湖沼の言葉があれば
+  河川編、なければ道路編の条として見る（違うときは技術者が判断する）。
 """
 
 from __future__ import annotations
@@ -39,7 +45,11 @@ ROOT = Path(__file__).resolve().parent.parent
 FILES = (ROOT / "standards" / "design" / "道路設計_業務内容.yaml", ROOT / "standards" / "design" / "河川構造物設計_業務内容.yaml")
 FILE = FILES[0]
 OUT_NAME = "設計種別の業務内容の確認.xlsx"
-ENV_FILES = (ROOT / "standards" / "environment" / "河川水辺環境調査_業務内容.yaml",)
+ENV_FILES = (ROOT / "standards" / "environment" / "河川水辺環境調査_業務内容.yaml",
+             ROOT / "standards" / "environment" / "環境影響評価_道路編_業務内容.yaml",
+             ROOT / "standards" / "environment" / "環境影響評価_河川編_業務内容.yaml")
+EIA, RIVERSIDE = "環境影響評価", "河川水辺環境調査"
+_RIVER_WORDS = re.compile("河川|堰|放水路|湖沼|水門|ダム湖")
 ENV_OUT_NAME = "調査種別の業務内容の確認.xlsx"
 DESIGN, ENV = "設計", "環境調査"
 
@@ -57,8 +67,9 @@ class Mode:
 MODES = {
     DESIGN: Mode(DESIGN, FILES, OUT_NAME, "設計種別", "設計種別の業務内容と貸与資料",
                  "道路編 第6403条〜第6432条・第6803条〜第6810条、河川編 第2303条〜第2322条（各条の第2項 業務内容・第3項 貸与資料）"),
-    ENV: Mode(ENV, ENV_FILES, ENV_OUT_NAME, "調査種別", "調査種別の業務内容（河川水辺環境調査）",
-              "河川編 第2111条〜第2121条（河川水辺環境調査の各条の第2項 業務内容・第2121条 成果品）"),
+    ENV: Mode(ENV, ENV_FILES, ENV_OUT_NAME, "調査種別", "調査種別の業務内容（環境影響評価・河川水辺環境調査）",
+              "環境影響評価：道路編 第6101条〜第6110条・河川編 第2102条〜第2110条、河川水辺環境調査：河川編 第2111条〜第2121条"
+              "（各条の第2項 業務内容・成果品）"),
 }
 
 
@@ -96,6 +107,8 @@ class Kind:
     conditional: dict[str, str] = field(default_factory=dict)   # 項目 → 行う条件
     checks: list[Check] = field(default_factory=list)            # 条文が求めること（河川水辺環境調査）
     excludes: list[str] = field(default_factory=list)            # この言葉を含む項目名はこの種別と見ない（動植物調査 ≠ 植物調査）
+    source: str = ""   # 出典
+    series: str = ""   # 区分（環境影響評価・河川水辺環境調査）。同じ区分が両編にあるときは業務台帳から編を選ぶ
 
 
 @dataclass
@@ -148,7 +161,7 @@ def load(path: Path | None = None, mode: str = DESIGN) -> tuple[str, list[Kind]]
     except (OSError, yaml.YAMLError) as e:
         raise RoadworkError(f"{Path(path).name} を読み込めません: {e}") from None
     kinds = []
-    part = str(raw.get("編") or "")
+    part, series = str(raw.get("編") or ""), str(raw.get("区分") or "")
     for k in raw.get("種別") or []:
         lst = lambda key: [str(x) for x in k.get(key) or []]  # noqa: E731
         kinds.append(Kind(str(k["名称"]), lst("別名"), str(k.get("条") or ""), str(k.get("ページ") or ""),
@@ -156,7 +169,7 @@ def load(path: Path | None = None, mode: str = DESIGN) -> tuple[str, list[Kind]]
                           conditional={str(a): str(b or "") for a, b in (k.get("条件つき") or {}).items()},
                           checks=[Check(str(c["項目"]), [[str(w) for w in g] for g in c.get("言葉") or []], str(c.get("条件") or ""))
                                   for c in k.get("確かめること") or []],
-                          excludes=lst("見ない名前")))
+                          excludes=lst("見ない名前"), series=series, source=str(raw.get("出典") or "")))
     return str(raw.get("出典") or ""), kinds
 
 
@@ -224,6 +237,7 @@ _RECORDS = {
     "計画準備": ("drafts/業務計画書*.md", "output/業務計画書*.docx"),
     "現地調査": ("env/observations.csv", "drafts/現地作業.csv"),
     "現地調査計画策定": ("drafts/調査計画.csv",),
+    "調査": ("env/observations.csv", "drafts/調査計画.csv", "drafts/現地作業.csv"),
     "現地踏査": ("drafts/*踏査*.md", "output/*踏査*.docx", "drafts/現地作業.csv"),
     "数量計算": ("quantities/*.yaml", "output/数量計算書*.xlsx"),
     "照査": ("review/*.xlsx", "output/照査報告書*.docx"),
@@ -242,11 +256,35 @@ _SYNONYMS = {
     "室内分析": [["室内分析"], ["同定"]],
     "調査成果のとりまとめ": [["調査成果"], ["調査結果"]],
     "データの入力": [["入出力システム"], ["データ入力"], ["データの入力"]],
+    # 環境影響評価（道路編 第6102条〜第6109条・河川編 第2103条〜第2110条）
+    "対象事業内容(事業特性)の把握": [["事業特性"]],
+    "事業特性の把握": [["事業特性"]],
+    "対象事業実施区域及びその周囲の自然的社会的状況(地域特性)の把握": [["地域特性"]],
+    "地域特性の把握": [["地域特性"]],
+    "計画段階配慮事項の選定": [["計画段階配慮事項"]],
+    "調査、予測及び評価の手法の選定": [["予測及び評価の手法"], ["手法の選定"], ["手法を選定"]],
+    "配慮書(案)の作成": [["配慮書"]],
+    "位置等に関する複数案の設定": [["複数案"]],
+    "環境影響評価の項目の選定": [["評価の項目"], ["項目の選定"], ["選定項目"]],
+    "環境影響評価の選定": [["評価の項目"], ["項目の選定"], ["選定項目"]],
+    "方法書(案)の作成": [["方法書"]],
+    "環境影響を受ける範囲であると認められる地域の設定": [["環境影響を受ける範囲"], ["関係地域"]],
+    "調査": [["調査計画"], ["調査の計画"], ["調査結果"], ["調査の結果"]],
+    "調査結果の解析": [["調査結果", "解析"], ["現状を解析"], ["現状の解析"]],
+    "予測": [["予測地域"], ["予測地点"], ["予測の手法"], ["予測結果"], ["予測の結果"]],
+    "環境保全措置の検討": [["環境保全措置"]],
+    "事後調査の検討": [["事後調査"]],
+    "評価": [["評価の結果"], ["評価結果"]],
+    "準備書(案)の作成": [["準備書"]],
+    "要約書(案)の作成": [["要約書"]],
+    "評価書(案)の作成": [["評価書"]],
+    "評価書の補正等": [["評価書", "補正"]],
+    "要約書の修正等": [["要約書", "修正"]],
 }
 
 
 def _find(item: str, texts: list[tuple[str, str]], groups: list[list[str]] | None = None) -> list[str]:
-    groups = groups or _SYNONYMS.get(item) or words(item)
+    groups = groups or _SYNONYMS.get(_norm(item)) or words(item)
     return [n for n, t in texts if any(all(w in t for w in g) for g in groups)]
 
 
@@ -292,11 +330,24 @@ def _works(led) -> list[str]:
     return [w for w in (str(x.get("項目") or "").strip() for x in led.get("業務内容") or [] if isinstance(x, dict)) if w]
 
 
+def eia_part(led) -> str:
+    """環境影響評価を見る編：業務名・業務内容に河川・堰・放水路・湖沼などの言葉があれば河川編、なければ道路編。"""
+    text = _norm(str(led.get("業務名") or "") + "、".join(_works(led)))
+    return "河川編" if _RIVER_WORDS.search(text) else "道路編"
+
+
+def pick(kinds: list[Kind], led) -> list[Kind]:
+    """同じ区分が両編にある種別（環境影響評価）は、業務台帳から選んだ編のものだけを残す。"""
+    part = eia_part(led)
+    return [k for k in kinds if k.series != EIA or k.part == part]
+
+
 def build(project: Path, led, kinds: list[Kind]) -> tuple[list[Row], list[tuple[str, Kind, str]], list[str]]:
-    matched, rest = match(_works(led), kinds)
+    matched, rest = match(_works(led), pick(kinds, led))
     texts, summary = _texts(project), _texts(project, summary_only=True)
     names = loan_names(project, led)
-    basis = [("業務台帳の適用基準", _norm("、".join(str(x) for x in led.get("適用基準") or [])))]
+    basis = [("業務台帳の適用基準", _norm("、".join(str(x) for x in led.get("適用基準") or []))),
+             ("業務台帳の成果品", _norm("、".join(str(x.get("名称") if isinstance(x, dict) else x) for x in led.get("成果品") or [])))]
     with_plan = _texts(project, plan=True) + basis
     rows = []
     for work, k, _ in matched:
@@ -332,13 +383,14 @@ def run(project_dir: str | Path, draft: bool = True) -> Result:
     mode = mode_of(led)
     if mode is None:
         raise RoadworkError("業務内容の確認は、設計業務（道路編 第6403条〜第6432条・第6803条〜第6810条、河川編 第2303条〜第2322条）と"
-                            "環境調査（河川編 第2111条〜第2121条 河川水辺環境調査）のものです")
+                            "環境調査（道路編 第6101条〜・河川編 第2102条〜 環境影響評価、河川編 第2111条〜第2121条 河川水辺環境調査）のものです")
     source, kinds = load(mode=mode.kind)
     rows, matched, rest = build(project, led, kinds)
     notes = []
     if mode.kind == ENV:
-        notes += _env_notes(rows, matched, rest)
-        notes.append(f"言葉の有無だけを見る目安です。調査の時期・地点・手法と内容は特記仕様書による。内容は照査で確かめる（{source}）")
+        notes += _env_notes(rows, matched, rest, led)
+        used = "；".join(dict.fromkeys(k.source for _, k, _ in matched if k.source)) or source
+        notes.append(f"言葉の有無だけを見る目安です。調査の時期・地点・手法と内容は特記仕様書による。内容は照査で確かめる（{used}）")
         res = Result(project / "output" / mode.out, matched, rows, rest, notes, mode)
         write_excel(res, led, res.path, draft)
         return res
@@ -389,15 +441,24 @@ def run(project_dir: str | Path, draft: bool = True) -> Result:
     return res
 
 
-def _env_notes(rows: list[Row], matched, rest: list[str]) -> list[str]:
+def _env_notes(rows: list[Row], matched, rest: list[str], led) -> list[str]:
     notes = []
     if not matched:
-        notes.append("業務台帳の業務内容に、河川水辺環境調査の調査種別（魚類調査・底生動物調査・植物調査・鳥類調査・"
-                     "両生類・爬虫類・哺乳類調査・陸上昆虫類等調査・河川環境基図作成調査など）が見当たりません。"
-                     "河川水辺の国勢調査以外の環境調査は対象外です（特記仕様書の業務内容に従う）")
+        notes.append("業務台帳の業務内容に、環境影響評価の調査種別（計画段階配慮書（案）の作成・方法書（案）の作成・環境影響評価の調査・"
+                     "予測及び評価並びに環境保全措置の検討・準備書（案）の作成・評価書（案）の作成など）や、河川水辺環境調査の調査種別"
+                     "（魚類調査・底生動物調査・植物調査・鳥類調査・両生類・爬虫類・哺乳類調査・陸上昆虫類等調査・河川環境基図作成調査など）が"
+                     "見当たりません。それ以外の環境調査は対象外です（特記仕様書の業務内容に従う）")
         return notes
-    notes.append("河川水辺の国勢調査（河川編 第2111条）の調査種別として見ています。河川以外の動植物調査のときは、特記仕様書の業務内容に従い、"
-                 "この一覧は使わないと技術者が判断してください")
+    series = {k.series for _, k, _ in matched}
+    if EIA in series:
+        part = eia_part(led)
+        why = "業務名・業務内容に河川・堰・放水路・湖沼などの言葉がある" if part == "河川編" else "業務名・業務内容に河川・堰・放水路・湖沼などの言葉がない"
+        other = "道路編 第6101条〜（道路事業）" if part == "河川編" else "河川編 第2102条〜（堰・湖沼水位調節施設・放水路事業）"
+        notes.append(f"環境影響評価は{part}の条として見ました（{why}ため）。業務内容は両編で同じで、技術指針省令が違います。"
+                     f"{other}の事業のときは技術者が判断してください")
+    if RIVERSIDE in series:
+        notes.append("河川水辺の国勢調査（河川編 第2111条）の調査種別として見ています。河川以外の動植物調査のときは、特記仕様書の業務内容に従い、"
+                     "この一覧は使わないと技術者が判断してください")
     for work, k, alias in matched:
         if alias:
             notes.append(f"業務内容「{work}」を「{k.name}」（{k.part} {k.article}）として見ました（{alias}）。違うときは技術者が判断してください")
@@ -407,17 +468,26 @@ def _env_notes(rows: list[Row], matched, rest: list[str]) -> list[str]:
     if miss:
         notes.append(f"下書き・記録に名前が見当たらない業務内容が {len(miss)}件 あります："
                      + _few(list(dict.fromkeys(r.item for r in miss)), 8)
-                     + "。現地調査は確認記録（env/observations.csv）・現地作業の管理表、現地調査計画策定は調査計画（drafts/調査計画.csv）、"
-                       "計画準備は業務計画書でも確かめています")
+                     + "。現地調査・調査は確認記録（env/observations.csv）・調査計画・現地作業の管理表、現地調査計画策定は調査計画"
+                       "（drafts/調査計画.csv）、計画準備は業務計画書でも確かめています")
     cmiss = [r for r in rows if r.state == MISSING and r.group == CHECK]
     if cmiss:
-        notes.append(f"条文が求めることで、下書き（業務計画書を含む）・業務台帳の適用基準に言葉が見当たらないものが {len(cmiss)}件 あります："
+        notes.append(f"条文が求めることで、下書き（業務計画書を含む）・業務台帳の適用基準・成果品に言葉が見当たらないものが {len(cmiss)}件 あります："
                      + _few(list(dict.fromkeys(r.item for r in cmiss)), 4)
-                     + "。学識経験者の助言・監督職員の承諾は、打合せ記録簿・業務計画書・報告書に記録する")
+                     + "。助言・承諾は打合せ記録簿・業務計画書・報告書に記録する")
     opt = [r for r in rows if r.state == OPTIONAL]
     if opt:
-        notes.append("標本の提出は設計図書の指示があるとき（第2121条第2項）。指示の有無を特記仕様書で確かめる")
-    notes.append("成果品は報告書（第1210条 調査業務の成果に準ずる）。「調査業務の成果を確かめる」もあわせて使う。重要種の確認位置は取扱注意")
+        notes.append(f"条件つきの項目で、下書き・記録に見当たらないものが {len(opt)}件 あります："
+                     + _few(list(dict.fromkeys(r.item for r in opt)), 6)
+                     + "。行うかどうかを特記仕様書・設計図書で確かめ、行わないときは技術者が対象外と判断する")
+        if any("標本" in r.item for r in opt):
+            notes.append("標本の提出は設計図書の指示があるとき（第2121条第2項）。指示の有無を特記仕様書で確かめる")
+    if EIA in series:
+        table = "表2.1.1（河川編 第2121条第1項）" if eia_part(led) == "河川編" else "表6.1.1（道路編 第6110条）"
+        notes.append(f"環境影響評価の成果品は{table}：環境影響評価報告書一式・方法書（案）・準備書（案）・評価書（案）"
+                     "（準備書・評価書は要約書（案）を含む）。提出部数は特記仕様書による")
+    if RIVERSIDE in series:
+        notes.append("河川水辺環境調査の成果品は報告書（第2121条第2項）。「調査業務の成果を確かめる」もあわせて使う。重要種の確認位置は取扱注意")
     return notes
 
 

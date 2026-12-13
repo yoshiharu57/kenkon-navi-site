@@ -469,13 +469,13 @@ def steps(project: Path, led) -> list[Step]:
             s.append(st)
         r_miss = roadwork.missing_count(p, led) if led.get("業務区分") == roadwork.ENV else None
         if r_miss is not None:
-            label = "調査種別の業務内容（河川水辺環境調査）"
+            label = "調査種別の業務内容（環境影響評価・河川水辺環境調査）"
             st = _made(_files(out, roadwork.ENV_OUT_NAME), [p / "ledger.json"] + _files(p / "drafts", "*.md") + _files(p / "drafts", "調査計画.csv")
                        + _files(p / "env", "observations.csv"), label, "roadwork")
             if st.status == DONE and r_miss:
                 st.status, st.detail = CHECK, f"下書き・記録に見当たらない業務内容・条文が求めること {r_miss}件（言葉の有無だけを見る目安）"
             elif st.status == TODO:
-                st.detail = "調査種別ごとの業務内容（河川編 第2112条〜第2120条）と条文が求めることを一覧にする"
+                st.detail = "調査種別ごとの業務内容（道路編 第6102条〜・河川編 第2103条〜第2120条）と条文が求めることを一覧にする"
             s.append(st)
 
     ic = p / "drafts" / incidents.LIST_NAME

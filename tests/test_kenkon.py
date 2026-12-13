@@ -2989,7 +2989,7 @@ def test_river_env_survey(sample):
     assert "roadwork" in arts[1204].commands
     _, kinds = roadwork.load(mode=roadwork.ENV)
     by = {k.name: k for k in kinds}
-    assert len(kinds) == 9 and by["魚類調査"].article == "第2112条" and by["魚類調査"].part == "河川編"
+    assert len([k for k in kinds if k.series == roadwork.RIVERSIDE]) == 9 and by["魚類調査"].article == "第2112条" and by["魚類調査"].part == "河川編"
     assert "室内分析" in by["底生動物調査"].works and "室内分析" not in by["鳥類調査"].works
     assert not any(k.loans or k.summary for k in kinds)
     m, rest = roadwork.match(["魚介類調査", "両生類・爬虫類・哺乳類調査", "動植物調査"], kinds)
@@ -3025,6 +3025,49 @@ def test_river_env_survey(sample):
     assert step().status == progress.CHECK
     assert roadwork.missing_count(p, ledger.load(p)) == len(res.missing)
     assert any(r.action == "roadwork" for r in completion.run(p).rows)
+
+
+def test_environmental_impact_assessment(sample):
+    """環境影響評価（道路編 第6101条〜第6110条・河川編 第2102条〜第2110条）：業務内容・技術指針省令・成果品（表6.1.1・表2.1.1）。"""
+    from kenkon import roadwork
+    _, kinds = roadwork.load(mode=roadwork.ENV)
+    eia = [k for k in kinds if k.series == roadwork.EIA]
+    assert len(eia) == 16 and {k.part for k in eia} == {"道路編", "河川編"}
+    road = {k.name: k for k in eia if k.part == "道路編"}
+    river = {k.name: k for k in eia if k.part == "河川編"}
+    assert road["方法書（案）の作成"].article == "第6103条" and road["方法書（案）の作成"].page == "3-6-2"
+    assert river["評価書の補正等"].article == "第2110条" and river["準備書（案）の作成"].page == "3-2-6"
+    assert "環境影響評価の選定" in river["方法書（案）の作成"].works   # 原本の表記（道路編は「項目の選定」）
+    assert "事後調査の検討" in road["予測及び評価並びに環境保全措置の検討"].conditional
+    led = {"業務名": "県道サンプル線環境影響評価", "業務内容": [{"項目": x} for x in
+           ["方法書（案）作成", "調査、予測及び評価の手法の選定", "予測及び評価", "準備書作成", "評価書の補正", "環境影響評価調査", "動植物調査"]]}
+    m, rest = roadwork.match(roadwork._works(led), roadwork.pick(kinds, led))
+    assert [k.name for _, k, _ in m] == ["方法書（案）の作成", "環境影響評価の項目並びに調査、予測及び評価の手法の選定",
+                                         "予測及び評価並びに環境保全措置の検討", "準備書（案）の作成", "評価書の補正等", "環境影響評価の調査"]
+    assert {k.part for _, k, _ in m} == {"道路編"} and rest == ["動植物調査"]
+    assert roadwork.eia_part({"業務名": "サンプル川放水路環境影響評価", "業務内容": []}) == "河川編"
+    p = sample("env")
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    data["業務名"] = "サンプル川堰環境影響評価"
+    data["業務内容"] = [{"項目": "方法書（案）の作成", "数量": 1, "単位": "式", "備考": ""},
+                    {"項目": "準備書（案）の作成", "数量": 1, "単位": "式", "備考": ""}]
+    data["成果品"] = ["方法書（案）", "準備書（案）・要約書（案）"]
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    (p / "drafts").mkdir(exist_ok=True)
+    (p / "drafts" / "報告書_第3章.md").write_text("# 第3章\n事業特性と地域特性を整理し、環境影響評価の項目の選定を行った。概要版を作成した。\n",
+                                                encoding="utf-8")
+    res = roadwork.run(p)
+    assert {k.part for _, k, _ in res.kinds} == {"河川編"}
+    rows = {(r.kind.name, r.group, r.item): r for r in res.rows}
+    assert rows[("方法書（案）の作成", roadwork.WORK, "対象事業内容（事業特性）の把握")].state == roadwork.FOUND
+    assert rows[("方法書（案）の作成", roadwork.WORK, "環境影響評価の選定")].state == roadwork.FOUND
+    assert rows[("方法書（案）の作成", roadwork.WORK, "環境影響を受ける範囲であると認められる地域の設定")].state == roadwork.MISSING
+    checks = {(k, i): r for (k, g, i), r in rows.items() if g == roadwork.CHECK}
+    assert checks[("準備書（案）の作成", "成果品：準備書（案）（要約書（案）を含む。表2.1.1 ※2）")].state == roadwork.FOUND   # 業務台帳の成果品
+    assert checks[("方法書（案）の作成", "方法書（案）を要約した概要版を作成する")].state == roadwork.FOUND
+    assert any("堰・湖沼水位調節施設・放水路" in i and r.state == roadwork.MISSING for (k, i), r in checks.items())
+    assert any("河川編の条として見ました" in n for n in res.notes) and any("表2.1.1" in n for n in res.notes)
+    assert not any("河川水辺の国勢調査" in n for n in res.notes)
 
 
 def test_deliverables(sample):
