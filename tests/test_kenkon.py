@@ -2271,3 +2271,52 @@ def test_bridgestatus(sample):
     assert rows["全橋の点検・区分の確定・様式の作成"].state == completion.ACTION
     ws = load_workbook(res.path)["橋ごとの進み具合"]
     assert ws["B5"].value == "サンプル橋" and ws["I5"].value == "III" and ws["A2"].value.startswith("【下書き】")
+
+
+def test_conditions(sample):
+    from kenkon import completion, conditions
+    p = sample("design")
+    step = lambda: next(x for x in progress.steps(p, ledger.load(p)) if x.label.startswith("設計条件の承諾"))  # noqa: E731
+    assert step().status == progress.TODO
+    res = conditions.run(p, today=date(2026, 8, 1))
+    assert res.created and not res.items and not res.rough
+    assert res.notes[0].startswith("設計条件がまだありません")
+    assert any(n.startswith("リサイクル計画書（") for n in res.notes)
+    assert not any(n.startswith("生産性向上の提案") for n in res.notes)   # 詳細設計なので対象外
+    C = conditions.Condition
+    conditions.write_list(p / "drafts" / conditions.LIST_NAME, [
+        C(conditions.CONDITION, "設計速度", "40km/h", "特記仕様書 p.2", conditions.SHOWN, "2026-07-10", "2026-07-15", "第1回打合せ記録簿"),
+        C(conditions.CONDITION, "計画交通量", "800台/日", "", conditions.NOT_SHOWN),
+        C(conditions.CONDITION, "擁壁の背面土", "砂質土", "地質調査報告書 p.12", ""),
+        C(conditions.METHOD, "擁壁の安定計算", "FEM", "", "", "2026/7/20"),
+        C(conditions.PROGRAM, "擁壁の計算", "市販ソフト", "", "", "", "", conditions.NOT_NEEDED),
+        C(conditions.NEWTECH, "残存型枠", "", "NETIS 登録技術"),
+        C("工法", "その他の項目"),
+    ])
+    (p / "drafts" / "リサイクル計画書.md").write_text("# リサイクル計画書\n", encoding="utf-8")
+    res = conditions.run(p, today=date(2026, 8, 1))
+    by = {x.item: x for x in res.items}
+    assert by["設計速度"].state() == "承諾済み" and by["擁壁の安定計算"].state() == "申請中"
+    assert by["擁壁の計算"].state() == "協議不要（技術者の判断）" and not by["擁壁の計算"].open
+    assert len(res.open_items) == 5
+    n = res.notes
+    assert any("計画交通量」: 図書等に示されていない設計条件です" in x for x in n)
+    assert any("計画交通量」: 根拠" in x for x in n)
+    assert any("擁壁の背面土」: 「図書等に」は" in x for x in n)
+    assert any("擁壁の安定計算」: 理由" in x for x in n)
+    assert any("残存型枠」: 監督職員と協議して" in x and "第12項）" in x for x in n)
+    assert any("区分は 設計条件／" in x for x in n)
+    assert not any(x.startswith("リサイクル計画書（") for x in n)
+    assert any(x.startswith("新技術・新工法の活用の検討") for x in n)   # 下書きに NETIS／新技術の言葉がない
+    st = step()
+    assert st.status == progress.CHECK and "5件" in st.detail
+    rows = {r.name: r for r in completion.run(p).rows}
+    assert rows["設計条件の承諾"].state == completion.ENGINEER
+    assert rows["リサイクル計画書"].state == completion.READY
+    wb = load_workbook(res.path)
+    ws = wb["設計条件の一覧"]
+    assert ws["A2"].value.startswith("【下書き】") and ws["H5"].value == "令和8年7月15日"
+    assert wb["あわせて作るもの"]["D6"].value == "対象外"
+    # 概略設計・予備設計の業務では生産性向上の提案が要る
+    led = ledger.load(p)
+    assert conditions.is_rough({"業務名": "○○線道路予備設計業務委託"}) and not conditions.is_rough(led.data)

@@ -35,7 +35,7 @@
 <section class="card">
   <h2>② 計算・様式・チェック</h2>
   {% set all3 = ['設計','橋梁点検','環境調査'] %}
-  {% set final_plain = ('schedule', 'quantity', 'photos', 'meetings', 'loans', 'changes', 'extension', 'sitework', 'submittals', 'completion', 'repairs', 'subcontract', 'liaison', 'incidents', 'privacy', 'basis', 'planchange', 'envplan', 'inquiries', 'thirdparty', 'sensitive', 'bridgestatus') %}
+  {% set final_plain = ('schedule', 'quantity', 'photos', 'meetings', 'loans', 'changes', 'extension', 'sitework', 'submittals', 'completion', 'repairs', 'subcontract', 'liaison', 'incidents', 'privacy', 'basis', 'planchange', 'envplan', 'inquiries', 'thirdparty', 'sensitive', 'bridgestatus', 'conditions') %}
   {% for group, acts in [
       ('書類をつくる', [
         ('extract', '発注者資料（PDF）から文字を取り出す', all3),
@@ -53,6 +53,7 @@
       ('業務の管理（期限・打合せ・報告・現地作業・資料）', [
         ('submittals', '提出書類の管理簿を作る（期限と提出日）', all3),
         ('basis', '使用する技術基準の一覧を作る（監督職員の承諾。第1201条）', all3),
+        ('conditions', '設計条件の一覧を作る（監督職員の承諾。第1209条）', ['設計']),
         ('meetings', '打合せの協議・指示事項の処理一覧を作る（Excel）', all3),
         ('inquiries', '質疑応答の記録を作る（質問・問合せと回答までの日数）', all3),
         ('monthly', '履行状況報告書を作る（Excel、月ごと）', all3),

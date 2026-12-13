@@ -1,0 +1,331 @@
+"""設計条件の一覧と承諾（python -m kenkon conditions、画面の「設計条件の一覧を作る」）。
+
+栃木県 業務委託共通仕様書（令和2年度版）第1209条（設計業務の条件。原本 p.3-1-25〜26）：
+- 第1項：業務の着手にあたり、貸与資料・技術基準等・設計図書を基に設計条件を設定し、監督職員の承諾を得る。
+  これらの図書等に示されていない設計条件を設定する必要がある場合は、事前に監督職員の指示または承諾を受ける。
+- 第4項：設計図書・技術基準等に示された以外の解析方法等を用いる場合は、理論・公式等について理由を付して承諾を得る。
+- 第5項：特許工法等特殊な工法を使用する場合は、監督職員の承諾を得る。
+- 第9項：建設副産物の検討成果として、リサイクル計画書を作成する。
+- 第10項：電子計算機で設計計算を行う場合は、プログラムと使用機種について、必要に応じて事前に監督職員と協議する。
+- 第11項：概略設計又は予備設計では、最適案について後設計時に検討すべき生産性向上の提案を行う。
+- 第12項：比較案の検討や工法の選定では、NETIS 等を利用して新技術・新工法の活用を検討し、詳細設計では
+  監督職員と協議のうえ採用する工法等を決定する。
+
+設計条件などを1件1行で drafts/設計条件.csv に書き（画面の「編集」）、承諾の記録の抜けを知らせる。
+設計条件の値を決めるのは技術者。AI が資料から書き写すときは、根拠（資料名とページ）を書き、承諾日は書かない。
+"""
+
+from __future__ import annotations
+
+import csv
+import re
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+
+from .forms import wareki
+
+LIST_NAME = "設計条件.csv"     # drafts/ に置く
+OUT_NAME = "設計条件の一覧.xlsx"
+COLUMNS = ("区分", "項目", "設定値", "根拠", "図書等に", "承諾の申請日", "承諾日", "承諾の記録", "備考")
+BASIS = "栃木県 業務委託共通仕様書（令和2年度版）第1209条"
+CONDITION, METHOD, SPECIAL, PROGRAM, NEWTECH, OTHER = ("設計条件", "解析方法（基準外）", "特殊な工法（特許工法等）",
+                                                         "計算プログラム", "新技術・新工法", "その他")
+KINDS = {
+    CONDITION: "第1項：設計条件を設定し、監督職員の承諾を得る",
+    METHOD: "第4項：理論・公式等について理由を付して承諾を得る",
+    SPECIAL: "第5項：監督職員の承諾を得る",
+    PROGRAM: "第10項：プログラムと使用機種について、必要に応じて事前に協議する",
+    NEWTECH: "第12項：監督職員と協議のうえ採用する工法等を決定する",
+    OTHER: "",
+}
+SHOWN, NOT_SHOWN = "示されている", "示されていない"
+NOT_NEEDED = "不要"   # 計算プログラム・新技術で協議が要らないと技術者が判断したとき「承諾の記録」に書く
+ROUGH = re.compile(r"概略設計|予備設計")
+
+
+class ConditionsError(ValueError):
+    pass
+
+
+@dataclass
+class Condition:
+    kind: str
+    item: str = ""
+    value: str = ""
+    basis: str = ""
+    shown: str = ""
+    applied: str = ""
+    approved: str = ""
+    record: str = ""
+    note: str = ""
+
+    def row(self) -> list[str]:
+        return [self.kind, self.item, self.value, self.basis, self.shown, self.applied, self.approved, self.record, self.note]
+
+    @property
+    def open(self) -> bool:
+        if self.approved:
+            return False
+        return not (self.kind in (PROGRAM, NEWTECH) and self.record == NOT_NEEDED)
+
+    def state(self) -> str:
+        if self.approved:
+            return "承諾済み" if self.kind not in (PROGRAM, NEWTECH) else "協議済み"
+        if self.kind in (PROGRAM, NEWTECH) and self.record == NOT_NEEDED:
+            return "協議不要（技術者の判断）"
+        return "申請中" if self.applied else "承諾の記録なし"
+
+
+@dataclass
+class Deliverable:
+    name: str
+    basis: str
+    needed: bool
+    found: list[str]
+    note: str = ""
+
+
+@dataclass
+class Result:
+    path: Path
+    items: list[Condition]
+    created: bool
+    rough: bool
+    deliverables: list[Deliverable] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    today: date = field(default_factory=date.today)
+
+    @property
+    def open_items(self) -> list[Condition]:
+        return [x for x in self.items if x.open]
+
+
+def _day(text: str) -> date | None:
+    t = (text or "").strip().replace("/", "-")
+    try:
+        y, m, d = (int(x) for x in t.split("-"))
+        return date(y, m, d)
+    except ValueError:
+        return None
+
+
+def read_list(path: Path) -> list[Condition]:
+    raw = path.read_bytes()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:  # Excel で「CSV」保存したもの（Shift_JIS）
+        text = raw.decode("cp932")
+    out = []
+    for r in csv.DictReader(text.splitlines()):
+        r = {(k or "").strip(): (v or "").strip() for k, v in r.items() if k}
+        if r.get("項目") or r.get("設定値"):
+            out.append(Condition(*(r.get(c, "") for c in COLUMNS)))
+    return out
+
+
+def write_list(path: Path, items: list[Condition]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8-sig", newline="") as f:  # Excel で開けるよう BOM つき
+        w = csv.writer(f)
+        w.writerow(COLUMNS)
+        for x in items:
+            w.writerow(x.row())
+
+
+def is_rough(led) -> bool:
+    """概略設計・予備設計の業務か（業務名・業務内容の言葉で見る目安）。"""
+    words = [str(led.get("業務名") or "")] + [str(x.get("項目") or "") for x in (led.get("業務内容") or []) if isinstance(x, dict)]
+    return any(ROUGH.search(w) for w in words)
+
+
+def check(items: list[Condition]) -> list[str]:
+    notes = []
+    for x in items:
+        where = f"{x.kind or '（区分なし）'}「{x.item or x.value[:16]}」"
+        if x.kind not in KINDS:
+            notes.append(f"{where}: 区分は {'／'.join(KINDS)} のいずれかにしてください（{x.kind}）")
+            continue
+        if not x.item:
+            notes.append(f"{where}: 項目が空欄です")
+        applied, approved = _day(x.applied), _day(x.approved)
+        for label, text, d in (("承諾の申請日", x.applied, applied), ("承諾日", x.approved, approved)):
+            if text and d is None:
+                notes.append(f"{where}: {label}は YYYY-MM-DD で書いてください（{text}）")
+        if applied and approved and approved < applied:
+            notes.append(f"{where}: 承諾日が申請日より前です")
+        if x.approved and not x.record:
+            notes.append(f"{where}: 承諾の記録（打合せ記録簿の回、承諾書など）が空欄です")
+        if not x.basis:
+            what = "理由（使用する理論・公式と、基準に示された方法によらない理由）" if x.kind == METHOD else \
+                "根拠（特記仕様書・貸与資料・技術基準の名前とページや条項）"
+            notes.append(f"{where}: {what}が空欄です")
+        if x.kind == CONDITION:
+            if x.shown not in (SHOWN, NOT_SHOWN):
+                notes.append(f"{where}: 「図書等に」は {SHOWN}／{NOT_SHOWN} のどちらかを書く（貸与資料・技術基準等・設計図書に示されているか）")
+            elif x.shown == NOT_SHOWN and x.open:
+                notes.append(f"{where}: 図書等に示されていない設計条件です。設定する前に監督職員の指示または承諾を受ける（{BASIS}第1項）")
+        if x.open and not (x.kind == CONDITION and x.shown == NOT_SHOWN):
+            need = {PROGRAM: "必要なら事前に協議し協議日を書く（協議が要らないと判断したら承諾の記録に「不要」）",
+                    NEWTECH: "監督職員と協議して採用する工法等を決め、協議日を書く（協議が要らないと判断したら承諾の記録に「不要」）"}
+            if x.kind in need:
+                notes.append(f"{where}: {need[x.kind]}（{BASIS}{KINDS[x.kind].split('：')[0]}）")
+            elif x.kind != OTHER:
+                notes.append(f"{where}: 承諾日がありません（{BASIS}{KINDS[x.kind]}）")
+    return notes
+
+
+def _texts(project: Path) -> list[tuple[str, str]]:
+    out = []
+    d = project / "drafts"
+    if d.is_dir():
+        for f in sorted(d.glob("*.md")):
+            try:
+                out.append((f"drafts/{f.name}", f.read_text(encoding="utf-8-sig", errors="replace")))
+            except OSError:
+                pass
+    return out
+
+
+def _named(project: Path, word: str) -> list[str]:
+    found = []
+    for d in ("drafts", "output", "delivery"):
+        base = project / d
+        if base.is_dir():
+            found += [f"{d}/{f.name}" for f in sorted(base.iterdir()) if f.is_file() and word in f.name and not f.name.startswith("~$")]
+    return found
+
+
+def deliverables(project: Path, led) -> list[Deliverable]:
+    """第1209条であわせて作るもの・検討すること（ファイル名と下書きの言葉で見る目安）。"""
+    rough = is_rough(led)
+    texts = _texts(project)
+    mention = lambda *words: [n for n, t in texts if any(w in t for w in words)]  # noqa: E731
+    out = [Deliverable("リサイクル計画書", "第9項", True, _named(project, "リサイクル"),
+                       "建設副産物の発生抑制・再利用の促進の検討成果として作る")]
+    out.append(Deliverable("生産性向上の提案", "第11項", rough, mention("生産性向上"),
+                           "最適案の1ケースについて、後設計時に検討すべき事項を引き継ぐ" if rough else "概略設計・予備設計のときに行う"))
+    out.append(Deliverable("新技術・新工法の活用の検討（NETIS 等）", "第12項", True, mention("NETIS", "新技術"),
+                           "比較案の検討" if rough else "工法等の選定（監督職員と協議のうえ決定）"))
+    return out
+
+
+_HEAD = PatternFill("solid", fgColor="14305A")
+_NG = PatternFill("solid", fgColor="FDE2E2")
+_OPEN = PatternFill("solid", fgColor="FFF4E0")
+_OK = PatternFill("solid", fgColor="E2F0D9")
+_THIN = Side(style="thin", color="999999")
+_BOX = Border(left=_THIN, right=_THIN, top=_THIN, bottom=_THIN)
+_F = Font(name="游ゴシック", size=10)
+
+
+def _w(text: str) -> str:
+    d = _day(text)
+    return wareki(d) if d else (text or "")
+
+
+def _heads(ws, row: int, heads) -> None:
+    for c, (h, w) in enumerate(heads, 1):
+        cell = ws.cell(row=row, column=c, value=h)
+        cell.font, cell.fill, cell.border = Font(name="游ゴシック", size=10, bold=True, color="FFFFFF"), _HEAD, _BOX
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        ws.column_dimensions[cell.column_letter].width = w
+    ws.row_dimensions[row].height = 30
+
+
+def _page(ws) -> None:
+    ws.print_title_rows = "4:4"
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.oddFooter.center.text = "&P / &N"
+
+
+def write_excel(res: Result, led, out: Path, draft: bool = True) -> Path:
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "設計条件の一覧"
+    ws["A1"] = f"{led.get('業務名') or ''}　設計条件の一覧と承諾"
+    ws["A1"].font = Font(name="游ゴシック", bold=True, size=14)
+    ws["A2"] = (("【下書き】" if draft else "") + f"業務番号 {led.get('業務番号') or ''}　{wareki(res.today)}現在　全{len(res.items)}件"
+                f"（承諾・協議の記録がない {len(res.open_items)}件）。業務の着手にあたり、貸与資料・技術基準等・設計図書を基に"
+                f"設計条件を設定し、監督職員の承諾を得る（{BASIS}第1項）。設計条件の値は技術者が決める")
+    ws["A2"].font = Font(name="游ゴシック", size=10, bold=draft, color="C00000" if draft else "000000")
+    ws.merge_cells("A2:L2")
+    ws["A2"].alignment = Alignment(wrap_text=True, vertical="top")
+    ws.row_dimensions[2].height = 30
+    _heads(ws, 4, [("No.", 5), ("区分", 16), ("項目", 20), ("設定値", 22), ("根拠・理由", 30), ("図書等に", 14),
+                   ("承諾の申請日", 15), ("承諾日・協議日", 15), ("承諾の記録", 18), ("状態", 14), ("根拠の条項", 26), ("備考", 16)])
+    for n, x in enumerate(res.items, 1):
+        st = x.state()
+        vals = [n, x.kind, x.item, x.value, x.basis, x.shown, _w(x.applied), _w(x.approved), x.record, st, KINDS.get(x.kind, ""), x.note]
+        for c, v in enumerate(vals, 1):
+            cell = ws.cell(row=4 + n, column=c, value=v)
+            cell.font, cell.border, cell.alignment = _F, _BOX, Alignment(wrap_text=True, vertical="top")
+        if x.open:
+            ws.cell(row=4 + n, column=10).fill = _NG if (x.shown == NOT_SHOWN or not x.applied) else _OPEN
+    ws.freeze_panes = "A5"
+    _page(ws)
+
+    ws2 = wb.create_sheet("あわせて作るもの")
+    ws2["A1"] = f"設計業務であわせて作るもの・検討すること（{BASIS}）"
+    ws2["A1"].font = Font(name="游ゴシック", bold=True, size=12)
+    ws2["A2"] = (f"この業務は{'概略設計・予備設計' if res.rough else '詳細設計など（概略設計・予備設計の言葉がない）'}として見た"
+                 "（業務名・業務内容の言葉による目安）。ファイル名と下書きの言葉で探すだけなので、内容は技術者が確かめる。")
+    ws2["A2"].font = _F
+    _heads(ws2, 4, [("No.", 5), ("内容", 30), ("条項", 8), ("この業務", 10), ("見つかったファイル", 44), ("説明", 44)])
+    for n, d in enumerate(res.deliverables, 1):
+        vals = [n, d.name, d.basis, "必要" if d.needed else "対象外", "\n".join(d.found) or ("（見つからない）" if d.needed else ""), d.note]
+        for c, v in enumerate(vals, 1):
+            cell = ws2.cell(row=4 + n, column=c, value=v)
+            cell.font, cell.border, cell.alignment = _F, _BOX, Alignment(wrap_text=True, vertical="top")
+        if d.needed:
+            ws2.cell(row=4 + n, column=5).fill = _OK if d.found else _OPEN
+    _page(ws2)
+
+    if res.notes:
+        ns = wb.create_sheet("確認事項")
+        ns["A1"] = "確認事項"
+        ns["A1"].font = Font(name="游ゴシック", bold=True, size=12)
+        ns.column_dimensions["A"].width = 120
+        for r, t in enumerate(res.notes, 2):
+            ns.cell(row=r, column=1, value=t).alignment = Alignment(wrap_text=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(str(out))
+    return out
+
+
+def open_count(project: Path) -> int | None:
+    """承諾・協議の記録がない件数。一覧がなければ None（進み具合・完了検査準備表で使う）。"""
+    path = Path(project) / "drafts" / LIST_NAME
+    if not path.exists():
+        return None
+    try:
+        return sum(1 for x in read_list(path) if x.open)
+    except (OSError, UnicodeDecodeError, csv.Error):
+        return None
+
+
+def run(project_dir: str | Path, draft: bool = True, today: date | None = None) -> Result:
+    from . import ledger
+    project = Path(project_dir)
+    led = ledger.load(project)
+    path = project / "drafts" / LIST_NAME
+    created = not path.exists()
+    if created:
+        write_list(path, [])
+    items = read_list(path)
+    res = Result(path, items, created, is_rough(led), deliverables(project, led), check(items), today or date.today())
+    if not items:
+        res.notes.insert(0, f"設計条件がまだありません。業務の着手にあたり設計条件を設定し、drafts/{LIST_NAME} に書く（{BASIS}第1項）")
+    for d in res.deliverables:
+        if d.needed and not d.found:
+            res.notes.append(f"{d.name}（{BASIS}{d.basis}）が見つかりません（{d.note}）。ファイル名・下書きに「"
+                             + ("リサイクル" if d.basis == "第9項" else "生産性向上" if d.basis == "第11項" else "NETIS／新技術")
+                             + "」の言葉がない。特記仕様書の定めとあわせて技術者が確かめる")
+    res.path = write_excel(res, led, project / "output" / OUT_NAME, draft)
+    return res

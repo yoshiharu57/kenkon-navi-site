@@ -21,7 +21,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
-from . import basis as basis_mod, bridgestatus, delivery, envplan, inquiries, thirdparty, sensitive, planchange, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
+from . import basis as basis_mod, bridgestatus, conditions, delivery, envplan, inquiries, thirdparty, sensitive, planchange, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
 from .forms import wareki
 from .monthly import month_end, wareki_month
 
@@ -132,6 +132,12 @@ def _goods(p: Path, led, notes: list[str]) -> list[Row]:
                         "結果を読めませんでした。電子納品_事前確認.xlsx を開いて確かめる" if ng is None
                         else (f"要修正 {ng}件" if ng else "要修正なし"), "edelivery"))
 
+    if led.get("業務区分") == "設計":
+        for d in conditions.deliverables(p, led):
+            if d.needed:
+                rows.append(Row(GOODS, d.name, f"第1209条{d.basis}", READY if d.found else ENGINEER,
+                                _few(d.found) if d.found else f"見つかりません（{d.note}）。特記仕様書の定めとあわせて確かめる", "conditions"))
+
     if led.get("業務区分") == "環境調査" and (p / "env" / "observations.csv").exists():
         try:
             sres = sensitive.scan(p)
@@ -241,6 +247,12 @@ def _manage(p: Path, led, today: date, notes: list[str]) -> list[Row]:
             rows.append(Row(MANAGE, "調査計画のとおりの実施", "特記仕様書", ACTION if left else READY,
                             f"実施の記録がない調査 {len(left)}件（" + "、".join(f"{x.group}・{x.season}" for x in left[:4]) + "）"
                             if left else f"計画 {len(ep.plans)}件すべて実施の記録あり", "envplan"))
+
+    if led.get("業務区分") == "設計":
+        c_open = conditions.open_count(p)
+        rows.append(Row(MANAGE, "設計条件の承諾", "第1209条", ACTION if c_open is None else (ENGINEER if c_open else READY),
+                        "設計条件の一覧がありません" if c_open is None
+                        else (f"承諾・協議の記録がない {c_open}件" if c_open else "すべて承諾・協議の記録あり"), "conditions"))
 
     if led.get("業務区分") == "橋梁点検":
         bs = bridgestatus.build(p, today)

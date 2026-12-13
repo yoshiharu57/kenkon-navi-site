@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import basis, bridgestatus, envplan, incidents, inquiries, thirdparty, sensitive, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
+from . import basis, bridgestatus, conditions, envplan, incidents, inquiries, thirdparty, sensitive, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
 PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
@@ -53,6 +53,7 @@ BUTTONS = {
     "inquiries": "質疑応答の記録を作る",
     "thirdparty": "第三者被害・応急措置の記録を作る",
     "bridgestatus": "橋ごとの点検の進み具合を作る",
+    "conditions": "設計条件の一覧を作る",
     "sensitive": "重要種の位置の確認",
     "loans": "貸与資料の管理簿を作る",
     "monthly": "履行状況報告書を作る",
@@ -223,6 +224,14 @@ def steps(project: Path, led) -> list[Step]:
         else:
             s.append(Step("設計業務成果概要書", CHECK if smd else TODO,
                           "下書きはあるが Word にしていません" if smd else "第1211条の成果の1つ（光AIの「設計業務成果概要書」で下書き）", "docx"))
+        c_open = conditions.open_count(p)
+        if c_open is None:
+            s.append(Step("設計条件の承諾（第1209条）", TODO, "設計条件の一覧がまだありません（着手にあたり設計条件を設定し、監督職員の承諾を得る）", "conditions"))
+        else:
+            st = _made(_files(out, conditions.OUT_NAME), _files(p / "drafts", conditions.LIST_NAME), "設計条件の承諾（第1209条）", "conditions")
+            if st.status == DONE and c_open:
+                st.status, st.detail = CHECK, f"承諾・協議の記録がない {c_open}件"
+            s.append(st)
         yamls = _files(p / "quantities", "*.yaml")
         if yamls:
             s.append(_made(_files(out, "数量計算書_*.xlsx") + _files(out, "数量集計表.xlsx"), yamls, "数量計算書・数量集計表", "quantity"))
