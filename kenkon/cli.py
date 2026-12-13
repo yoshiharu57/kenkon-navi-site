@@ -184,7 +184,7 @@ def cmd_articles(a):
 
 def cmd_roadwork(a):
     res = roadwork.run(_project(a.project), draft=not a.final)
-    print(f"道路設計の業務内容と貸与資料の確認を出力しました: {res.path}（設計種別 {len(res.kinds)}件、見当たらない項目 {len(res.missing)}件、"
+    print(f"道路設計の業務内容と貸与資料の確認を出力しました: {res.path}（設計種別 {len(res.kinds)}件、見当たらない項目 {len(res.missing)}件、条件つき {len(res.optional)}件、"
           f"受領の記録がない標準の貸与資料 {len(res.not_received)}件）" + ("" if a.final else "（下書き表示つき）"))
     for w in res.notes:
         print(f"  確認: {w}")
@@ -807,12 +807,12 @@ def main(argv=None):
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_results)
 
-    s = sub.add_parser("deliverables", help="設計業務の業務内容から道路編の成果品一覧表（第6433条 表6.4.1〜6.4.8）の図面・計算書と縮尺を一覧にし、成果品の構成・ファイル名と照らし合わせる")
+    s = sub.add_parser("deliverables", help="設計業務の業務内容から道路編の成果品一覧表（第6433条・第6811条 表6.4.1〜6.4.8・表6.8.1〜6.8.3）の図面・計算書と縮尺を一覧にし、成果品の構成・ファイル名と照らし合わせる")
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_deliverables)
 
-    s = sub.add_parser("roadwork", help="設計業務の業務内容から道路編の設計種別ごとの業務内容・設計概要書の項目・標準の貸与資料（第6403条〜第6432条）を一覧にし、下書き・記録・貸与資料管理簿と照らし合わせる")
+    s = sub.add_parser("roadwork", help="設計業務の業務内容から道路編の設計種別ごとの業務内容・設計概要書の項目・標準の貸与資料（第6403条〜第6432条・橋梁設計 第6803条〜第6810条）を一覧にし、下書き・記録・貸与資料管理簿と照らし合わせる")
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_roadwork)

@@ -1,8 +1,10 @@
 """道路設計の業務内容と標準の貸与資料の確認（python -m kenkon roadwork、画面の「道路設計の業務内容と貸与資料を確かめる」）。
 
-栃木県 設計業務等共通仕様書（令和2年度版）第6編 道路編 第4章 道路設計 第6403条〜第6432条：
-設計種別ごとに「２．業務内容」（設計計画・現地踏査・…・照査・報告書作成）、報告書作成で取りまとめる「設計概要書」の
-項目、「３．貸与資料」の標準を定めている（原本 p.3-6-24〜63）。
+栃木県 設計業務等共通仕様書（令和2年度版）第6編 道路編 第4章 道路設計 第6403条〜第6432条・第8章 橋梁設計 第6803条〜
+第6810条：設計種別ごとに「２．業務内容」（設計計画・現地踏査・…・照査・報告書作成）、報告書作成で取りまとめる
+「設計概要書」の項目、「３．貸与資料」の標準を定めている（原本 p.3-6-24〜63・p.3-6-167〜181）。
+景観検討・動的照査・仮橋設計・復元設計など、定めがあるとき・条件のときだけ行う項目は「条件つき」として、
+見当たらなくても抜けとは数えず、要否を確かめるよう示す。橋梁の補修設計は道路編にない（特記仕様書による）。
 
 - 写しは standards/design/道路設計_業務内容.yaml（社内の整理。原本を正とする）。
 - 業務台帳の業務内容の項目名から設計種別を探し（道路設計の成果品一覧表と同じ考え方。修正設計を予備設計より先に見る）、
@@ -31,7 +33,7 @@ FILE = ROOT / "standards" / "design" / "道路設計_業務内容.yaml"
 OUT_NAME = "道路設計の業務内容の確認.xlsx"
 
 WORK, SUMMARY, LOAN = "業務内容", "設計概要書", "貸与資料"
-FOUND, MISSING = "あり", "見当たらない"
+FOUND, MISSING, OPTIONAL = "あり", "見当たらない", "条件つき（要否を確かめる）"
 GOT, NOT_GOT = "受領の記録あり", "記録なし（要否を確かめる）"
 
 
@@ -49,6 +51,7 @@ class Kind:
     summary: list[str]
     loans: list[str]
     follows: str = ""
+    conditional: dict[str, str] = field(default_factory=dict)   # 項目 → 行う条件
 
 
 @dataclass
@@ -62,7 +65,7 @@ class Row:
 
     @property
     def open(self) -> bool:
-        return self.state in (MISSING, NOT_GOT)
+        return self.state in (MISSING, NOT_GOT, OPTIONAL)
 
 
 @dataclass
@@ -76,6 +79,10 @@ class Result:
     @property
     def missing(self) -> list[Row]:
         return [r for r in self.rows if r.state == MISSING]
+
+    @property
+    def optional(self) -> list[Row]:
+        return [r for r in self.rows if r.state == OPTIONAL]
 
     @property
     def not_received(self) -> list[Row]:
@@ -95,7 +102,8 @@ def load(path: Path = FILE) -> tuple[str, list[Kind]]:
     for k in raw.get("種別") or []:
         lst = lambda key: [str(x) for x in k.get(key) or []]  # noqa: E731
         kinds.append(Kind(str(k["名称"]), lst("別名"), str(k.get("条") or ""), str(k.get("ページ") or ""),
-                          lst("業務内容"), lst("設計概要書"), lst("貸与資料"), str(k.get("準ずる") or "")))
+                          lst("業務内容"), lst("設計概要書"), lst("貸与資料"), str(k.get("準ずる") or ""),
+                          {str(a): str(b or "") for a, b in (k.get("条件つき") or {}).items()}))
     return str(raw.get("出典") or ""), kinds
 
 
@@ -223,7 +231,12 @@ def build(project: Path, led, kinds: list[Kind]) -> tuple[list[Row], list[tuple[
     for work, k, _ in matched:
         for it in k.works:
             hits = ([] if it in _RECORD_ONLY else _find(it, texts)) + _glob(project, *_RECORDS.get(it, ()))
-            rows.append(Row(work, k, WORK, it, FOUND if hits else MISSING, _few(list(dict.fromkeys(hits)))))
+            if hits:
+                rows.append(Row(work, k, WORK, it, FOUND, _few(list(dict.fromkeys(hits)))))
+            elif it in k.conditional:
+                rows.append(Row(work, k, WORK, it, OPTIONAL, f"行う条件：{k.conditional[it]}"))
+            else:
+                rows.append(Row(work, k, WORK, it, MISSING))
         for it in k.summary:
             hits = _find(it, summary)
             rows.append(Row(work, k, SUMMARY, it, FOUND if hits else MISSING, _few(hits)))
@@ -238,18 +251,22 @@ def run(project_dir: str | Path, draft: bool = True) -> Result:
     project = Path(project_dir)
     led = ledger.load(project)
     if str(led.get("業務区分") or "") not in ("設計", ""):
-        raise RoadworkError("道路設計の業務内容は設計業務のものです（第6編 道路編 第6403条〜第6432条）")
+        raise RoadworkError("道路設計の業務内容は設計業務のものです（第6編 道路編 第6403条〜第6432条・第6803条〜第6810条）")
     source, kinds = load()
     rows, matched, rest = build(project, led, kinds)
     notes = []
     if not matched:
-        notes.append("業務台帳の業務内容に、道路編の設計種別（道路詳細設計・一般構造物詳細設計など）が見当たりません。"
+        notes.append("業務台帳の業務内容に、道路編の設計種別（道路詳細設計・一般構造物詳細設計・橋梁詳細設計など）が見当たりません。"
                      "道路編以外の設計は対象外です（特記仕様書の業務内容に従う）")
     for work, k, alias in matched:
         if alias:
             notes.append(f"業務内容「{work}」を「{k.name}」（{k.article}）として見ました（{alias}）。違うときは技術者が判断してください")
         if k.follows:
             notes.append(f"「{k.name}」（{k.article}）の業務内容は {k.follows} に準ずる")
+    repair = [w for w in rest if "補修設計" in _norm(w)]
+    if repair:
+        notes.append("橋梁などの補修設計（" + "、".join(repair) + "）は道路編の設計種別にありません。業務内容・貸与資料は特記仕様書による"
+                     "（補強設計は第6809条・第6810条）")
     if rest and matched:
         notes.append("設計種別として見ていない業務内容：" + "、".join(rest) + "（現地踏査など、種別の条がないもの）")
     miss = [r for r in rows if r.state == MISSING and r.group == WORK]
@@ -257,6 +274,12 @@ def run(project_dir: str | Path, draft: bool = True) -> Result:
         notes.append(f"下書き・記録に名前が見当たらない業務内容が {len(miss)}件 あります："
                      + _few(list(dict.fromkeys(r.item for r in miss)), 8)
                      + "。報告書の章に検討の過程を書くか、特記仕様書で業務内容に含まれないときは対象外と技術者が判断してください")
+    opt = [r for r in rows if r.state == OPTIONAL]
+    if opt:
+        notes.append(f"条件つきの業務内容で、下書き・記録に見当たらないものが {len(opt)}件 あります："
+                     + _few(list(dict.fromkeys(r.item for r in opt)), 6)
+                     + "。景観検討は特記仕様書又は数量総括表に定めのある場合、動的照査・仮橋設計などは設計図書に基づき、"
+                       "復元設計は既設橋梁の竣工図書がない場合に行う。行うときは報告書の章に書き、行わないときは技術者が対象外と判断する")
     smiss = [r for r in rows if r.state == MISSING and r.group == SUMMARY]
     if smiss:
         notes.append(f"設計概要書の項目で、報告書・設計業務成果概要書の下書きに言葉が見当たらないものが {len(smiss)}件 あります："
@@ -307,8 +330,8 @@ def write_excel(res: Result, led, out: Path, draft: bool = True) -> Path:
     ws["A1"] = f"{led.get('業務名') or ''}　道路設計の業務内容と貸与資料"
     ws["A1"].font = Font(name="游ゴシック", bold=True, size=14)
     ws["A2"] = ("【下書き】" if draft else "") + f"業務番号 {led.get('業務番号') or ''}　設計種別 {len(res.kinds)}件、" \
-        f"見当たらない項目 {len(res.missing)}件、受領の記録がない標準の貸与資料 {len(res.not_received)}件。" \
-        "栃木県 設計業務等共通仕様書 第6編 道路編 第6403条〜第6432条（各条の第2項 業務内容・第3項 貸与資料）。" \
+        f"見当たらない項目 {len(res.missing)}件、条件つき {len(res.optional)}件、受領の記録がない標準の貸与資料 {len(res.not_received)}件。" \
+        "栃木県 設計業務等共通仕様書 第6編 道路編 第6403条〜第6432条・第6803条〜第6810条（各条の第2項 業務内容・第3項 貸与資料）。" \
         "言葉の有無だけを見る目安で、業務内容・貸与資料は特記仕様書による"
     ws["A2"].font = Font(name="游ゴシック", size=10, bold=draft, color="C00000" if draft else "000000")
     ws.merge_cells("A2:H2")
@@ -326,7 +349,7 @@ def write_excel(res: Result, led, out: Path, draft: bool = True) -> Path:
         for c, v in enumerate(vals, 1):
             cell = ws.cell(row=4 + n, column=c, value=v)
             cell.font, cell.border, cell.alignment = _F, _BOX, Alignment(wrap_text=True, vertical="top")
-        ws.cell(row=4 + n, column=6).fill = _NG if r.state == MISSING else _ASK if r.state == NOT_GOT else _OK
+        ws.cell(row=4 + n, column=6).fill = _NG if r.state == MISSING else _ASK if r.state in (NOT_GOT, OPTIONAL) else _OK
     ws.freeze_panes = "A5"
     ws.print_title_rows = "4:4"
     ws.page_setup.paperSize = ws.PAPERSIZE_A4

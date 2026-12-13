@@ -2829,8 +2829,9 @@ def test_roadwork(sample):
     from kenkon import completion, roadwork
     _, kinds = roadwork.load()
     names = [k.name for k in kinds]
-    assert len(kinds) == 23 and "道路予備修正設計(B)" in names and "落石防護柵詳細設計" in names
-    assert all(k.article.startswith("第64") and k.page.startswith("3-6-") and k.works and k.loans for k in kinds)
+    assert len(kinds) == 29 and "道路予備修正設計(B)" in names and "落石防護柵詳細設計" in names and "橋梁拡幅詳細設計" in names
+    assert all(k.article.startswith(("第64", "第68")) and k.page.startswith("3-6-") and k.works and k.loans for k in kinds)
+    assert all(set(k.conditional) <= set(k.works) for k in kinds)
     assert all(k.works[0] == "設計計画" and k.works[-1] == "報告書作成" and "照査" in k.works for k in kinds)
     by = {k.name: k for k in kinds}
     assert "縦断設計" in by["道路予備設計(B)"].works and "縦断設計" not in by["道路予備修正設計(B)"].works  # 第6407条：縦断設計を除く
@@ -2899,12 +2900,49 @@ def test_roadwork(sample):
         roadwork.run(sample("env"))
 
 
+def test_bridge_design(sample):
+    """橋梁設計（道路編 第8章 第6803条〜第6811条）：業務内容・条件つきの項目・成果品一覧表（表6.8.1〜6.8.3）。"""
+    from kenkon import deliverables, roadwork
+    _, kinds = roadwork.load()
+    by = {k.name: k for k in kinds}
+    assert by["橋梁詳細設計"].article == "第6804条" and "動的照査" in by["橋梁詳細設計"].conditional
+    assert "既設橋の照査" in by["橋梁補強予備設計"].works and "復元設計" in by["橋梁補強予備設計"].conditional
+    m, rest = roadwork.match(["橋梁耐震補強詳細設計", "橋梁補強予備設計", "橋梁詳細設計", "橋梁補修設計"], kinds)
+    assert [k.name for _, k, _ in m] == ["橋梁補強詳細設計", "橋梁補強予備設計", "橋梁詳細設計"] and rest == ["橋梁補修設計"]
+    _, dkinds = deliverables.load()
+    d = {k.name: k for k in dkinds}
+    assert d["橋梁補強詳細設計"].table == "表6.8.3" and d["橋梁補強詳細設計"].page == "3-6-184"
+    assert any(x.name == "下部工構造詳細図" and "橋脚巻立" in x.note for x in d["橋梁補強詳細設計"].products)
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    data["業務内容"] = [{"項目": "橋梁詳細設計", "数量": 1, "単位": "橋", "備考": ""},
+                    {"項目": "橋梁補修設計", "数量": 1, "単位": "橋", "備考": ""}]
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    (p / "drafts" / "報告書_第3章_設計計算.md").write_text("# 第3章 設計計算\n\n動的照査は特記仕様書により実施した。\n", encoding="utf-8")
+    res = roadwork.run(p)
+    rows = {(r.group, r.item): r for r in res.rows}
+    assert rows[(roadwork.WORK, "動的照査")].state == roadwork.FOUND
+    assert rows[(roadwork.WORK, "景観検討")].state == roadwork.OPTIONAL and "数量総括表" in rows[(roadwork.WORK, "景観検討")].where
+    assert rows[(roadwork.WORK, "座標計算")].state == roadwork.MISSING   # 条件つきでない項目は抜けとして数える
+    assert all(r.item != "景観検討" for r in res.missing) and len(res.optional) == 4
+    assert roadwork.missing_count(p, ledger.load(p)) == len(res.missing)
+    assert any("補修設計" in n and "特記仕様書" in n for n in res.notes)
+    assert any("条件つき" in n and "竣工図書" in n for n in res.notes)
+    ws = load_workbook(res.path)["業務内容と貸与資料"]
+    assert "条件つき 4件" in ws["A2"].value
+    dres = deliverables.run(p)
+    assert [x.kind.name for x in dres.matches] == ["橋梁詳細設計"] and dres.unmatched == ["橋梁補修設計"]
+    assert any(r.product.name == "上部工構造詳細図" for r in dres.rows)
+    assert any("補修設計" in n and "表6.8.3" in n for n in dres.notes)
+
+
 def test_deliverables(sample):
     from kenkon import completion, deliverables
     _, kinds = deliverables.load()
     names = [k.name for k in kinds]
-    assert "道路詳細設計" in names and "一般構造物詳細設計" in names and len(kinds) == 17
-    assert all(k.table.startswith("表6.4.") and k.page.startswith("3-6-") and k.products for k in kinds)
+    assert "道路詳細設計" in names and "一般構造物詳細設計" in names and "橋梁補強詳細設計" in names and len(kinds) == 23
+    assert all(k.table.startswith(("表6.4.", "表6.8.")) and k.page.startswith("3-6-") and k.products for k in kinds)
     # 修正設計・別名・全角の括弧も同じ種別として見る。長い名前を先に見る
     m, rest = deliverables.match(["道路予備修正設計（Ｂ）", "歩道詳細設計", "函渠詳細設計 1基", "測量"], kinds)
     assert [x.kind.name for x in m] == ["道路予備設計(B)", "歩道詳細設計", "一般構造物詳細設計"] and rest == ["測量"]

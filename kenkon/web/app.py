@@ -733,7 +733,7 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
                 f"確認事項 {len(res.notes)}件）。名前だけを見る目安です。縮尺・記載内容は照査で確かめてください")
     if action == "roadwork":
         res = roadwork.run(p, draft=not final)
-        return (f"{res.path.name} を作成しました（設計種別 {len(res.kinds)}件、見当たらない項目 {len(res.missing)}件、"
+        return (f"{res.path.name} を作成しました（設計種別 {len(res.kinds)}件、見当たらない項目 {len(res.missing)}件、条件つき {len(res.optional)}件、"
                 f"受領の記録がない標準の貸与資料 {len(res.not_received)}件、確認事項 {len(res.notes)}件）。"
                 "言葉の有無だけを見る目安です。業務内容・貸与資料は特記仕様書によります")
     if action == "eco":
