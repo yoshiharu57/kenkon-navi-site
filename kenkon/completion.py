@@ -21,7 +21,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
-from . import delivery, liaison, loans, meeting_items, repairs, sitework, subcontract, submittals
+from . import delivery, incidents, liaison, loans, meeting_items, repairs, sitework, subcontract, submittals
 from .forms import wareki
 from .monthly import month_end, wareki_month
 
@@ -225,6 +225,16 @@ def _manage(p: Path, led, today: date, notes: list[str]) -> list[Row]:
     else:
         rows.append(Row(MANAGE, "貸与資料の返却等", "第1130条第6項", ACTION if n_open else READY,
                         f"返却・消去・破棄の記録がない {n_open}件（業務完了時に返却等）" if n_open else "すべて返却等の記録あり", "loans"))
+
+    evs = incidents.open_items(p)
+    if evs is not None:
+        must = [e for e in evs if e.kind != incidents.SUSPEND]
+        stop = [e for e in evs if e.kind == incidents.SUSPEND]
+        rows.append(Row(MANAGE, "事故・臨機の措置・一時中止", "第1124条・第1132条・第1133条",
+                        ACTION if must else (ENGINEER if stop else READY),
+                        "、".join(x for x in (f"報告・事故報告書の記録が足りない {len(must)}件" if must else "",
+                                              f"再開日のない一時中止 {len(stop)}件" if stop else "") if x)
+                        or "報告・事故報告書の記録あり", "incidents"))
 
     talks = liaison.open_items(p)
     if talks is not None:

@@ -1668,3 +1668,42 @@ def test_liaison(sample):
     assert step.status == progress.CHECK and "1件" in step.detail
     row = next(r for r in completion.run(p, today=date(2027, 2, 1)).rows if r.name.startswith("関係官公庁"))
     assert row.state == completion.ACTION and "架空警察署" in row.detail
+
+
+def test_incidents(sample):
+    import csv
+    from openpyxl import load_workbook
+    from kenkon import completion, incidents, progress
+    p = sample("design")
+    assert incidents.open_items(p) is None
+    res = incidents.run(p, today=date(2026, 10, 1))
+    assert res.created and not res.events
+    wb = load_workbook(res.path)
+    assert wb.sheetnames[:2] == ["事故・中止等の記録", "安全確認表"]
+    assert wb["安全確認表"].cell(row=5 + len(incidents.SAFETY) - 1, column=2).value == "第1132条第8項"
+    with (p / "drafts" / incidents.LIST_NAME).open("w", encoding="cp932", newline="") as f:  # Excel の CSV 保存
+        w = csv.writer(f)
+        w.writerow(incidents.COLUMNS)
+        w.writerow(["2026-07-15", "事故", "架空市一町", "測量中に転倒（軽傷）", "2026-07-15", "2026-07-17", "", "", ""])
+        w.writerow(["2026/8/20", "臨機の措置", "架空川", "増水のため機材を撤収", "", "", "", "", ""])
+        w.writerow(["2026-09-01", "一時中止", "架空市二町", "立ち入り許可が得られない", "2026-09-01", "", "", "2026-09-21", ""])
+        w.writerow(["2026-09-25", "一時中止", "架空市三町", "関連業務の遅れ", "2026-09-25", "", "現場はそのまま", "", ""])
+        w.writerow(["2026-09-28", "事故", "架空市一町", "車両の接触", "", "", "", "", ""])
+    today = date(2026, 10, 1)
+    res = incidents.run(p, today=today)
+    ev = res.events
+    assert [e.days_to_report for e in ev] == [0, None, 0, 0, None]
+    assert [e.stopped_days(today) for e in ev] == [None, None, 20, 6, None]
+    assert ev[1].day == date(2026, 8, 20)
+    n = "\n".join(res.notes)
+    assert "記録2（臨機の措置・令和8年8月20日）：臨機の措置をとったときは" in n
+    assert "記録3（一時中止・令和8年9月1日）：一時中止の間の屋外の現場の保全は" in n
+    assert "記録3（一時中止・令和8年9月1日）：一時中止 20日（再開済み）" in n
+    assert "記録4（一時中止・令和8年9月25日）：一時中止 6日（中止中）" in n
+    assert "記録5（事故・令和8年9月28日）：事故等が発生した場合は、直ちに" in n and "事故報告書を速やかに提出" in n
+    assert "記録1" not in n
+    assert [e.no for e in incidents.open_items(p)] == [2, 4, 5]
+    step = next(s for s in progress.steps(p, ledger.load(p)) if s.label.startswith("事故"))
+    assert step.status == progress.CHECK and "3件" in step.detail
+    row = next(r for r in completion.run(p, today=today).rows if r.name.startswith("事故"))
+    assert row.state == completion.ACTION and "2件" in row.detail and "一時中止 1件" in row.detail

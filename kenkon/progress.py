@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import liaison, loans, meeting_items, repairs, subcontract, report, sitework, submittals
+from . import incidents, liaison, loans, meeting_items, repairs, subcontract, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
 PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
@@ -60,6 +60,7 @@ BUTTONS = {
     "repairs": "修補の管理表を作る",
     "subcontract": "再委託の管理表を作る",
     "liaison": "関係者との協議記録を作る",
+    "incidents": "事故・一時中止等の記録を作る",
 }
 
 
@@ -250,6 +251,16 @@ def steps(project: Path, led) -> list[Step]:
                    + _files(out, "成果品_*.zip") + _files(out, "履行状況報告書_*.xlsx"),
                    "完了検査の準備（成果品と管理状況の記録）", "completion",
                    "業務の終わりに作る（第1117条・第1119条。検査の前に記録がそろっているか）"))
+
+    ic = p / "drafts" / incidents.LIST_NAME
+    if ic.exists():
+        st = _made(_files(out, incidents.OUT_NAME), [ic], "事故・臨機の措置・一時中止", "incidents")
+        left = incidents.open_items(p) or []
+        if st.status == DONE and left:
+            st.status, st.detail = CHECK, f"報告・事故報告書の記録が足りないもの、中止中のもの {len(left)}件"
+        s.append(st)
+    else:
+        s.append(Step("事故・臨機の措置・一時中止", NA, "起きたときに記録する（第1124条・第1132条・第1133条）", "incidents"))
 
     li = p / "drafts" / liaison.LIST_NAME
     if li.exists():
