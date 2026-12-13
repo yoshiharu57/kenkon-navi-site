@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, agenda, bridge, changes, check, completion, incidents, liaison, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, agenda, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -648,6 +648,10 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         return (f"{made}{res.path.name} を作成しました（資料 {len(res.records)}件、返却等・承諾の記録が足りないもの {len(res.open)}件、"
                 f"周知していない従事者 {len(res.untold)}人、確認事項 {len(res.notes)}件）" + ("" if final else "（下書き表示つき）")
                 + "。記録は表を開いて技術者が書いてください")
+    if action == "plancheck":
+        res = plancheck.run(p)
+        return (f"{res.path.name} を作成しました（対象 drafts/{res.plan.name}、見当たらない {res.count(plancheck.MISSING)}件、"
+                f"[要確認] {res.pending}件）。見出しと言葉の有無だけを見ています。内容は主任技術者が確かめてください")
     if action == "submittals":
         res = submittals.run(p, draft=not final)
         added = f"管理簿（drafts/{submittals.LIST_NAME}）に書類 {res.added}件を追加しました。" if res.added else ""

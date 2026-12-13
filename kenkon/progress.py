@@ -40,6 +40,7 @@ BUTTONS = {
     "docx": "Wordを作る",
     "form": "様式に差し込む",
     "schedule": "業務工程表を作る",
+    "plancheck": "業務計画書の記載事項を確かめる",
     "quantity": "数量計算書を作る",
     "bridge": "点検調書と国交省の点検記録様式1〜3を作る",
     "env": "確認種リスト・重要種照合を作る",
@@ -114,6 +115,11 @@ def steps(project: Path, led) -> list[Step]:
     else:
         s.append(Step("業務計画書（Word）", CHECK if plan_md else TODO,
                       "下書きはあるが Word にしていません" if plan_md else "契約締結後14日以内に提出（共通仕様書 第1112条）", "docx"))
+
+    if plan_md:
+        from .plancheck import OUT_NAME as _PC
+        s.append(_made(_files(out, _PC), plan_md + [p / "ledger.json"], "業務計画書の記載事項（第1112条）", "plancheck",
+                       "下書きの記載事項をまだ確かめていません"))
 
     sched = _files(p / "schedule", "*.yaml")
     s.append(_made(_files(out, "業務工程表.xlsx"), sched, "業務工程表", "schedule"))

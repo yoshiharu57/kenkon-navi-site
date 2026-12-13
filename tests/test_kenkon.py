@@ -1756,3 +1756,59 @@ def test_privacy(sample):
     assert len(dl) == 1 and dl[0].day == date(2027, 2, 26) and dl[0].left == -7
     row = next(r for r in completion.run(p, today=date(2027, 3, 5)).rows if r.name == "個人情報の管理")
     assert row.state == completion.ACTION and "資料 1件" in row.detail
+
+
+def test_plancheck(sample):
+    import pytest as _pytest
+    from kenkon import plancheck, progress
+    p = sample("design")
+    full = """# 業務計画書
+
+町道サンプル線道路詳細設計業務委託
+
+## 1 業務概要
+## 2 実施方針
+個人情報の取扱いは第1131条による。安全等の確保に努める。行政情報の流出防止対策として…
+## 3 業務工程
+〔業務工程表〕
+## 4 業務組織計画
+主任技術者 主任 太郎、照査技術者 照査 花子、担当技術者 担当 一郎
+## 5 打合せ計画
+打合せは3回（着手時・中間・成果品納入時）とする。
+## 6 成果品の品質を確保するための計画
+〔照査計画〕
+## 7 成果品の内容、部数
+## 8 使用する主な図書及び基準
+## 9 連絡体制（緊急時を含む）
+## 10 使用する主な機器
+## 11 その他
+"""
+    (p / "drafts" / "業務計画書.md").write_text(full, encoding="utf-8")
+    (p / "drafts" / "照査計画書.md").write_text("# 照査計画書\n", encoding="utf-8")
+    assert plancheck.find_plan(p).name == "業務計画書.md"
+    res = plancheck.run(p)
+    rows = {r.name: r for r in res.rows}
+    assert res.count(plancheck.MISSING) == 0, [r for r in res.rows if r.state == plancheck.MISSING]
+    assert rows["成果品の内容、部数"].detail == "見出し「7 成果品の内容、部数」"  # 品質の見出しと取り違えない
+    assert rows["個人情報の管理体制（管理の責任者）"].state == plancheck.NA
+    assert res.pending == 0 and res.path.exists()
+    step = next(s for s in progress.steps(p, ledger.load(p)) if s.label.startswith("業務計画書の記載事項"))
+    assert step.status == progress.DONE
+    # 抜けがあると「見当たらない」
+    (p / "drafts" / "業務計画書.md").write_text(full.replace("## 9 連絡体制（緊急時を含む）\n", "")
+                                               .replace("照査 花子", "照査 某").replace("3回", "数回")
+                                               + "\n[要確認：機器]\n", encoding="utf-8")
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    data["体制"]["個人情報管理責任者"] = "主任 太郎"
+    data["特記事項"] = ["測量のため民地に立ち入る"]
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    res = plancheck.run(p)
+    miss = {r.name for r in res.rows if r.state == plancheck.MISSING}
+    assert miss == {"連絡体制（緊急時含む）", "緊急時の連絡体制", "業務組織計画の氏名（業務台帳の体制と同じか）",
+                    "照査技術者及び照査計画", "打合せの回数（業務台帳と同じか）", "地元関係者からの質疑への対応と連絡体制"}
+    assert {r.name: r for r in res.rows}["個人情報の管理体制（管理の責任者）"].state == plancheck.FOUND
+    assert res.pending == 1 and "[要確認] が 1件" in res.notes[0]
+    (p / "drafts" / "業務計画書.md").unlink()
+    (p / "drafts" / "照査計画書.md").unlink()
+    with _pytest.raises(plancheck.PlanCheckError):
+        plancheck.run(p)

@@ -153,14 +153,14 @@ def main() -> int:
         assert "履行状況報告書_令和8年10月分.xlsx" in run(c, d, "monthly", stage="2026-10")
         download(c, d, "output/履行状況報告書_令和8年10月分.xlsx")
         step("履行状況報告書：令和8年10月分")
-        draft = ROOT / "tests" / "e2e" / "_下書き.md"
+        draft = ROOT / "tests" / "e2e" / "業務計画書.md"
         draft.write_text("# 業務計画書\n\n本業務は {{業務名}} である。\n\n## 3 業務工程\n\n〔業務工程表〕\n\n### 照査計画\n\n〔照査計画〕\n",
                          encoding="utf-8")
         try:
             upload(c, d, "drafts", [draft])
         finally:
             draft.unlink()
-        run(c, d, "docx", path="drafts/_下書き.md", title="業務計画書")
+        run(c, d, "docx", path="drafts/業務計画書.md", title="業務計画書")
         with zipfile.ZipFile(io.BytesIO(download(c, d, "output/業務計画書.docx"))) as z:
             body = z.read("word/document.xml").decode("utf-8")
         assert "道路詳細設計" in body and "〔業務工程表〕" not in body, "工程表が Word に入っていません"
@@ -203,6 +203,9 @@ def main() -> int:
         # （着手は打合せ記録簿の下書きの打合年月日から「済」になる）
         assert "（5件、未提出 4件" in run(c, d, "submittals")
         download(c, d, "output/提出書類管理簿.xlsx")
+        # 業務計画書の記載事項チェック（業務計画書.md の下書きを上で送っている）
+        assert "業務計画書_記載事項チェック.xlsx を作成しました" in run(c, d, "plancheck")
+        download(c, d, "output/業務計画書_記載事項チェック.xlsx")
         # 完了検査の準備表：成果品と管理状況の記録がそろっているかの一覧
         assert "完了検査準備表.xlsx を作成しました" in run(c, d, "completion")
         download(c, d, "output/完了検査準備表.xlsx")

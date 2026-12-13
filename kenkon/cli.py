@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import agenda, bridge, changes, check, completion, incidents, liaison, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import agenda, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -305,6 +305,20 @@ def cmd_privacy(a):
         print(f"  確認: {w}")
 
 
+def cmd_plancheck(a):
+    try:
+        res = plancheck.run(_project(a.project))
+    except plancheck.PlanCheckError as e:
+        sys.exit(str(e))
+    print(f"業務計画書の記載事項チェックを出力しました: {res.path}（対象 drafts/{res.plan.name}、"
+          f"見当たらない {res.count(plancheck.MISSING)}件、[要確認] {res.pending}件）")
+    for r in res.rows:
+        if r.state == plancheck.MISSING:
+            print(f"  見当たらない: {r.name}（{r.basis}）{r.detail}")
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
 def cmd_submittals(a):
     res = submittals.run(_project(a.project), draft=not a.final)
     left = [x for x in res.items if not x.submitted]
@@ -552,6 +566,10 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_privacy)
+
+    s = sub.add_parser("plancheck", help="業務計画書の下書きに第1112条の記載事項などがあるかを確かめる")
+    s.add_argument("project")
+    s.set_defaults(func=cmd_plancheck)
 
     s = sub.add_parser("submittals", help="提出書類の管理簿（業務計画書・着手・テクリス登録・成果品の期限と提出日）を作る")
     s.add_argument("project")
