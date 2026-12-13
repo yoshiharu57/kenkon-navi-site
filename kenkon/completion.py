@@ -291,6 +291,11 @@ def _manage(p: Path, led, today: date, notes: list[str]) -> list[Row]:
         rows.append(Row(MANAGE, "質疑応答（質問・問合せの回答）", "第1111条", ENGINEER if q_open else READY,
                         f"回答の記録がない {len(q_open)}件。打合せ記録簿に残すものがないかも確かめる" if q_open
                         else "すべて回答の記録あり", "inquiries"))
+    ds = inquiries.doc_status(p)
+    rows.append(Row(MANAGE, "設計図書の点検と疑義の報告", "第1105条第2項",
+                    ACTION if not ds or not ds[0] else (ENGINEER if ds[1] else READY),
+                    "設計図書を点検した記録がありません（質疑応答の記録に書く）" if not ds or not ds[0]
+                    else (f"指示を受けていない疑義 {ds[1]}件" if ds[1] else "点検の記録あり。疑義はすべて指示を受けた"), "inquiries"))
 
     try:
         found = planchange.latest_diffs(p, led)

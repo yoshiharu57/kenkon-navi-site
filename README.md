@@ -95,7 +95,7 @@ python -m kenkon eco projects/<業務フォルダ>                         # 設
 python -m kenkon conditions projects/<業務フォルダ>                  # 設計条件（設計。第1209条）・調査条件（環境調査・橋梁点検。第1207条。drafts/調査条件.csv）の一覧と監督職員の承諾（現地踏査・資料収集の調査対象項目と貸与資料との相違、解析方法・特殊な工法・計算プログラム・新技術、リサイクル計画書など。第1209条。drafts/設計条件.csv に記録）
 python -m kenkon basis projects/<業務フォルダ>                        # 使用する技術基準の一覧（監督職員の承諾の記録。drafts/使用する技術基準.csv に記録）
 python -m kenkon thirdparty projects/<業務フォルダ>                  # 第三者被害のおそれと応急措置の記録（橋梁点検。drafts/第三者被害の記録.csv に記録。区分（案）IV の橋の報告の確認）
-python -m kenkon inquiries projects/<業務フォルダ>                   # 質疑応答の記録（質問・問合せと回答までの日数。ワンデーレスポンス。drafts/質疑応答.csv に記録）
+python -m kenkon inquiries projects/<業務フォルダ>                   # 質疑応答の記録（質問・問合せと回答までの日数。ワンデーレスポンス。設計図書の点検と疑義の報告・指示（第1105条第2項）。drafts/質疑応答.csv に記録）
 python -m kenkon loans projects/<業務フォルダ>                        # 貸与資料管理簿（受領から返却・消去まで、守秘義務の資料の複写・損傷の修復・着手後の貸与。第1113条・第1130条。drafts/貸与資料管理簿.csv に記録）
 python -m kenkon meetings projects/<業務フォルダ>                     # 打合せの協議・指示事項の処理一覧（drafts/協議事項一覧.csv に対応状況を書く）
 python -m kenkon status projects/<業務フォルダ>                       # 業務の進み具合（手順ごとの 済／要確認／未、次に使うボタン、期限）

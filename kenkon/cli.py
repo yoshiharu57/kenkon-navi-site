@@ -322,10 +322,11 @@ def cmd_thirdparty(a):
 def cmd_inquiries(a):
     res = inquiries.run(_project(a.project), draft=not a.final)
     if res.created:
-        print(f"  記録の表（drafts/{inquiries.LIST_NAME}）を作りました。質問・問合せがあったら1件ずつ書いてください")
+        print(f"  記録の表（drafts/{inquiries.LIST_NAME}）を作りました。質問・問合せ・設計図書の点検（疑義）を1件ずつ書いてください")
     asked = sum(1 for x in res.open_items if x.kind == inquiries.ASKED)
     print(f"質疑応答の記録を出力しました: {res.path}（{len(res.items)}件、発注者からの問合せで未回答 {asked}件、"
-          f"受注者からの質問で回答待ち {sum(1 for x in res.open_items if x.kind == inquiries.ASK)}件）" + ("" if a.final else "（下書き表示つき）"))
+          f"受注者からの質問で回答待ち {sum(1 for x in res.open_items if x.kind == inquiries.ASK)}件、"
+          f"設計図書の疑義で指示待ち {sum(1 for x in res.open_items if x.kind == inquiries.DOUBT)}件）" + ("" if a.final else "（下書き表示つき）"))
     for w in res.notes:
         print(f"  確認: {w}")
 

@@ -2708,3 +2708,46 @@ def test_studyresults(sample):
     with pytest.raises(studyresults.ResultsError):
         studyresults.run(dz)
     assert not any(x.label.startswith("調査業務の成果") for x in progress.steps(dz, ledger.load(dz)))
+
+
+def test_inquiries_design_documents(sample):
+    from kenkon import completion, inquiries
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)
+    step = lambda: next(x for x in progress.steps(p, ledger.load(p)) if x.label.startswith("設計図書の点検"))  # noqa: E731
+    assert step().status == progress.TODO
+    rows = {r.name: r for r in completion.run(p).rows}
+    assert rows["設計図書の点検と疑義の報告"].state == completion.ACTION
+    res = inquiries.run(p, today=date(2026, 6, 20))
+    assert any("設計図書（特記仕様書・設計書・図面など）を点検した記録がありません" in n and "第1105条第2項" in n for n in res.notes)
+    # 疑義を報告した（指示待ち・7日）、点検の行（内容なし・回答日あり）
+    path = p / "drafts" / inquiries.LIST_NAME
+    inquiries.write_list(path, [
+        inquiries.Inquiry("2026-06-05", inquiries.DOUBT, "監督職員", "図面と特記仕様書で幅員が違う"),
+        inquiries.Inquiry("2026-06-04", inquiries.CHECKED, "", "", "", "2026-06-04"),
+    ])
+    res = inquiries.run(p, today=date(2026, 6, 16))
+    assert [x.kind for x in res.open_items] == [inquiries.DOUBT]
+    assert not any("点検した記録がありません" in n for n in res.notes)
+    assert any("指示を受けていません" in n and "7日" in n for n in res.notes)
+    assert any("点検した設計図書" in n for n in res.notes) and any("疑義がなかった行には" in n for n in res.notes)
+    ws = load_workbook(res.path)["質疑応答の記録"]
+    assert "設計図書の疑義で指示待ち 1件" in ws["A2"].value and ws["I5"].value == "点検済み（疑義なし）" and ws["I6"].value == "指示待ち"
+    assert ws["H5"].value is None and ws["H6"].value == 7
+    st = step()
+    assert st.status == progress.CHECK and "指示を受けていない疑義 1件" in st.detail
+    # 指示を受けた。内容が空欄なら知らせる
+    a, b = inquiries.read_list(path)
+    a.due, b.answered = "2026-06-12", ""
+    inquiries.write_list(path, [a, b])
+    dl = [d for d in progress.deadlines(p, ledger.load(p), today=date(2026, 6, 10)) if d.label.startswith("設計図書の疑義の指示")]
+    assert dl and "第1105条第2項" in dl[0].note
+    a.answered = "2026-06-11"
+    b.text = "特記仕様書・設計書・図面一式"
+    inquiries.write_list(path, [a, b])
+    res = inquiries.run(p, today=date(2026, 6, 16))
+    assert not res.open_items and any("指示の内容が空欄" in n for n in res.notes)
+    assert load_workbook(res.path)["質疑応答の記録"]["I6"].value == "指示を受けた"
+    assert step().status == progress.DONE
+    rows = {r.name: r for r in completion.run(p).rows}
+    assert rows["設計図書の点検と疑義の報告"].state == completion.READY

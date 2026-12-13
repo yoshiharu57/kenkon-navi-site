@@ -357,8 +357,19 @@ def steps(project: Path, led) -> list[Step]:
         if st.status == DONE and q_open:
             asked = sum(1 for x in q_open if x.kind == inquiries.ASKED)
             ask = sum(1 for x in q_open if x.kind == inquiries.ASK)
-            st.status, st.detail = CHECK, f"発注者からの問合せで未回答 {asked}件、受注者からの質問で回答待ち {ask}件"
+            doubt = sum(1 for x in q_open if x.kind == inquiries.DOUBT)
+            st.status, st.detail = CHECK, f"発注者からの問合せで未回答 {asked}件、受注者からの質問で回答待ち {ask}件" \
+                + (f"、設計図書の疑義で指示待ち {doubt}件" if doubt else "")
         s.append(st)
+    label = "設計図書の点検（疑義は監督職員に報告。第1105条第2項）"
+    ds = inquiries.doc_status(p)
+    if not ds or not ds[0]:
+        s.append(Step(label, TODO, f"点検の記録がまだありません（質疑応答の記録に区分「{inquiries.DOUBT}」か「{inquiries.CHECKED}」で書く）",
+                      "inquiries"))
+    elif ds[1]:
+        s.append(Step(label, CHECK, f"指示を受けていない疑義 {ds[1]}件", "inquiries"))
+    else:
+        s.append(Step(label, DONE, "点検の記録あり（疑義はすべて指示を受けた）", "inquiries"))
 
     b_open = basis.open_count(p)
     if b_open is None:
@@ -600,8 +611,10 @@ def deadlines(project: Path, led, today: date | None = None) -> list[Deadline]:
         due = inquiries._day(x.due)
         if due:
             mine = x.kind == inquiries.ASKED
-            items.append(Deadline(("問合せへの回答：" if mine else "質問の回答期限：") + x.text[:20], due, (due - today).days,
-                                  note="発注者からの問合せ（ワンデーレスポンス）" if mine else "受注者からの質問（回答待ち）"))
+            head = "問合せへの回答：" if mine else ("設計図書の疑義の指示：" if x.kind == inquiries.DOUBT else "質問の回答期限：")
+            items.append(Deadline(head + x.text[:20], due, (due - today).days,
+                                  note="発注者からの問合せ（ワンデーレスポンス）" if mine
+                                  else ("監督職員の指示を受ける（第1105条第2項）" if x.kind == inquiries.DOUBT else "受注者からの質問（回答待ち）")))
 
     for r in repairs.open_items(p) or []:
         if r.due and not r.finished:

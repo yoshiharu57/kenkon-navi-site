@@ -751,7 +751,9 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         made = f"記録の表（drafts/{inquiries.LIST_NAME}）を作りました。" if res.created else ""
         asked = sum(1 for x in res.open_items if x.kind == inquiries.ASKED)
         return (f"{res.path.name} を作成しました（{len(res.items)}件、発注者からの問合せで未回答 {asked}件、受注者からの質問で回答待ち "
-                f"{sum(1 for x in res.open_items if x.kind == inquiries.ASK)}件、確認事項 {len(res.notes)}件）。{made}質問・問合せは記録の表を開いて書いてから、もう一度作ってください")
+                f"{sum(1 for x in res.open_items if x.kind == inquiries.ASK)}件、設計図書の疑義で指示待ち "
+                f"{sum(1 for x in res.open_items if x.kind == inquiries.DOUBT)}件、確認事項 {len(res.notes)}件）。{made}"
+                "質問・問合せ・設計図書の点検（疑義）は記録の表を開いて書いてから、もう一度作ってください")
     if action == "sensitive":
         res = sensitive.run(p, draft=not final)
         return (f"{res.path.name} を作成しました（重要種 {len(res.species)}種、文書 {len(res.files)}件のうち公開版 {len(res.public_files)}件、"
