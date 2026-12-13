@@ -21,7 +21,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
-from . import basis as basis_mod, delivery, envplan, planchange, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
+from . import basis as basis_mod, delivery, envplan, inquiries, planchange, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
 from .forms import wareki
 from .monthly import month_end, wareki_month
 
@@ -227,6 +227,12 @@ def _manage(p: Path, led, today: date, notes: list[str]) -> list[Row]:
             rows.append(Row(MANAGE, "調査計画のとおりの実施", "特記仕様書", ACTION if left else READY,
                             f"実施の記録がない調査 {len(left)}件（" + "、".join(f"{x.group}・{x.season}" for x in left[:4]) + "）"
                             if left else f"計画 {len(ep.plans)}件すべて実施の記録あり", "envplan"))
+
+    q_open = inquiries.open_items(p)
+    if q_open is not None:
+        rows.append(Row(MANAGE, "質疑応答（質問・問合せの回答）", "第1111条", ENGINEER if q_open else READY,
+                        f"回答の記録がない {len(q_open)}件。打合せ記録簿に残すものがないかも確かめる" if q_open
+                        else "すべて回答の記録あり", "inquiries"))
 
     try:
         found = planchange.latest_diffs(p, led)

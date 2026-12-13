@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import basis, envplan, incidents, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
+from . import basis, envplan, incidents, inquiries, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
 PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
@@ -50,6 +50,7 @@ BUTTONS = {
     "report": "報告書をまとめる",
     "basis": "使用する技術基準の一覧を作る",
     "planchange": "業務計画書の変更を確かめる",
+    "inquiries": "質疑応答の記録を作る",
     "loans": "貸与資料の管理簿を作る",
     "monthly": "履行状況報告書を作る",
     "changes": "業務内容の変更対比表を作る",
@@ -274,6 +275,17 @@ def steps(project: Path, led) -> list[Step]:
 
     s.append(_planchange_step(p, led))
 
+    q_open = inquiries.open_items(p)
+    if q_open is None:
+        s.append(Step("質疑応答（ワンデーレスポンス。第1111条）", NA, "質問・問合せがあったら記録する", "inquiries"))
+    else:
+        st = _made(_files(out, inquiries.OUT_NAME), _files(p / "drafts", inquiries.LIST_NAME), "質疑応答（ワンデーレスポンス。第1111条）", "inquiries")
+        if st.status == DONE and q_open:
+            asked = sum(1 for x in q_open if x.kind == inquiries.ASKED)
+            ask = sum(1 for x in q_open if x.kind == inquiries.ASK)
+            st.status, st.detail = CHECK, f"発注者からの問合せで未回答 {asked}件、受注者からの質問で回答待ち {ask}件"
+        s.append(st)
+
     b_open = basis.open_count(p)
     if b_open is None:
         s.append(Step("使用する技術基準の承諾（第1201条）", TODO if basis.ledger_names(led) else NA,
@@ -471,6 +483,13 @@ def deadlines(project: Path, led, today: date | None = None) -> list[Deadline]:
                 what = "開始" if day == x.start_day and x.state == envplan.LATER else "予定期間の終わり"
                 items.append(Deadline(f"調査：{x.group}・{x.season}（{what}）", day, (day - today).days,
                                       note=f"{x.method or '手法は計画に記入'}。{x.sites or ''}".rstrip("。")))
+
+    for x in inquiries.open_items(p) or []:
+        due = inquiries._day(x.due)
+        if due:
+            mine = x.kind == inquiries.ASKED
+            items.append(Deadline(("問合せへの回答：" if mine else "質問の回答期限：") + x.text[:20], due, (due - today).days,
+                                  note="発注者からの問合せ（ワンデーレスポンス）" if mine else "受注者からの質問（回答待ち）"))
 
     for r in repairs.open_items(p) or []:
         if r.due and not r.finished:

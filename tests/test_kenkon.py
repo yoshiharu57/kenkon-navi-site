@@ -2094,3 +2094,45 @@ def test_tecris_change(sample):
     led["契約金額"] = 800000
     (p / "ledger.json").write_text(json.dumps(led, ensure_ascii=False), encoding="utf-8")
     assert planchange.tecris_hint(p, ledger.load(p)) == ""
+
+
+def test_inquiries(sample):
+    from kenkon import completion, inquiries
+    p = sample("design")
+    step = lambda: next(x for x in progress.steps(p, ledger.load(p)) if x.label.startswith("質疑応答"))  # noqa: E731
+    assert step().status == progress.NA
+    today = date(2026, 7, 27)   # 月曜。7/20 は海の日
+    res = inquiries.run(p, today=today)
+    assert res.created and not res.items and inquiries.open_items(p) == []
+    I = inquiries.Inquiry  # noqa: E741
+    inquiries.write_list(p / "drafts" / inquiries.LIST_NAME, [
+        I("2026-07-17", inquiries.ASKED, "監督職員", "既設側溝の位置の確認"),
+        I("2026-07-24", inquiries.ASKED, "監督職員", "概算工事費の内訳", "2026-07-29"),
+        I("2026-07-10", inquiries.ASK, "監督職員", "計画交通量の採用値"),
+        I("2026-07-01", inquiries.ASK, "監督職員", "設計速度", "", "2026/7/3", "40km/hとする", "第1回"),
+        I("2026-07-06", inquiries.ASKED, "監督職員", "現地踏査の日程", "", "2026-07-06"),
+        I("2026-07-07", "電話", "監督職員", "その他"),
+    ])
+    res = inquiries.run(p, today=today)
+    assert [x.day for x in res.items][:3] == ["2026-07-01", "2026-07-06", "2026-07-07"]
+    by = {x.text: x for x in res.items}
+    assert inquiries.days_to_answer(by["設計速度"], today) == 2
+    assert inquiries.days_to_answer(by["既設側溝の位置の確認"], today) == 5     # 7/20（祝日）を除く
+    assert by["既設側溝の位置の確認"].state(today) == "未対応" and by["概算工事費の内訳"].state(today) == "対応中（回答期限あり）"
+    assert any("既設側溝の位置の確認: 発注者からの問合せに5日（休日等を除く）回答していません" in n for n in res.notes)
+    assert any("計画交通量の採用値: 質問の回答を10日" in n for n in res.notes)
+    assert any("現地踏査の日程: 回答の内容が空欄" in n for n in res.notes)
+    assert any("区分は 受注者から質問／発注者から問合せ" in n for n in res.notes)
+    assert not any("概算工事費の内訳" in n for n in res.notes)
+    st = step()
+    assert st.status == progress.CHECK and "未回答 2件" in st.detail and "回答待ち 1件" in st.detail
+    dl = {d.label: d for d in progress.deadlines(p, ledger.load(p), today=today)}
+    assert dl["問合せへの回答：概算工事費の内訳"].left == 2
+    # 回答期限を過ぎた
+    res = inquiries.run(p, today=date(2026, 7, 30))
+    assert any("概算工事費の内訳: 回答期限（2026-07-29）を過ぎています" in n for n in res.notes)
+    assert res.items[-1].state(date(2026, 7, 30)) == "回答期限を過ぎている"
+    rows = {r.name: r for r in completion.run(p, today=today).rows}
+    assert rows["質疑応答（質問・問合せの回答）"].state == completion.ENGINEER
+    ws = load_workbook(res.path)["質疑応答の記録"]
+    assert ws["B5"].value == "令和8年7月1日" and ws["H5"].value == 2 and ws["A2"].value.startswith("【下書き】")

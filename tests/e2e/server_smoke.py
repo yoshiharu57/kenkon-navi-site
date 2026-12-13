@@ -247,6 +247,9 @@ def main() -> int:
         # 関係者との協議記録：記録の表（見出しだけ）を作る
         assert "関係者協議記録.xlsx を作成しました" in run(c, d, "liaison")
         download(c, d, "output/関係者協議記録.xlsx")
+        # 質疑応答の記録：記録の表（見出しだけ）を作る
+        assert "質疑応答記録.xlsx を作成しました（0件" in run(c, d, "inquiries")
+        download(c, d, "output/質疑応答記録.xlsx")
         # 再委託の管理表：記録の表（見出しだけ）を作る
         assert "再委託管理表.xlsx を作成しました" in run(c, d, "subcontract")
         download(c, d, "output/再委託管理表.xlsx")

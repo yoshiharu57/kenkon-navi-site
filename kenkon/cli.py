@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import agenda, basis, envplan, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import agenda, basis, envplan, inquiries, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -241,6 +241,17 @@ def cmd_envplan(a):
     done = sum(1 for x in res.plans if x.state == envplan.DONE)
     print(f"調査計画と実施状況を出力しました: {res.path}（計画 {len(res.plans)}件、実施済み {done}件、"
           f"予定期間を過ぎた（記録なし） {len(res.late)}件）" + ("" if a.final else "（下書き表示つき）"))
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
+def cmd_inquiries(a):
+    res = inquiries.run(_project(a.project), draft=not a.final)
+    if res.created:
+        print(f"  記録の表（drafts/{inquiries.LIST_NAME}）を作りました。質問・問合せがあったら1件ずつ書いてください")
+    asked = sum(1 for x in res.open_items if x.kind == inquiries.ASKED)
+    print(f"質疑応答の記録を出力しました: {res.path}（{len(res.items)}件、発注者からの問合せで未回答 {asked}件、"
+          f"受注者からの質問で回答待ち {sum(1 for x in res.open_items if x.kind == inquiries.ASK)}件）" + ("" if a.final else "（下書き表示つき）"))
     for w in res.notes:
         print(f"  確認: {w}")
 
@@ -653,6 +664,11 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_envplan)
+
+    s = sub.add_parser("inquiries", help="質疑応答の記録（受注者からの質問・発注者からの問合せと回答までの日数。共通仕様書 第1111条）を作る")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_inquiries)
 
     s = sub.add_parser("loans", help="貸与資料の管理簿（受領から返却・消去まで。共通仕様書 第1130条）を作る")
     s.add_argument("project")
