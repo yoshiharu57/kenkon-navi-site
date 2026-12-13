@@ -2106,8 +2106,23 @@ def test_staff(sample, tmp_path):
     assert not any("主任 太郎: 第1107条" in n for n in res.notes)
     out = staff.write_excel(res, root / staff.OUT_NAME)
     wb = load_workbook(out)
-    assert wb.sheetnames == ["技術者ごとの件数", "配置", "資格", "確認事項"]
+    assert wb.sheetnames == ["技術者ごとの件数", "配置", "資格", "定期点検の体制", "確認事項"]
     assert wb["資格"]["F5"].value == "（挙げられていない）" and wb["資格"]["F6"].value == "土木学会認定土木技術者"
+    # 定期点検の体制（道路橋定期点検要領 3.）：点検データの定期点検者と道路橋に関する資格
+    assert [(i.person, i.bridges, i.status) for i in res.inspectors] == [("担当 一郎", ["サンプル橋"], staff.NOT_LISTED)]
+    assert any("定期点検者 担当 一郎（サンプル橋）: 技術者名簿にありません" in n for n in res.notes)
+    ins = root / "bridge" / "bridge" / "inspection.yaml"
+    ins.write_text(ins.read_text(encoding="utf-8").replace("定期点検者: 担当 一郎", "定期点検者: 担当 一郎、点検 四郎"), encoding="utf-8")
+    staff.write_roster(staff.roster_path(root), [staff.Qual("担当 一郎", "道路橋点検士", "", "", "2027-03-31"),
+                                                 staff.Qual("点検 四郎", "技術士", "建設部門（道路）")])
+    res = staff.collect(agenda.project_dirs(root), staff.roster_path(root), today=today)
+    st = {i.person: i for i in res.inspectors}
+    assert st["担当 一郎"].status == staff.HAS_QUAL and st["担当 一郎"].quals[0].qual == "道路橋点検士"
+    assert st["点検 四郎"].status == staff.NO_QUAL
+    assert any("点検 四郎（サンプル橋）: 道路橋に関する資格" in n and "3. 定期点検の体制" in n for n in res.notes)
+    staff.write_roster(staff.roster_path(root), [staff.Qual("点検 四郎", "RCCM", "鋼構造及びコンクリート")])
+    res = staff.collect(agenda.project_dirs(root), staff.roster_path(root), today=today)
+    assert {i.person: i.status for i in res.inspectors}["点検 四郎"] == staff.HAS_QUAL
 
 
 def test_planchange(sample):

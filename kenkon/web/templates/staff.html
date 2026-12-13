@@ -25,6 +25,20 @@
 {% if res.notes %}<ul>{% for n in res.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% else %}<p>ありません。</p>{% endif %}
 {% for name in res.skipped %}<p class="msg warn">{{ name }} の業務台帳を読めません。</p>{% endfor %}
 
+{% if res.inspectors %}
+<h2>定期点検の体制（橋梁点検）</h2>
+<p class="note">点検データ（bridge/*.yaml）の定期点検者と、技術者名簿の道路橋に関する資格（橋・鋼構造・コンクリートの言葉で見る目安）。道路橋定期点検要領（令和6年3月）3. 定期点検の体制：健全性の診断の区分を適切に行うために必要な知識と技能を有する者による体制で行う。資格がない人は、道路橋に関する相当の実務経験・専門知識があるかを技術者が確かめる。</p>
+<table class="list">
+<thead><tr><th>氏名</th><th>業務</th><th>橋梁</th><th>道路橋に関する資格（名簿）</th><th>状態</th></tr></thead>
+<tbody>
+{% for i in res.inspectors %}
+<tr><td class="nowrap">{{ i.person }}</td><td><a href="/p/{{ i.folder | urlencode }}">{{ i.title }}</a></td><td>{{ i.bridges | join('、') }}</td>
+<td>{% for q in i.quals %}{{ q.qual }}{% if q.field %}（{{ q.field }}）{% endif %}{% if not loop.last %}、{% endif %}{% endfor %}</td><td class="nowrap">{{ i.status }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+
 <h2>配置（業務台帳の体制）</h2>
 <table class="list">
 <thead><tr><th>氏名</th><th>役割</th><th>業務番号</th><th>業務名</th><th>履行期間</th><th>状態</th></tr></thead>

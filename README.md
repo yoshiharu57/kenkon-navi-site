@@ -86,7 +86,7 @@ python -m kenkon privacy projects/<業務フォルダ>                      # �
 python -m kenkon references [--force]                                 # 参考報告書（過去の業務の報告書 PDF。projects/_参考報告書/<種類>/<業務>/）を章ごとの文字・目次・写さない言葉にする
 python -m kenkon kinds [--kind 設計] [--out 設計種別・調査種別の一覧.xlsx]   # 道路編・河川編の設計種別ごとの業務内容・設計概要書の項目・標準の貸与資料・成果品一覧表と、環境影響評価・河川水辺環境調査の調査種別ごとの業務内容・条文が求めることの一覧（roadwork・deliverables が使う写し。画面は「基準の要点」→「設計種別・調査種別の一覧」）
 python -m kenkon articles [--kind 設計] [--out 条文の対応表.xlsx]       # 共通仕様書の条文ごとに、建コンナビで見ること・コマンド・技術者が行うことの対応表（standards/tochigi/条文の対応表.yaml。画面は「基準の要点」→「条文の対応表」）
-python -m kenkon staff [--days 90]                                    # 技術者の配置（業務ごとの体制）と資格の有効期限。会社の技術者名簿は projects/技術者名簿.csv
+python -m kenkon staff [--days 90]                                    # 技術者の配置（業務ごとの体制）と資格の有効期限。会社の技術者名簿は projects/技術者名簿.csv。橋梁点検は点検データの定期点検者と道路橋に関する資格（道路橋定期点検要領 3.）も見る
 python -m kenkon deadlines [--days 30]                               # すべての業務の期限の一覧（過ぎたもの・近いもの）。期限一覧.xlsx と予定表に取り込める 期限一覧.ics も出す
 python -m kenkon planchange projects/<業務フォルダ>                   # 提出した業務計画書から業務台帳が変わった項目（変更業務計画書。drafts/変更業務計画書.csv に提出・判断を記録）
 python -m kenkon sensitive projects/<業務フォルダ>                   # 重要種の位置の確認（公開版＝ファイル名に「公開」の文書に、重要種の確認地点・座標が出ていないか。一覧は取扱注意）

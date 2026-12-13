@@ -12,6 +12,12 @@
 - 資格の有効期限（過ぎたもの・近いもの。履行期間の途中で切れるもの）
 - 主任技術者・照査技術者に、第1107条に挙げる資格が名簿にあるか
 を一覧にする。資格が業務内容に応じたものか、同等の能力と経験があるかは技術者が判断する。件数や日数はプログラムで数える。
+
+橋梁点検の業務（実施中・これから）では、点検データ（bridge/*.yaml）の「定期点検者」を集め、道路橋定期点検要領
+（令和6年3月 国土交通省道路局）3. 定期点検の体制（健全性の診断の区分を適切に行うために必要な知識と技能を有する者による
+体制で行う。評価の観点：道路橋に関する相応の資格または相当の実務経験、道路橋の設計・施工・管理に関する相当の専門知識、
+道路橋の定期点検に関する相当の技術と実務経験）に照らして、名簿に道路橋に関する資格（橋・鋼構造・コンクリートの言葉を含む
+資格や部門）があるかを示す。資格がない人は「実務経験等を確かめる」とし、知識と技能を有するかは技術者が判断する。
 """
 
 from __future__ import annotations
@@ -35,6 +41,12 @@ DAYS = 90
 BASIS = "栃木県 業務委託共通仕様書（令和2年度版）第1107条〜第1109条"
 ROLES = ("主任技術者", "照査技術者", "担当技術者")
 ACTIVE, COMING, ENDED, UNKNOWN = "実施中", "これから", "完了", "期間不明"
+INSPECTOR = "定期点検者"
+GUIDE = "道路橋定期点検要領（令和6年3月）3. 定期点検の体制"
+# 道路橋に関する資格の目安（道路橋点検士・橋梁点検の登録技術者資格・技術士／RCCM の鋼構造及びコンクリート・
+# コンクリート診断士・土木鋼構造診断士など）
+BRIDGE_QUAL = re.compile(r"橋|鋼構造|コンクリート")
+HAS_QUAL, NOT_LISTED, NO_QUAL = "道路橋に関する資格あり", "名簿にない", "実務経験等を確かめる"
 
 # 第1107条第3項・第1108条第2項(2) に挙げる資格（名前の言葉で見分ける目安）
 LISTED = (
@@ -85,6 +97,17 @@ class Assignment:
 
 
 @dataclass
+class Inspector:
+    person: str
+    folder: str
+    number: str
+    title: str
+    bridges: list[str]
+    quals: list[Qual]
+    status: str
+
+
+@dataclass
 class Count:
     person: str
     chief: int = 0       # 実施中・これからの業務で主任技術者
@@ -107,6 +130,7 @@ class Result:
     skipped: list[str] = field(default_factory=list)
     today: date = field(default_factory=date.today)
     days: int = DAYS
+    inspectors: list[Inspector] = field(default_factory=list)
 
     @property
     def people(self) -> list[str]:
@@ -165,6 +189,26 @@ def team(led) -> list[tuple[str, str]]:
     return out
 
 
+def inspectors_of(project: Path) -> dict[str, list[str]]:
+    """点検データ（bridge/*.yaml）の定期点検者 → 橋梁名。「、」「・」「,」で区切った複数の氏名も分ける。"""
+    import yaml
+    from . import bridge
+    out: dict[str, list[str]] = {}
+    for f in bridge.data_files(project):
+        try:
+            doc = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
+            continue
+        b = doc.get("橋梁") or {} if isinstance(doc, dict) else {}
+        raw = b.get("定期点検者") if isinstance(b, dict) else None
+        names = raw if isinstance(raw, list) else re.split(r"[、,，・/／]", str(raw or ""))
+        for n in names:
+            n = str(n).strip()
+            if n and "要確認" not in n:
+                out.setdefault(n, []).append(str(b.get("橋梁名") or f.stem))
+    return out
+
+
 def _state(begin: date | None, end: date | None, today: date) -> str:
     if not begin or not end:
         return UNKNOWN
@@ -214,6 +258,31 @@ def collect(dirs: list[Path], roster: Path, today: date | None = None, days: int
                     first = min(q.expiry for q in listed if q.expiry)
                     notes.append(f"{where} {role} {person}: 名簿の資格の有効期限（{first.isoformat()}）が"
                                  f"履行期限（{end.isoformat()}）より前に切れます。更新の予定を確かめてください")
+    inspectors = []
+    for p in dirs:
+        try:
+            led = ledger.load(p)
+        except Exception:
+            continue
+        if led.get("業務区分") != "橋梁点検" or _state(*led.period, today) == ENDED:
+            continue
+        number, title = str(led.get("業務番号") or ""), str(led.get("業務名") or p.name)
+        for person, bridges in inspectors_of(p).items():
+            mine = by_person.get(_key(person), [])
+            bq = [q for q in mine if BRIDGE_QUAL.search(f"{q.qual} {q.field}")]
+            status = HAS_QUAL if bq else (NOT_LISTED if quals and not mine else NO_QUAL)
+            inspectors.append(Inspector(person, p.name, number, title, bridges, bq, status))
+            if not quals:
+                continue
+            where = f"[{number}] {title} {INSPECTOR} {person}（{'、'.join(bridges[:3])}{' ほか' if len(bridges) > 3 else ''}）"
+            if status == NOT_LISTED:
+                notes.append(f"{where}: 技術者名簿にありません（氏名の書き方を点検データとそろえてください）")
+            elif status == NO_QUAL:
+                notes.append(f"{where}: 道路橋に関する資格（橋梁点検・鋼構造・コンクリートなど）が名簿にありません。"
+                             f"{GUIDE}：知識と技能を有する者による体制で行う。相当の実務経験・専門知識があるかは技術者が判断する")
+            elif bq and all(q.expiry and q.expiry < today for q in bq):
+                notes.append(f"{where}: 名簿の道路橋に関する資格の有効期限が過ぎています")
+    inspectors.sort(key=lambda i: (i.folder, _key(i.person)))
     counts: dict[str, Count] = {}
     for a in assigns:
         if a.state in (ACTIVE, COMING):
@@ -231,7 +300,7 @@ def collect(dirs: list[Path], roster: Path, today: date | None = None, days: int
                      + (f"（{-left}日過ぎています）" if left < 0 else f"（あと{left}日）"))
     assigns.sort(key=lambda a: (_key(a.person), ROLES.index(a.role), a.begin or date.min))
     return Result(roster, quals, assigns, sorted(counts.values(), key=lambda c: (-c.total, _key(c.person))),
-                  expiring, notes, skipped, today, days)
+                  expiring, notes, skipped, today, days, inspectors)
 
 
 _HEAD = PatternFill("solid", fgColor="14305A")
@@ -297,6 +366,15 @@ def write_excel(res: Result, out: Path) -> Path:
            [("氏名", 16), ("資格", 30), ("部門・区分", 26), ("登録番号", 16), ("有効期限", 16), ("第1107条", 20), ("備考", 24)],
            [[q.name, q.qual, q.field, q.number, _w(q.expiry) or q.expires, q.kind or "（挙げられていない）", q.note]
             for q in res.quals], fills)
+    if res.inspectors:
+        ws = wb.create_sheet("定期点検の体制")
+        fills = {n: _WARN for n, i in enumerate(res.inspectors, 1) if i.status != HAS_QUAL}
+        _sheet(ws, "橋梁点検の定期点検者と道路橋に関する資格", f"{GUIDE}。点検データの定期点検者と技術者名簿の資格（橋・鋼構造・コンクリートの言葉で見る目安）。"
+               f"資格がない人は相当の実務経験・専門知識があるかを技術者が確かめる。{stamp}",
+               [("氏名", 16), ("業務番号", 16), ("業務名", 36), ("橋梁", 30), ("道路橋に関する資格（名簿）", 44), ("状態", 20)],
+               [[i.person, i.number, i.title, "、".join(i.bridges),
+                 "、".join(f"{q.qual}{'（' + q.field + '）' if q.field else ''}" for q in i.quals), i.status]
+                for i in res.inspectors], fills)
     if res.notes or res.skipped:
         ns = wb.create_sheet("確認事項")
         ns["A1"] = "確認事項"

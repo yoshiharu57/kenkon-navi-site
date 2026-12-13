@@ -394,6 +394,16 @@ def test_staff_page(web):
     page = taro.get("/staff")
     assert "有効期限" in page.text and "あと30日" in page.text and "名簿にありません" not in page.text
     assert "あと30日" not in taro.get("/staff", params={"days": 7}).text
+    # 橋梁点検：点検データの定期点検者（道路橋定期点検要領 3.）
+    taro.post("/projects", data={"csrf": _csrf(taro), "number": "R8-011", "name": "配置テスト橋点検", "kind": "橋梁点検"})
+    bp = store.projects_dir() / "R8-011_配置テスト橋点検"
+    d = json.loads((bp / "ledger.json").read_text(encoding="utf-8"))
+    d["履行期間"] = {"着手": (date.today() - timedelta(days=10)).isoformat(), "完了": (date.today() + timedelta(days=100)).isoformat()}
+    (bp / "ledger.json").write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    (bp / "bridge").mkdir(exist_ok=True)
+    (bp / "bridge" / "01_テスト橋.yaml").write_text("橋梁:\n  橋梁名: テスト橋\n  定期点検者: 照査 花子\n", encoding="utf-8")
+    page = taro.get("/staff").text
+    assert "定期点検の体制" in page and "テスト橋" in page and "実務経験等を確かめる" in page
     # 担当者でない人には業務が出ない
     hanako = _login(app, "hanako", "hanako-password-1")
     assert "配置テスト線設計" not in hanako.get("/staff").text
