@@ -76,7 +76,7 @@ python -m kenkon changes projects/<業務フォルダ>                      # �
 python -m kenkon extension projects/<業務フォルダ>                    # 履行期間の変更（延長理由書と変更工程表。drafts/履行期間の変更.yaml に記入）
 python -m kenkon sitework projects/<業務フォルダ>                     # 現地作業の管理表（休日等・夜間作業の届出、身分証明書の返却期限。drafts/現地作業.csv・身分証明書.csv に記録）
 python -m kenkon plancheck projects/<業務フォルダ>                    # 業務計画書の下書きの記載事項チェック（第1112条の11項目・個人情報・安全・流出防止・照査計画・台帳と同じ氏名など）
-python -m kenkon submittals projects/<業務フォルダ>                   # 提出書類の管理簿（業務計画書・着手・テクリス登録・成果品の期限を計算。提出日は drafts/提出書類管理簿.csv に記録）
+python -m kenkon submittals projects/<業務フォルダ>                   # 提出書類の管理簿（業務計画書・着手・テクリス登録・成果品の期限を計算。部分使用同意書（第1127条）・成果品の公表の承諾・第三者の権利の補償交渉の承諾（第1129条）は起きたときに行を足す。提出日は drafts/提出書類管理簿.csv に記録）
 python -m kenkon completion projects/<業務フォルダ>                   # 完了検査の準備表（成果品と管理状況の記録がそろっているか。第1117条・第1119条）
 python -m kenkon repairs projects/<業務フォルダ>                      # 修補の管理表（検査職員の修補の指示・期限・完了の確認。第1120条。記録は drafts/修補の記録.csv）
 python -m kenkon subcontract projects/<業務フォルダ>                  # 再委託の管理表（区分・発注者の承諾・書面の契約・業務委託料に対する割合。第1128条。記録は drafts/再委託.csv）

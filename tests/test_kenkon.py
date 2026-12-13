@@ -2751,3 +2751,36 @@ def test_inquiries_design_documents(sample):
     assert step().status == progress.DONE
     rows = {r.name: r for r in completion.run(p).rows}
     assert rows["設計図書の点検と疑義の報告"].state == completion.READY
+
+
+def test_submittals_events(sample):
+    from kenkon import submittals
+    p = sample("design")
+    shutil.rmtree(p / "output", ignore_errors=True)
+    submittals.run(p, today=date(2026, 6, 1))
+    path = p / "drafts" / submittals.LIST_NAME
+    rows = submittals.read_list(path)
+    rows += [
+        {"書類": "部分使用同意書（道路予備設計の成果）"},
+        {"書類": "成果品の公表の承諾（学会発表）", "起算日": "2026-09-10", "提出日": "2026-09-12"},
+        {"書類": "第三者の権利の補償交渉の承諾", "起算日": "2026/8/1", "提出日": "2026-07-20", "備考": "2026-07-25 承諾（文書番号 架空第1号）"},
+        {"書類": "成果品の公表の承諾（社外の事例紹介）"},
+    ]
+    submittals.write_list(path, rows)
+    res = submittals.run(p, today=date(2026, 7, 1))
+    it = {x.name: x for x in res.items}
+    a = it["部分使用同意書（道路予備設計の成果）"]
+    assert a.basis == "第1127条第2項" and a.due is None and "契約書第34条" in a.how
+    assert any(n.startswith("部分使用同意書") and "監督職員と確かめて" in n for n in res.notes)
+    b = it["成果品の公表の承諾（学会発表）"]
+    assert b.basis == "第1129条第1項" and b.due == date(2026, 9, 10)
+    assert any(n.startswith("成果品の公表の承諾（学会発表）") and "公表の前に承諾" in n for n in res.notes)
+    assert any(n.startswith("成果品の公表の承諾（学会発表）") and "備考に書いて" in n for n in res.notes)
+    c = it["第三者の権利の補償交渉の承諾"]
+    assert c.basis == "第1129条第2項" and c.due == date(2026, 8, 1) and c.state(res.today) == "提出済み"
+    assert not any(n.startswith("第三者の権利") for n in res.notes)
+    assert any(n.startswith("成果品の公表の承諾（社外の事例紹介）") and "公表の予定日" in n for n in res.notes)
+    assert not any("期限が空欄です" == n.split("：", 1)[1][:7] for n in res.notes if n.startswith("成果品の公表"))
+    ws = load_workbook(res.path)["起きたときに足す書類"]
+    assert [ws.cell(row=r, column=1).value for r in range(4, 8)] == [
+        submittals.TECRIS_CHANGE, submittals.PARTIAL, submittals.PUBLISH, submittals.RIGHTS]

@@ -20,6 +20,15 @@
   「起算日」に変更があった日を書くと、15日（休日等を除く）以内の期限を計算する（第1110条第3項）。
   業務完了（成果品・業務完了報告書の提出日、記録がなければ履行期限）までが15日（休日等を除く）に満たなければ、
   変更時の登録申請は省略できる（状態は「省略できる」）。
+- 起きたときに足す書類（行の書類名はこの言葉で始める。根拠は空欄でよい）：
+  - 「部分使用同意書」：発注者から部分使用（契約書第34条）を請求され、同意したときに提出する（第1127条第2項）。
+    期限は共通仕様書にないので、監督職員と確かめて「期限」に書く。
+  - 「成果品の公表の承諾」：成果品を公表する（論文・講演・社外への事例紹介など）ときは、発注者の承諾を得る
+    （第1129条第1項、契約書第7条第4項）。「起算日」に公表の予定日を書くと、その日を承諾を得る期限にする。
+  - 「第三者の権利の補償交渉の承諾」：特許権等の第三者の権利の対象になっている設計方法等を使い、設計図書に明示が
+    なくその費用負担を発注者に求めるときは、第三者と補償条件の交渉を行う前に発注者の承諾を受ける（第1129条第2項）。
+    「起算日」に交渉の予定日を書くと、その日を承諾を受ける期限にする。
+  公表するか・費用負担を求めるかは技術者・会社が判断する。提出日（承諾の申請日）・承諾の記録は技術者が書く。
 - 休日等は土曜・日曜・祝日・年末年始（kenkon/holidays.py）。
 """
 
@@ -47,6 +56,15 @@ PRODUCTS = "成果品・業務完了報告書"
 TECRIS_DONE = "テクリス登録（完了時）"
 TECRIS_CHANGE = "テクリス登録（変更時）"   # 行の書類名はこの言葉で始める（「テクリス登録（変更時）：照査技術者の変更」など）
 BASIS = "栃木県 業務委託共通仕様書（令和2年度版）"
+PARTIAL = "部分使用同意書"
+PUBLISH = "成果品の公表の承諾"
+RIGHTS = "第三者の権利の補償交渉の承諾"
+# 起きたときに足す書類：(書類名の始まり, 根拠, 起算日の意味（なければ None）, 期限の数え方)
+EVENTS = (
+    (PARTIAL, "第1127条第2項", None, "部分使用（契約書第34条）に同意したときに提出。期限は監督職員と確かめて書く"),
+    (PUBLISH, "第1129条第1項", "公表の予定日", "公表の前に発注者の承諾を得る（起算日＝公表の予定日）"),
+    (RIGHTS, "第1129条第2項", "補償条件の交渉の予定日", "第三者と補償条件の交渉を行う前に発注者の承諾を受ける（起算日＝交渉の予定日）"),
+)
 
 
 @dataclass
@@ -84,8 +102,9 @@ class Result:
 def _day(text) -> date | None:
     if isinstance(text, date):
         return text
-    try:
-        return date.fromisoformat(str(text or "").strip().replace("/", "-"))
+    try:  # 2026-07-03 のほか、2026/7/3 も読む
+        y, m, d = (int(x) for x in str(text or "").strip().replace("/", "-").split("-"))
+        return date(y, m, d)
     except ValueError:
         return None
 
@@ -161,9 +180,12 @@ def merge(std: list[Item], rows: list[dict], notes: list[str] | None = None) -> 
             continue
         it = Item(r["書類"], r.get("根拠", ""), None, "記入")
         _apply(it, r, notes)
+        event = next((e for e in EVENTS if it.name.startswith(e[0])), None)
         if it.name.startswith(TECRIS_CHANGE):
             _tecris_change(it, r, finish, notes)
-        if it.due is None and not it.submitted and not it.name.startswith(TECRIS_CHANGE):
+        elif event:
+            _event(it, r, event, notes)
+        elif it.due is None and not it.submitted:
             notes.append(f"{it.name}：期限が空欄です")
         out.append(it)
     return out
@@ -186,6 +208,30 @@ def _tecris_change(it: Item, r: dict, finish: date | None, notes: list[str]) -> 
         it.optional = (f"業務完了（{finish.isoformat()}）まで15日（休日等を除く）に満たないため、"
                        "変更時の登録申請は省略できる（第1110条第3項）")
         it.note = "；".join(x for x in (it.note, it.optional) if x)
+
+
+def _event(it: Item, r: dict, event: tuple, notes: list[str]) -> None:
+    """起きたときに足す書類（部分使用同意書・成果品の公表の承諾・第三者の権利の補償交渉の承諾）。"""
+    _, basis, base_name, how = event
+    it.basis = it.basis or basis
+    if it.how == "記入" and it.due is None:
+        it.how = how
+    base = _day(r.get("起算日"))
+    if r.get("起算日") and base is None:
+        notes.append(f"{it.name}：起算日は YYYY-MM-DD で書いてください（{r['起算日']}）")
+    if base_name is None:
+        if it.due is None and not it.submitted:
+            notes.append(f"{it.name}：期限が空欄です。部分使用に同意したら、提出の期限を監督職員と確かめて書いてください（{BASIS} {basis}）")
+        return
+    if base and it.due is None:
+        it.due, it.how = base, f"{how}"
+    if base is None and it.due is None and not it.submitted:
+        notes.append(f"{it.name}：起算日（{base_name}）を書いてください。その日までに承諾を得る（{BASIS} {basis}）")
+    if base and it.submitted and it.submitted > base:
+        notes.append(f"{it.name}：承諾の申請（提出日 {it.submitted.isoformat()}）が{base_name}（{base.isoformat()}）より後です。"
+                     f"{'公表' if it.name.startswith(PUBLISH) else '交渉'}の前に承諾を得てください（{basis}）")
+    if it.submitted and "承諾" not in (r.get("備考") or ""):
+        notes.append(f"{it.name}：承諾を得たこと（承諾の日・文書）を備考に書いてください")
 
 
 def _apply(it: Item, r: dict, notes: list[str]) -> None:
@@ -315,6 +361,23 @@ def write_excel(res: Result, led, out: Path, draft: bool) -> Path:
     ws.page_setup.orientation = "landscape"
     ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
     ws.sheet_properties.pageSetUpPr.fitToPage = True
+    es = wb.create_sheet("起きたときに足す書類")
+    es["A1"] = "起きたときに足す書類（管理簿 drafts/提出書類管理簿.csv に、書類名をこの言葉で始めた行を足す）"
+    es["A1"].font = Font(name="游ゴシック", bold=True, size=12)
+    for c, (h, w) in enumerate((("書類名の始まり", 30), ("根拠", 16), ("起算日に書くこと", 26), ("期限の数え方", 70)), 1):
+        cell = es.cell(row=3, column=c, value=h)
+        cell.font, cell.fill, cell.border = Font(name="游ゴシック", size=10, bold=True, color="FFFFFF"), _HEAD, _BOX
+        es.column_dimensions[cell.column_letter].width = w
+    events = [(TECRIS_CHANGE, "第1110条第3項", "登録内容の変更があった日", "変更があった日から15日（休日等を除く）以内。業務完了まで15日に満たなければ省略できる")]
+    events += [(name, basis, base or "（書かない。期限を書く）", how) for name, basis, base, how in EVENTS]
+    for k, row in enumerate(events, 4):
+        for c, v in enumerate(row, 1):
+            cell = es.cell(row=k, column=c, value=v)
+            cell.font, cell.border, cell.alignment = _F, _BOX, Alignment(wrap_text=True, vertical="top")
+    es.page_setup.paperSize = es.PAPERSIZE_A4
+    es.page_setup.orientation = "landscape"
+    es.page_setup.fitToWidth, es.page_setup.fitToHeight = 1, 0
+    es.sheet_properties.pageSetUpPr.fitToPage = True
     if res.notes:
         ns = wb.create_sheet("確認事項")
         ns["A1"] = "確認事項"
