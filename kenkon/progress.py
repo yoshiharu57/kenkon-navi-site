@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import loans, meeting_items, report, sitework, submittals
+from . import loans, meeting_items, repairs, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
 PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
@@ -57,6 +57,7 @@ BUTTONS = {
     "delivery": "成果品をまとめる",
     "edelivery": "電子納品の事前確認",
     "completion": "完了検査の準備表を作る",
+    "repairs": "修補の管理表を作る",
 }
 
 
@@ -248,6 +249,16 @@ def steps(project: Path, led) -> list[Step]:
                    "完了検査の準備（成果品と管理状況の記録）", "completion",
                    "業務の終わりに作る（第1117条・第1119条。検査の前に記録がそろっているか）"))
 
+    rep = p / "drafts" / repairs.LIST_NAME
+    if rep.exists():
+        st = _made(_files(out, repairs.OUT_NAME), [rep], "修補（検査職員の指示）", "repairs")
+        left = repairs.open_items(p) or []
+        if st.status == DONE and left:
+            st.status, st.detail = CHECK, f"未完了・確認待ち {len(left)}件（完了の確認は検査職員の指示に従う。第1120条）"
+        s.append(st)
+    else:
+        s.append(Step("修補（検査職員の指示）", NA, "検査で修補を指示されたときに使う（第1120条）", "repairs"))
+
     zips = _files(out, "成果品_*.zip")
     if zips:
         s.append(_made(zips, _files(out, "*.docx") + _files(out, "*.xlsx") + _files(p / "delivery", "*"), "成果品のまとめ（ZIP）", "delivery"))
@@ -340,6 +351,11 @@ def deadlines(project: Path, led, today: date | None = None) -> list[Deadline]:
     for name, due in sitework.id_deadlines(p, today):
         items.append(Deadline(f"身分証明書の返却（{name}）", due, (due - today).days,
                               note="立入作業の完了後10日以内（休日等を除く）。第1116条第4項"))
+
+    for r in repairs.open_items(p) or []:
+        if r.due and not r.finished:
+            items.append(Deadline(f"修補の期限：{r.label}", r.due, (r.due - today).days,
+                                  note="検査職員の指示。第1120条第2項"))
 
     if end:
         zips = _files(out, "成果品_*.zip")

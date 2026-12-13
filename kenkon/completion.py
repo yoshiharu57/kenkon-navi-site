@@ -21,7 +21,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
-from . import delivery, loans, meeting_items, sitework, submittals
+from . import delivery, loans, meeting_items, repairs, sitework, submittals
 from .forms import wareki
 from .monthly import month_end, wareki_month
 
@@ -225,6 +225,12 @@ def _manage(p: Path, led, today: date, notes: list[str]) -> list[Row]:
     else:
         rows.append(Row(MANAGE, "貸与資料の返却等", "第1130条第6項", ACTION if n_open else READY,
                         f"返却・消去・破棄の記録がない {n_open}件（業務完了時に返却等）" if n_open else "すべて返却等の記録あり", "loans"))
+
+    left = repairs.open_items(p)
+    if left is not None:
+        rows.append(Row(MANAGE, "修補", "第1120条", ACTION if left else READY,
+                        f"未完了・確認待ち {len(left)}件（{_few([r.label for r in left])}）" if left
+                        else "すべて完了し、検査職員の確認済み", "repairs"))
 
     photos = [f for f in _files(p / "photos", "*") if f.suffix.lower() in (".jpg", ".jpeg", ".png")]
     if photos:

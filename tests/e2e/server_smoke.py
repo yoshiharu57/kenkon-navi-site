@@ -206,6 +206,9 @@ def main() -> int:
         # 完了検査の準備表：成果品と管理状況の記録がそろっているかの一覧
         assert "完了検査準備表.xlsx を作成しました" in run(c, d, "completion")
         download(c, d, "output/完了検査準備表.xlsx")
+        # 修補の管理表：記録の表（見出しだけ）を作る
+        assert "修補管理表.xlsx を作成しました" in run(c, d, "repairs")
+        download(c, d, "output/修補管理表.xlsx")
         # 期限の一覧（業務をまたいで）：画面・Excel・予定表（.ics）
         r = c.get("/deadlines", params={"days": 400})
         assert r.status_code == 200 and "期限の一覧" in r.text and "履行期限（成果品の納入）" in r.text, "期限の一覧が出ません"

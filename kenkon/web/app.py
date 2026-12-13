@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, agenda, bridge, changes, check, completion, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, agenda, bridge, changes, check, completion, repairs, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -617,6 +617,12 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         return (f"{res.path.name} を作成しました（{len(res.rows)}項目、要対応 {res.count(completion.ACTION)}件、"
                 f"技術者が確認 {res.count(completion.ENGINEER)}件）" + ("" if final else "（下書き表示つき）")
                 + "。検査を受けられるかどうかは主任技術者が判断してください")
+    if action == "repairs":
+        res = repairs.run(p, draft=not final)
+        made = f"記録の表（drafts/{repairs.LIST_NAME}）を作りました。" if res.created else ""
+        return (f"{made}{res.path.name} を作成しました（{len(res.repairs)}件、未完了・確認待ち {len(res.open)}件、"
+                f"確認事項 {len(res.notes)}件）" + ("" if final else "（下書き表示つき）")
+                + "。修補の指示と完了の記録は表を開いて技術者が書いてください")
     if action == "submittals":
         res = submittals.run(p, draft=not final)
         added = f"管理簿（drafts/{submittals.LIST_NAME}）に書類 {res.added}件を追加しました。" if res.added else ""

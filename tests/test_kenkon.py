@@ -1563,3 +1563,41 @@ def test_agenda(sample, tmp_path):
     uids = [line for line in text.split("\r\n") if line.startswith("UID:")]
     assert uids == [line for line in agenda.ics_text(res).split("\r\n") if line.startswith("UID:")]  # 毎回同じ
     assert agenda._esc("a,b;c\nd") == r"a\,b\;c\nd"
+
+
+def test_repairs(sample):
+    import csv
+    from kenkon import completion, progress, repairs
+    p = sample("design")
+    assert repairs.open_items(p) is None
+    assert any(s.label.startswith("修補") and s.status == progress.NA for s in progress.steps(p, ledger.load(p)))
+    res = repairs.run(p, today=date(2027, 3, 1))
+    assert res.created and not res.repairs and res.path.exists()
+    with (p / "drafts" / repairs.LIST_NAME).open("w", encoding="cp932", newline="") as f:  # Excel の CSV 保存
+        w = csv.writer(f)
+        w.writerow(repairs.COLUMNS)
+        w.writerow(["2027-03-02", "検査職員", "数量計算書の土工の集計に誤り", "数量計算書", "2027-03-09",
+                    "集計の式を直した", "2027-03-05", "2027-03-08", ""])
+        w.writerow(["2027/3/2", "検査職員", "報告書 第3章の図番号の重複", "報告書", "2027-03-09", "図番号を振り直した",
+                    "2027-03-10", "", ""])
+        w.writerow(["2027-03-02", "検査職員", "写真台帳の撮影日の抜け", "写真台帳", "", "", "", "", ""])
+        w.writerow(["2027-03-02", "検査職員", "照査報告書の日付", "照査報告書", "2027-03-09", "", "", "", ""])
+    today = date(2027, 3, 12)
+    res = repairs.run(p, today=today)
+    st = [r.state(today) for r in res.repairs]
+    assert st == ["完了（確認済み）", "完了（確認待ち）", "修補中", "期限を過ぎている"]
+    assert res.repairs[1].ordered == date(2027, 3, 2)
+    n = "\n".join(res.notes)
+    assert "修補2：修補期限（2027-03-09）より後に完了しています（2027-03-10）" in n
+    assert "修補2：完了の確認日が空欄です" in n
+    assert "修補3：修補期限が空欄です" in n
+    assert "修補4：修補期限（2027-03-09）を過ぎています" in n
+    assert len(res.open) == 3 and len(repairs.open_items(p)) == 3
+    # 期限：完了していない修補だけ（確認待ちの修補2は完了しているので期限には出さない）
+    dl = [d for d in progress.deadlines(p, ledger.load(p), today) if d.label.startswith("修補の期限")]
+    assert [d.label for d in dl] == ["修補の期限：修補4（照査報告書の日付）"] and dl[0].left == -3
+    step = next(s for s in progress.steps(p, ledger.load(p)) if s.label.startswith("修補"))
+    assert step.status == progress.CHECK and "3件" in step.detail
+    row = next(r for r in completion.run(p, today=today).rows if r.name == "修補")
+    assert row.state == completion.ACTION and "3件" in row.detail
+    assert repairs._day("2027-3", "x", notes := []) is None and notes
