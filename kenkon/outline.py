@@ -1,0 +1,210 @@
+"""参考報告書の章立てから報告書の下書きのひな形を作る（python -m kenkon outline、画面の「参考報告書の章立てから報告書のひな形を作る」）。
+
+参考報告書（projects/_参考報告書/<業務区分>/<参考業務>/。references.py で読み込んだもの）の章（第n章）と
+節（n.1、n.1.1 …）の見出しだけを取り出し、今回の業務の
+- drafts/報告書_章立て.md（章と節の一覧。report が章の抜けを確かめる）
+- drafts/報告書_第n章_<題名>.md（「# 第n章 題名」「## n.1 …」の見出しと、見出しごとの [要確認：…]）
+を作る。本文・数値・表の中身は写さない。見出しにある参考報告書の「写さない言葉」（業務名・橋梁名・地名など）は
+[要確認：今回の名称] に置き換える。AI 担当（report-drafter など）は、このひな形の [要確認] を今回の業務台帳と
+資料から書いて埋め、書き方・表の形は参考報告書の同じ節（ひな形に書いたページ）を参考にする。
+章・節の構成を今回の業務に合わせて足し引きするのは技術者が決める。
+既にある下書きは書き換えない（--force のときだけ作り直す）。参考にした章は drafts/参考にした報告書.md に書き足す。
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import references
+from .report import OUTLINE
+
+RECORD = "参考にした報告書.md"
+_PAGE = re.compile(r"^===== p\.(\d+) =====$")
+_SECTION = re.compile(r"^\s*(?P<nums>[0-9０-９]{1,2}(?:\s*[.．\-－]\s*[0-9０-９]{1,2}){1,2})[.．]?[\s　]*(?P<title>[^\s0-9０-９.．].{0,34}?)\s*$")
+_JP = re.compile(r"[ぁ-んァ-ヶ一-龥々]")
+
+
+class OutlineError(ValueError):
+    pass
+
+
+@dataclass
+class Heading:
+    level: int        # 1 章・2 節・3 項
+    number: str       # 「第1章」「1.1」「1.1.1」
+    title: str
+    page: int
+
+
+@dataclass
+class Result:
+    ref: str                       # 種類/参考業務/ファイル名
+    headings: list[Heading]
+    written: list[Path] = field(default_factory=list)
+    skipped: list[Path] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+
+def _nums(text: str) -> list[int]:
+    return [int(x) for x in re.split(r"\s*[.．\-－]\s*", unicodedata.normalize("NFKC", text).strip())]
+
+
+def sections(no: int, body: list[str]) -> list[Heading]:
+    """章の本文から節（n.m）と項（n.m.k）の見出しを、番号が順に並ぶものだけ拾う。"""
+    page, found = 0, []
+    for ln in body:
+        m = _PAGE.match(ln.strip())
+        if m:
+            page = int(m.group(1))
+            continue
+        if references._TOC_LINE.search(ln):
+            continue
+        m = _SECTION.match(ln)
+        if not m:
+            continue
+        title = m.group("title").strip()
+        if not (_JP.match(title[0]) or title[0] in "（(「【") or re.search(r"[、。]", title):
+            continue
+        nums = _nums(m.group("nums"))
+        if nums[0] != no:
+            continue
+        found.append((nums, title, page))
+    out, sec, sub = [], 0, 0
+    for nums, title, page in found:
+        if len(nums) == 2 and nums[1] == sec + 1:
+            sec, sub = nums[1], 0
+            out.append(Heading(2, f"{no}.{sec}", title, page))
+        elif len(nums) == 3 and sec and nums[1] == sec and nums[2] == sub + 1:
+            sub = nums[2]
+            out.append(Heading(3, f"{no}.{sec}.{sub}", title, page))
+    return out
+
+
+def _mask(title: str, words: list[str]) -> str:
+    for w in sorted(words, key=len, reverse=True):
+        if w and w in title:
+            title = title.replace(w, "[要確認：今回の名称]")
+        else:
+            flat = re.sub(r"\s+", "", w)
+            if flat and flat in re.sub(r"\s+", "", title) and flat != w:
+                title = re.sub(r"\s*".join(map(re.escape, flat)), "[要確認：今回の名称]", title)
+    return title
+
+
+def _safe(text: str) -> str:
+    text = re.sub(r"\[要確認[^\]]*\]", "", text)
+    return re.sub(r'[\\/:*?"<>|\s　()（）]+', "", text)[:20]
+
+
+def choose(projects: Path, kind: str, ref: str = "", file: str = "") -> tuple[references.Ref, references.Doc, list[str]]:
+    """使う参考報告書と文書を選ぶ。ref は「種類/参考業務」か参考業務の名前、file はファイル名。"""
+    res = references.prepare(projects)
+    refs = res.refs
+    if ref:
+        k, _, n = ref.rpartition("/")
+        refs = [r for r in refs if r.name == n and (not k or r.kind == k)]
+        if not refs:
+            raise OutlineError(f"参考報告書「{ref}」が見つかりません（projects/{references.ROOT_NAME}/<種類>/<参考業務>/）")
+    else:
+        refs = [r for r in refs if r.kind == kind] or []
+        if not refs:
+            raise OutlineError(f"{kind or '業務区分'}の参考報告書がありません。画面の「参考報告書」で過去の業務の報告書（PDF・Word・Excel）を入れて読み込んでください")
+    cands = []
+    for r in refs:
+        for d in r.docs:
+            if file and d.pdf.name != file:
+                continue
+            if d.chapters:
+                cands.append((r, d))
+    if not cands:
+        raise OutlineError("章（「第1章 …」）が見つかる参考報告書のファイルがありません" + (f"（{file}）" if file else "")
+                           + "。目次.md で章が分かれているか確かめてください")
+    # 報告書を先に（業務計画書・数量計算書などは後）。同じなら章の多いもの
+    cands.sort(key=lambda x: ("報告書" not in x[1].pdf.stem or "計画書" in x[1].pdf.stem, -len(x[1].chapters)))
+    others = [f"{r.kind}/{r.name}/{d.pdf.name}" for r, d in cands[1:]]
+    return cands[0][0], cands[0][1], others
+
+
+def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = False) -> Result:
+    from . import ledger
+    project = Path(project_dir)
+    led = ledger.load(project)
+    kind = str(led.get("業務区分") or "")
+    r, doc, others = choose(project.parent, kind, ref, file)
+    words = r.words
+    heads: list[Heading] = []
+    for ch in doc.chapters:
+        heads.append(Heading(1, f"第{ch.no}章", _mask(ch.title, words), ch.first_page))
+        body_path = r.path / ch.file
+        body = body_path.read_text(encoding="utf-8").splitlines() if body_path.exists() else []
+        for h in sections(ch.no, body):
+            heads.append(Heading(h.level, h.number, _mask(h.title, words), h.page))
+    name = f"{r.kind}/{r.name}/{doc.pdf.name}"
+    res = Result(name, heads)
+    drafts = project / "drafts"
+    drafts.mkdir(exist_ok=True)
+    unit = "シート" if doc.pdf.suffix.lower() == ".xlsx" else "p."
+
+    # 章立て
+    lines = ["# 報告書の章立て（案）", "",
+             f"【下書き】参考報告書（{name}）の章・節の見出しを基にした案。章・節の構成は、特記仕様書の業務内容に合わせて技術者が足し引きする。",
+             "本文・数値・表の中身は参考報告書から写さず、今回の業務台帳と資料から書く。", ""]
+    for h in heads:
+        lines.append(("  " * (h.level - 1)) + f"- {h.number} {h.title}")
+    _write(drafts / OUTLINE, "\n".join(lines) + "\n", force, res)
+
+    # 章ごとのひな形
+    for ch in doc.chapters:
+        mine = [h for h in heads if h.number == f"第{ch.no}章" or h.number.startswith(f"{ch.no}.")]
+        title = mine[0].title
+        out = [f"# 第{ch.no}章 {title}", ""]
+        for i, h in enumerate(mine):
+            if h.level > 1:
+                out += ["#" * h.level + f" {h.number} {h.title}", ""]
+            nxt = mine[i + 1] if i + 1 < len(mine) else None
+            if nxt is None or nxt.level <= h.level:
+                ref_page = f"p.{h.page}" if unit == "p." else f"{h.page}枚目のシート"
+                out += [f"[要確認：この{'章' if h.level == 1 else '節'}の本文を今回の業務台帳と資料から書く。"
+                        f"書き方・表の形は参考報告書 {r.name}「{doc.pdf.name}」{ref_page} を参考にし、数値・名称・結論は写さない]", ""]
+        fname = f"報告書_第{ch.no}章" + (f"_{_safe(title)}" if _safe(title) else "") + ".md"
+        existing = sorted(drafts.glob(f"報告書_第{ch.no}章*.md"))
+        target = drafts / fname
+        if existing and not force:
+            res.skipped += existing
+            continue
+        for e in existing:
+            if e != target:
+                e.unlink()
+        _write(target, "\n".join(out).rstrip() + "\n", True, res)
+
+    # 参考にした報告書の記録
+    rec = drafts / RECORD
+    entry = f"- 報告書の章立て（kenkon outline）：参考報告書 {name} 第1章〜第{doc.chapters[-1].no}章の章・節の見出し（本文は写していない）"
+    text = rec.read_text(encoding="utf-8") if rec.exists() else "# 参考にした報告書\n\n（成果品に入れない）\n\n"
+    if entry not in text:
+        rec.write_text(text.rstrip() + "\n" + entry + "\n", encoding="utf-8")
+
+    n_sec = sum(1 for h in heads if h.level > 1)
+    if not n_sec:
+        res.notes.append("節（n.1 …）の見出しが見つかりませんでした。章だけのひな形です")
+    masked = sum(1 for h in heads if "[要確認：今回の名称]" in h.title)
+    if masked:
+        res.notes.append(f"見出しの {masked}か所で、参考報告書の名称（写さない言葉）を [要確認：今回の名称] にしました")
+    if res.skipped:
+        res.notes.append("既にある下書きは書き換えていません：" + "、".join(p.name for p in res.skipped)
+                         + "（作り直すときは --force。書いた本文も消えます）")
+    if others:
+        res.notes.append("ほかに使える参考報告書：" + "、".join(others[:5]) + "（--ref・--file で選べる）")
+    res.notes.append("章・節の構成が今回の業務（特記仕様書の業務内容）に合っているかは技術者が確かめ、足し引きする")
+    return res
+
+
+def _write(path: Path, text: str, force: bool, res: Result) -> None:
+    if path.exists() and not force:
+        res.skipped.append(path)
+        return
+    path.write_text(text, encoding="utf-8")
+    res.written.append(path)

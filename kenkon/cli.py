@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import outline, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 from .hikari import fill_tokens
 
@@ -296,6 +296,16 @@ def cmd_report(a):
     res = report.run(_project(a.project), title=a.title, final=a.final)
     print(f"報告書を出力しました: {res.path}（{len(res.chapters)}章：" + "、".join(f"第{c.no}章" for c in res.chapters) + "）"
           + ("" if a.final else "（下書き表示つき）"))
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
+def cmd_outline(a):
+    res = outline.run(_project(a.project), ref=a.ref or "", file=a.file or "", force=a.force)
+    print(f"参考報告書 {res.ref} の章立て（章 {sum(1 for h in res.headings if h.level == 1)}・節と項 "
+          f"{sum(1 for h in res.headings if h.level > 1)}）から、報告書の下書きのひな形を作りました（{len(res.written)}ファイル）")
+    for p in res.written:
+        print(f"  作成: drafts/{p.name}")
     for w in res.notes:
         print(f"  確認: {w}")
 
@@ -716,6 +726,13 @@ def main(argv=None):
     s.add_argument("--title", help="書名（省略時は業務台帳の成果品の「…報告書」、なければ「報告書」）")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ。[要確認] が残っていると外せない）")
     s.set_defaults(func=cmd_report)
+
+    s = sub.add_parser("outline", help="参考報告書の章・節の見出しから、報告書の章立て（drafts/報告書_章立て.md）と章ごとの下書きのひな形（見出しと [要確認] だけ。本文は写さない）を作る")
+    s.add_argument("project")
+    s.add_argument("--ref", help="参考報告書（「設計/参考A」か参考業務の名前。省略時は業務区分と同じ種類から選ぶ）")
+    s.add_argument("--file", help="参考報告書のファイル名（例 報告書.pdf。省略時は名前に「報告書」を含み章の多いもの）")
+    s.add_argument("--force", action="store_true", help="既にある章立て・章の下書きを作り直す（書いた本文も消える）")
+    s.set_defaults(func=cmd_outline)
 
     s = sub.add_parser("changes", help="業務内容の変更対比表（当初と変更の数量。共通仕様書 第1121条・第1122条）を作る")
     s.add_argument("project")

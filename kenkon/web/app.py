@@ -24,7 +24,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, agenda, articles, kinds, deliverables, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, outline, agenda, articles, kinds, deliverables, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -642,6 +642,11 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         made = f"工程データのひな形（{schedule.FILE.as_posix()}）を業務台帳から作りました。日付を入れてから、もう一度作ってください。" if res.created else ""
         return (f"{made}{res.xlsx.name} と {res.md.name} を作成しました（確認事項 {len(res.notes)}件）。"
                 f"下書きに {schedule.TOKEN} と書くと、Wordにするときこの表が入ります")
+    if action == "outline":
+        res = outline.run(p)
+        notes = "。確認事項：" + "／".join(res.notes[:4]) if res.notes else ""
+        return (f"参考報告書 {res.ref} の章・節の見出しから、報告書の章立てと章の下書きのひな形を {len(res.written)}ファイル作りました"
+                f"（見出しと [要確認] だけ。本文は今回の業務台帳と資料から書く）{notes}")
     if action == "report":
         res = report.run(p, title=_safe_name(title.strip()) if title.strip() else None, final=final)
         notes = f"。確認事項 {len(res.notes)}件：" + "／".join(res.notes[:3]) + ("…" if len(res.notes) > 3 else "") if res.notes else ""

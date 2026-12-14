@@ -3435,3 +3435,82 @@ def test_word_excel_text(sample, tmp_path):
     assert any("架空" in wd for wd in ref.words)  # 表紙の業務名・地名は写さない言葉の候補
     s = next(x for x in references.summary(projects) if x["name"] == "参考A")
     assert s["pdfs"] == ["報告書.docx", "数量.xlsx"] and not s["stale"]
+
+
+OUTLINE_TEXT = """===== 報告書.pdf p.1 =====
+令和5年度 県道架空線 道路詳細設計業務委託
+報告書
+===== 報告書.pdf p.2 =====
+目 次
+第1章 業務概要 ………… 1
+1.1 業務目的 ………… 1
+===== 報告書.pdf p.3 =====
+第1章 業務概要
+1.1 業務目的
+本業務は架空川大橋の詳細設計である。
+1.2 架空川大橋の位置
+1.5 m の余裕を見込む。
+1.4 飛んだ番号
+===== 報告書.pdf p.4 =====
+1.3 業務内容
+1.3.1 設計計画
+1.3.2 現地踏査
+2.1 別の章の節
+===== 報告書.pdf p.5 =====
+第2章 設計条件
+2.1 道路規格
+第3種第3級（V=40km/h）。
+2.2 幅員構成
+===== 報告書.pdf p.6 =====
+第3章 比較検討
+表 3.1 比較表
+"""
+
+
+def test_outline(sample, monkeypatch):
+    """参考報告書の章・節の見出しから報告書の下書きのひな形を作る（本文は写さない）。"""
+    from kenkon import outline, pdftext, references, report
+    p = sample("design")
+    shutil.rmtree(p / "drafts", ignore_errors=True)
+    with pytest.raises(outline.OutlineError):
+        outline.run(p)  # 参考報告書がない
+    d = references.ensure_root(p.parent) / "設計" / "参考A"
+    d.mkdir()
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    (d / "業務計画書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    monkeypatch.setattr(pdftext, "extract", lambda path: (OUTLINE_TEXT.replace("報告書.pdf", Path(path).name), []))
+    references.prepare(p.parent)
+    (d / references.WORDS_NAME).write_text("架空川大橋\n", encoding="utf-8-sig")
+    res = outline.run(p)
+    assert res.ref == "設計/参考A/報告書.pdf" and any("業務計画書.pdf" in n for n in res.notes)
+    assert [(h.number, h.title, h.page) for h in res.headings] == [
+        ("第1章", "業務概要", 3), ("1.1", "業務目的", 3), ("1.2", "[要確認：今回の名称]の位置", 3),
+        ("1.3", "業務内容", 4), ("1.3.1", "設計計画", 4), ("1.3.2", "現地踏査", 4),
+        ("第2章", "設計条件", 5), ("2.1", "道路規格", 5), ("2.2", "幅員構成", 5), ("第3章", "比較検討", 6)]
+    ch1 = (p / "drafts" / "報告書_第1章_業務概要.md").read_text(encoding="utf-8")
+    assert ch1.startswith("# 第1章 業務概要\n\n## 1.1 業務目的\n\n[要確認：この節の本文を")
+    assert "### 1.3.1 設計計画" in ch1 and "## 1.3 業務内容\n\n### 1.3.1" in ch1  # 子の見出しがある節には [要確認] を置かない
+    assert "本業務は" not in ch1 and "1.5 m" not in ch1 and "飛んだ番号" not in ch1 and "架空川大橋" not in ch1
+    assert "報告書.pdf」p.4" in ch1
+    ch3 = (p / "drafts" / "報告書_第3章_比較検討.md").read_text(encoding="utf-8")
+    assert ch3.startswith("# 第3章 比較検討\n\n[要確認：この章の本文を") and "表 3.1" not in ch3
+    toc = (p / "drafts" / report.OUTLINE).read_text(encoding="utf-8")
+    assert "- 第2章 設計条件\n  - 2.1 道路規格" in toc and "    - 1.3.1 設計計画" in toc and "【下書き】" in toc
+    assert "設計/参考A/報告書.pdf 第1章〜第3章" in (p / "drafts" / outline.RECORD).read_text(encoding="utf-8")
+    # report でそのままつなげる（[要確認] が残っていることを知らせる）
+    rep = report.run(p)
+    assert [c.no for c in rep.chapters] == [1, 2, 3] and any("[要確認] が" in n for n in rep.notes)
+    # 既にある下書きは書き換えない
+    (p / "drafts" / "報告書_第1章_業務概要.md").write_text("# 第1章 業務概要\n\n書いた本文\n", encoding="utf-8")
+    res = outline.run(p)
+    assert not res.written and "書いた本文" in (p / "drafts" / "報告書_第1章_業務概要.md").read_text(encoding="utf-8")
+    assert any("書き換えていません" in n for n in res.notes)
+    assert (p / "drafts" / outline.RECORD).read_text(encoding="utf-8").count("kenkon outline") == 1
+    # ファイルを選ぶ・作り直す
+    res = outline.run(p, ref="設計/参考A", file="業務計画書.pdf", force=True)
+    assert res.ref == "設計/参考A/業務計画書.pdf" and "書いた本文" not in (p / "drafts" / "報告書_第1章_業務概要.md").read_text(encoding="utf-8")
+    with pytest.raises(outline.OutlineError):
+        outline.run(p, ref="設計/参考Z")
+    # 見出しの書き方の違い（「1.1.」「1.2業務内容」全角）。数値の行は拾わない
+    got = [(h.number, h.title) for h in outline.sections(1, ["1.1. 業務目的", "1.2業務内容", "１．３　設計計画", "1.4 m とする", "1-4 照査"])]
+    assert got == [("1.1", "業務目的"), ("1.2", "業務内容"), ("1.3", "設計計画"), ("1.4", "照査")]
