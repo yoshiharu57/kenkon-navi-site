@@ -235,3 +235,53 @@ def check(rel: str, path: Path, led: dict | None = None) -> tuple[list[tuple[str
         out.append(("OK", f"レイヤ {len(sfc.layers)}個・文字 {len(sfc.texts)}個を読み取り、レイヤ名・禁則文字・表題欄の言葉を確かめた。"
                     "線色・線種・文字の大きさ・データの欠落・紙図面との整合は SXF ブラウザで目視する", f"{CAD_GUIDE} 5-1（p.13）"))
     return out, sfc
+
+
+# 縮尺の文字（S=1:500、縮尺 1/500、V=1:100 H=1:500 など）。文字列全体が縮尺の書き方のものだけを見る
+# （法勾配 1:1.5 などを拾わないよう、分母は 5 以上の整数）
+_SCALE = re.compile(r"(?:(V|H)\s*=?\s*)?1\s*[:/]\s*(\d[\d,]*)")
+_SCALE_ONLY = re.compile(r"^(?:(?:縮尺|尺度|S|V|H)?\s*[=:]?\s*1\s*[:/]\s*\d[\d,]*\s*[,、]?\s*)+$")
+
+
+def scales(sfc: Sfc) -> list[tuple[str, int]]:
+    """図面の文字から縮尺を読む。[(V・H・空, 分母)]（重なりは除く、出てきた順）。"""
+    import unicodedata
+    out: list[tuple[str, int]] = []
+    for t in sfc.texts:
+        s = re.sub(r"[\s　]", "", unicodedata.normalize("NFKC", t)).upper()
+        if not _SCALE_ONLY.match(s):
+            continue
+        for vh, n in _SCALE.findall(s):
+            d = int(n.replace(",", ""))
+            if d >= 5 and (vh, d) not in out:
+                out.append((vh, d))
+    return out
+
+
+def scale_text(items: list[tuple[str, int]]) -> str:
+    return "、".join(f"{vh}={'1:'}{d}" if vh else f"1:{d}" for vh, d in items)
+
+
+def allowed_scales(spec: str) -> list[tuple[str, int, int]]:
+    """成果品一覧表の縮尺（1:50～1:100、V=1:100 H=1:500、1:500 または 1:1000 など）を [(V・H・空, 下限, 上限)] にする。
+    適宜・－ などで縮尺の定めがなければ空。"""
+    import unicodedata
+    s = unicodedata.normalize("NFKC", spec or "").replace(",", "").replace("~", "～")
+    out = []
+    for vh, a, b in re.findall(r"(?:(V|H)\s*=\s*)?1:(\d+)(?:\s*～\s*(?:1:)?(\d+))?", s):
+        lo, hi = int(a), int(b or a)
+        out.append((vh, min(lo, hi), max(lo, hi)))
+    return out
+
+
+def scale_fits(items: list[tuple[str, int]], spec: str) -> list[tuple[str, int]]:
+    """表の縮尺の範囲に入らない縮尺。範囲の定めがなければ空。"""
+    rng = allowed_scales(spec)
+    if not rng:
+        return []
+    bad = []
+    for vh, d in items:
+        cand = [r for r in rng if r[0] in (vh, "")] or rng
+        if not any(lo <= d <= hi for _, lo, hi in cand):
+            bad.append((vh, d))
+    return bad

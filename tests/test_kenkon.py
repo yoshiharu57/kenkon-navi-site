@@ -3163,6 +3163,20 @@ def test_deliverables(sample):
     assert len(res.missing) == n_miss - 3 * 1 - 2  # 路線図・平面図・縦断図（道路詳細設計）と報告書（2種別）
     rows_c = {r.name: r for r in completion.run(p).rows}
     assert rows_c["設計種別の成果品一覧表（図面・計算書）"].state == completion.ENGINEER
+    # 図面の SFC から縮尺を読み、表の縮尺と比べる（文字だけの目安）
+    txt = lambda s: f"text_string_feature('1','8','1','{s}','0','0','3.5','3.5','0','0','0','1','0')"  # noqa: E731
+    (p / "drawings" / "002D0PLZ-平面図.SFC").write_bytes(_sfc(["D-TTL"], [txt("縮　尺"), txt("Ｓ＝１：５００"), txt("1:1.5")]))
+    (p / "drawings" / "003D0LSZ-縦断図.SFC").write_bytes(_sfc(["D-TTL"], [txt("V=1:100 H=1:2000")]))
+    (p / "drawings" / "004D0PLZ-路線図.SFC").write_bytes(_sfc(["D-TTL"], [txt("路線図")]))
+    res = deliverables.run(p)
+    rows = {(r.kind, r.product.name): r for r in res.rows}
+    assert "002D0PLZ-平面図.SFC：1:500（表の範囲内）" in rows[("道路詳細設計", "平面図")].drawing_scale
+    r = rows[("道路詳細設計", "縦断図")]
+    assert r.scale_out and "H=1:2000 は表の範囲外" in r.drawing_scale and "03_縦断図.pdf" not in r.drawing_scale
+    assert "縮尺の文字が見当たらない" in rows[("道路詳細設計", "路線図")].drawing_scale
+    assert any("縮尺の範囲に入らない成果品が 1件" in n for n in res.notes)
+    ws = load_workbook(res.path)["成果品一覧表との照合"]
+    assert ws["J4"].value == "図面の縮尺（SFC）"
     # 道路編の種別がない設計業務・設計以外の業務
     data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
     data["業務内容"] = [{"項目": "下水道管渠詳細設計", "数量": 1, "単位": "式", "備考": ""}]
@@ -3300,6 +3314,14 @@ def _sfc(layers, feats):
 
 
 def test_cad_drawing(sample):
+    from kenkon import cad
+    assert cad.allowed_scales("V=1:50～1:100 H=1:200～1:1000") == [("V", 50, 100), ("H", 200, 1000)]
+    assert cad.allowed_scales("1:2500～1:50,000") == [("", 2500, 50000)] and cad.allowed_scales("適宜") == []
+    assert cad.allowed_scales("1:50 または 1:100") == [("", 50, 50), ("", 100, 100)]
+    sf = cad.Sfc([], ["S=1:500", "法勾配1:1.5", "1:1.5", "Ｖ＝１：１００　Ｈ＝１：５００", "縮尺 1/250"], [], "ascii")
+    assert cad.scales(sf) == [("", 500), ("V", 100), ("H", 500), ("", 250)]
+    assert cad.scale_fits([("V", 100), ("H", 2000)], "V=1:50～1:100 H=1:200～1:1000") == [("H", 2000)]
+    assert cad.scale_fits([("", 250)], "適宜") == []
     from kenkon import cad
     p = sample("design")
     d = p / "delivery"

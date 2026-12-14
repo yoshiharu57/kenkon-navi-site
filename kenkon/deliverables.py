@@ -14,6 +14,8 @@
   （図面・計算書・報告書）と縮尺を一覧にする。擁壁・函渠など一般構造物は第6408条第2項(5)により一般構造物として見る。
 - 各成果品の名前が、成果品の構成（delivery/成果品.yaml）の名称・ファイル、output/・delivery/・drawings/ の
   ファイル名にあるかを確かめる。名前だけを見る目安で、縮尺・記載内容・図面の枚数は照査で確かめる。
+- 見つかった図面が SFC・SFZ なら、表題欄などの縮尺の文字（S=1:500、V=1:100 H=1:500 など）を読み（cad.scales）、
+  表の縮尺の範囲に入るかを「図面の縮尺（SFC）」の列に示す（栃木県CAD製図基準運用ガイドライン 3-3 尺度。文字だけの目安）。
 - 特記仕様書に成果品の定めがあれば、それに従う（技術者が判断する）。
 """
 
@@ -74,6 +76,8 @@ class Row:
     product: Product
     state: str
     where: str = ""
+    drawing_scale: str = ""   # 図面（SFC・SFZ）の表題欄などから読んだ縮尺と、表の縮尺との照合
+    scale_out: bool = False   # 表の縮尺の範囲に入らない縮尺がある
 
 
 @dataclass
@@ -164,11 +168,14 @@ def run(project_dir: str | Path, draft: bool = True) -> Result:
     matches, rest = match([w for w in works if w], kinds)
     files, goods = _files(project), _delivery(project)
     rows = []
+    cache: dict[str, object] = {}
     for m in matches:
         for pr in m.kind.products:
             hits = find(pr.name, files, goods)
-            rows.append(Row(m.work, m.kind.name, f"{m.kind.part} {m.kind.table}（p.{m.kind.page}）", pr, FOUND if hits else MISSING,
-                            "、".join(hits[:3]) + (f" ほか{len(hits) - 3}件" if len(hits) > 3 else "")))
+            row = Row(m.work, m.kind.name, f"{m.kind.part} {m.kind.table}（p.{m.kind.page}）", pr, FOUND if hits else MISSING,
+                      "、".join(hits[:3]) + (f" ほか{len(hits) - 3}件" if len(hits) > 3 else ""))
+            row.drawing_scale, row.scale_out = _drawing_scales(project, pr, hits, cache)
+            rows.append(row)
     notes = []
     if not matches:
         notes.append("業務台帳の業務内容に、道路編・河川編の設計種別（道路詳細設計・一般構造物詳細設計・電線共同溝詳細設計・橋梁詳細設計・護岸詳細設計・樋門詳細設計など）が見当たりません。"
@@ -191,10 +198,44 @@ def run(project_dir: str | Path, draft: bool = True) -> Result:
     if miss:
         notes.append(f"名前が見当たらない成果品が {len(miss)}件 あります。作るか、ファイル名に成果品の名前（平面図・縦断図など）を入れてください。"
                      "特記仕様書に定めがあれば、それに従う")
-    notes.append(f"縮尺・記載内容・図面の枚数・提出部数は、特記仕様書とあわせて照査で確かめる（{source}）")
+    out = [r for r in rows if r.scale_out]
+    if out:
+        notes.append(f"図面（SFC・SFZ）の縮尺が成果品一覧表の縮尺の範囲に入らない成果品が {len(out)}件 あります："
+                     + "、".join(f"{r.kind} {r.product.name}" for r in out[:5]) + ("ほか" if len(out) > 5 else "")
+                     + "。特記仕様書・監督職員との協議で決めた縮尺か確かめる（栃木県CAD製図基準運用ガイドライン 3-3：用紙サイズに応じた尺度で作図）")
+    notes.append(f"縮尺・記載内容・図面の枚数・提出部数は、特記仕様書とあわせて照査で確かめる（{source}）。"
+                 "図面の SFC・SFZ があれば、表題欄などの縮尺の文字（S=1:500 など）を読んで表の縮尺と比べる（文字だけを見る目安）")
     res = Result(project / "output" / OUT_NAME, matches, rows, rest, notes)
     write_excel(res, led, res.path, draft)
     return res
+
+
+def _drawing_scales(project: Path, pr: Product, hits: list[str], cache: dict) -> tuple[str, bool]:
+    """見つかった図面のうち SFC・SFZ の縮尺を読み、表の縮尺と比べる。"""
+    from . import cad
+    sfcs = [h for h in hits if Path(h).suffix.lower() in (".sfc", ".sfz") and (project / h).is_file()]
+    if not sfcs:
+        return "", False
+    has_range = bool(cad.allowed_scales(pr.scale))
+    lines, out = [], False
+    for h in sfcs[:5]:
+        if h not in cache:
+            try:
+                cache[h] = cad.scales(cad.parse(project / h))
+            except (cad.CadError, OSError):
+                cache[h] = None
+        items = cache[h]
+        name = Path(h).name
+        if items is None:
+            lines.append(f"{name}：SFC として読めない")
+        elif not items:
+            lines.append(f"{name}：縮尺の文字が見当たらない")
+        else:
+            bad = cad.scale_fits(items, pr.scale)
+            out = out or bool(bad)
+            lines.append(f"{name}：{cad.scale_text(items)}" + (
+                f"（{cad.scale_text(bad)} は表の範囲外）" if bad else "（表の範囲内）" if has_range else "（表は適宜）"))
+    return "\n".join(lines), out
 
 
 def missing_count(project: Path, led) -> int | None:
@@ -228,22 +269,25 @@ def write_excel(res: Result, led, out: Path, draft: bool = True) -> Path:
     ws["A2"] = ("【下書き】" if draft else "") + f"業務番号 {led.get('業務番号') or ''}　成果品 {len(res.rows)}件（名前が見当たらない {len(res.missing)}件）。" \
         "栃木県 設計業務等共通仕様書 道路編 第6433条・第6517条・第6611条・第6716条・第6811条（表6.4.1〜6.4.8・表6.5.1〜6.5.12・表6.6.1・表6.7.1〜6.7.10・表6.8.1〜6.8.3）、河川編 第2323条（表2.3.1・2.3.2）。名前だけを見る目安で、縮尺・記載内容は照査で確かめる"
     ws["A2"].font = Font(name="游ゴシック", size=10, bold=draft, color="C00000" if draft else "000000")
-    ws.merge_cells("A2:I2")
+    ws.merge_cells("A2:J2")
     ws["A2"].alignment = Alignment(wrap_text=True, vertical="top")
     ws.row_dimensions[2].height = 30
     heads = [("No.", 5), ("業務内容", 18), ("設計種別（表）", 26), ("設計項目", 16), ("成果品", 18), ("縮尺", 30),
-             ("摘要", 24), ("状態", 13), ("見つかったところ", 40)]
+             ("摘要", 24), ("状態", 13), ("見つかったところ", 40), ("図面の縮尺（SFC）", 36)]
     for c, (h, w) in enumerate(heads, 1):
         cell = ws.cell(row=4, column=c, value=h)
         cell.font, cell.fill, cell.border = Font(name="游ゴシック", size=10, bold=True, color="FFFFFF"), _HEAD, _BOX
         cell.alignment = Alignment(horizontal="center", vertical="center")
         ws.column_dimensions[cell.column_letter].width = w
     for n, r in enumerate(res.rows, 1):
-        vals = [n, r.work, f"{r.kind}\n{r.table}", r.product.item, r.product.name, r.product.scale, r.product.note, r.state, r.where]
+        vals = [n, r.work, f"{r.kind}\n{r.table}", r.product.item, r.product.name, r.product.scale, r.product.note, r.state, r.where,
+                r.drawing_scale]
         for c, v in enumerate(vals, 1):
             cell = ws.cell(row=4 + n, column=c, value=v)
             cell.font, cell.border, cell.alignment = _F, _BOX, Alignment(wrap_text=True, vertical="top")
         ws.cell(row=4 + n, column=8).fill = _NG if r.state == MISSING else _OK
+        if r.scale_out:
+            ws.cell(row=4 + n, column=10).fill = _NG
     ws.freeze_panes = "A5"
     ws.print_title_rows = "4:4"
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
