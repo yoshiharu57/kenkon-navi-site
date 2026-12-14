@@ -3514,3 +3514,61 @@ def test_outline(sample, monkeypatch):
     # 見出しの書き方の違い（「1.1.」「1.2業務内容」全角）。数値の行は拾わない
     got = [(h.number, h.title) for h in outline.sections(1, ["1.1. 業務目的", "1.2業務内容", "１．３　設計計画", "1.4 m とする", "1-4 照査"])]
     assert got == [("1.1", "業務目的"), ("1.2", "業務内容"), ("1.3", "設計計画"), ("1.4", "照査")]
+
+
+PLAN_TEXT = """===== 業務計画書.pdf p.1 =====
+令和5年度 県道架空線 道路詳細設計業務委託
+業務計画書
+===== 業務計画書.pdf p.2 =====
+1. 業務概要
+1.1 業務目的
+架空川大橋の架替えに伴う設計である。
+1.2 業務内容
+===== 業務計画書.pdf p.3 =====
+2. 実施方針
+3. 業務工程
+4. 業務組織計画
+管理技術者 架空 一郎
+===== 業務計画書.pdf p.4 =====
+5. 打合せ計画
+6. 成果品の内容、部数
+7. 本業務は、架空川大橋の架替えに伴う詳細設計である
+"""
+
+
+def test_outline_plan(sample, monkeypatch):
+    """参考の業務計画書の見出しから drafts/業務計画書.md のひな形を作り、第1112条の記載事項を補う。"""
+    from kenkon import outline, pdftext, plancheck, references
+    p = sample("design")
+    shutil.rmtree(p / "drafts", ignore_errors=True)
+    d = references.ensure_root(p.parent) / "設計" / "参考A"
+    d.mkdir()
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    monkeypatch.setattr(pdftext, "extract", lambda path: (OUTLINE_TEXT, []))
+    references.prepare(p.parent)
+    with pytest.raises(outline.OutlineError):
+        outline.run(p, doc_kind="業務計画書")  # 業務計画書がない
+    (d / "業務計画書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    (d / "変更業務計画書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    monkeypatch.setattr(pdftext, "extract", lambda path: (
+        (PLAN_TEXT if "計画書" in Path(path).name else OUTLINE_TEXT).replace("業務計画書.pdf", Path(path).name), []))
+    references.prepare(p.parent, force=True)
+    (d / references.WORDS_NAME).write_text("架空川大橋\n架空 一郎\n", encoding="utf-8-sig")
+    res = outline.run(p, doc_kind="業務計画書")
+    assert res.ref == "設計/参考A/業務計画書.pdf" and [w.name for w in res.written] == ["業務計画書.md"]
+    md = (p / "drafts" / "業務計画書.md").read_text(encoding="utf-8")
+    assert md.startswith("# 業務計画書\n") and "業務名：町道サンプル線道路詳細設計業務委託" in md
+    assert "## 1. 業務概要\n\n### 1.1 業務目的\n\n[要確認：この節を" in md and "## 6. 成果品の内容、部数" in md and "## 7. 本業務は" not in md
+    assert "架空" not in md and "架替え" not in md  # 本文・氏名は写さない
+    # 第1112条の記載事項のうち見出しにないものを章として補う
+    for k, item in enumerate(["成果品の品質を確保するための計画", "使用する主な図書及び基準", "連絡体制（緊急時含む）",
+                              "使用する主な機器", "その他"], 7):
+        assert f"## {k}. {item}" in md
+    assert any("補いました" in n for n in res.notes)
+    assert not [r for r in plancheck.run(p).rows if r.group.startswith("第1112条") and r.state == plancheck.MISSING]
+    assert not any((p / "drafts").glob("報告書_第*章*.md"))
+    # 既にあれば書き換えない
+    res = outline.run(p, doc_kind="業務計画書")
+    assert not res.written and any("書き換えていません" in n for n in res.notes)
+    with pytest.raises(outline.OutlineError):
+        outline.run(p, doc_kind="照査報告書")

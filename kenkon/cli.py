@@ -301,9 +301,9 @@ def cmd_report(a):
 
 
 def cmd_outline(a):
-    res = outline.run(_project(a.project), ref=a.ref or "", file=a.file or "", force=a.force)
+    res = outline.run(_project(a.project), ref=a.ref or "", file=a.file or "", force=a.force, doc_kind=a.doc)
     print(f"参考報告書 {res.ref} の章立て（章 {sum(1 for h in res.headings if h.level == 1)}・節と項 "
-          f"{sum(1 for h in res.headings if h.level > 1)}）から、報告書の下書きのひな形を作りました（{len(res.written)}ファイル）")
+          f"{sum(1 for h in res.headings if h.level > 1)}）から、{a.doc}の下書きのひな形を作りました（{len(res.written)}ファイル）")
     for p in res.written:
         print(f"  作成: drafts/{p.name}")
     for w in res.notes:
@@ -727,11 +727,13 @@ def main(argv=None):
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ。[要確認] が残っていると外せない）")
     s.set_defaults(func=cmd_report)
 
-    s = sub.add_parser("outline", help="参考報告書の章・節の見出しから、報告書の章立て（drafts/報告書_章立て.md）と章ごとの下書きのひな形（見出しと [要確認] だけ。本文は写さない）を作る")
+    s = sub.add_parser("outline", help="参考報告書の章・節の見出しから、報告書（または --doc 業務計画書）の章立て（drafts/報告書_章立て.md）と章ごとの下書きのひな形（見出しと [要確認] だけ。本文は写さない）を作る")
     s.add_argument("project")
     s.add_argument("--ref", help="参考報告書（「設計/参考A」か参考業務の名前。省略時は業務区分と同じ種類から選ぶ）")
     s.add_argument("--file", help="参考報告書のファイル名（例 報告書.pdf。省略時は名前に「報告書」を含み章の多いもの）")
     s.add_argument("--force", action="store_true", help="既にある章立て・章の下書きを作り直す（書いた本文も消える）")
+    s.add_argument("--doc", choices=outline.KINDS, default="報告書",
+                   help="作る書類（報告書：章ごとのひな形、業務計画書：drafts/業務計画書.md。第1112条の記載事項がなければ補う）")
     s.set_defaults(func=cmd_outline)
 
     s = sub.add_parser("changes", help="業務内容の変更対比表（当初と変更の数量。共通仕様書 第1121条・第1122条）を作る")

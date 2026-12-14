@@ -9,6 +9,10 @@
 資料から書いて埋め、書き方・表の形は参考報告書の同じ節（ひな形に書いたページ）を参考にする。
 章・節の構成を今回の業務に合わせて足し引きするのは技術者が決める。
 既にある下書きは書き換えない（--force のときだけ作り直す）。参考にした章は drafts/参考にした報告書.md に書き足す。
+
+--doc 業務計画書 のときは、参考の業務計画書（名前に「計画書」を含むファイル。「1. 業務概要」の番号でもよい）の見出しから
+drafts/業務計画書.md の1ファイルを作り、共通仕様書 第1112条の記載事項（plancheck.ITEMS）が見出しになければ
+章として補う（[要確認] つき）。書いたら plancheck で記載事項・台帳と同じ氏名などを確かめる。
 """
 
 from __future__ import annotations
@@ -22,6 +26,8 @@ from . import references
 from .report import OUTLINE
 
 RECORD = "参考にした報告書.md"
+PLAN_NAME = "業務計画書.md"
+KINDS = ("報告書", "業務計画書")
 _PAGE = re.compile(r"^===== p\.(\d+) =====$")
 _SECTION = re.compile(r"^\s*(?P<nums>[0-9０-９]{1,2}(?:\s*[.．\-－]\s*[0-9０-９]{1,2}){1,2})[.．]?[\s　]*(?P<title>[^\s0-9０-９.．].{0,34}?)\s*$")
 _JP = re.compile(r"[ぁ-んァ-ヶ一-龥々]")
@@ -99,7 +105,7 @@ def _safe(text: str) -> str:
     return re.sub(r'[\\/:*?"<>|\s　()（）]+', "", text)[:20]
 
 
-def choose(projects: Path, kind: str, ref: str = "", file: str = "") -> tuple[references.Ref, references.Doc, list[str]]:
+def choose(projects: Path, kind: str, ref: str = "", file: str = "", plan: bool = False) -> tuple[references.Ref, references.Doc, list[str]]:
     """使う参考報告書と文書を選ぶ。ref は「種類/参考業務」か参考業務の名前、file はファイル名。"""
     res = references.prepare(projects)
     refs = res.refs
@@ -122,18 +128,32 @@ def choose(projects: Path, kind: str, ref: str = "", file: str = "") -> tuple[re
     if not cands:
         raise OutlineError("章（「第1章 …」）が見つかる参考報告書のファイルがありません" + (f"（{file}）" if file else "")
                            + "。目次.md で章が分かれているか確かめてください")
-    # 報告書を先に（業務計画書・数量計算書などは後）。同じなら章の多いもの
-    cands.sort(key=lambda x: ("報告書" not in x[1].pdf.stem or "計画書" in x[1].pdf.stem, -len(x[1].chapters)))
+    if plan and not file:
+        cands = [c for c in cands if _is_plan(c[1].pdf.stem)]
+        if not cands:
+            raise OutlineError("章（「第1章 …」「1. …」）が見つかる参考の業務計画書（名前に「計画書」を含むファイル）がありません")
+    # 報告書を先に（業務計画書・数量計算書などは後）。業務計画書のときは業務計画書を先に。同じなら章の多いもの
+    if plan:
+        cands.sort(key=lambda x: ("業務計画書" not in x[1].pdf.stem, -len(x[1].chapters)))
+    else:
+        cands.sort(key=lambda x: ("報告書" not in x[1].pdf.stem or "計画書" in x[1].pdf.stem, -len(x[1].chapters)))
     others = [f"{r.kind}/{r.name}/{d.pdf.name}" for r, d in cands[1:]]
     return cands[0][0], cands[0][1], others
 
 
-def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = False) -> Result:
+def _is_plan(stem: str) -> bool:
+    return "計画書" in stem and not any(w in stem for w in ("変更", "照査"))
+
+
+def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = False, doc_kind: str = "報告書") -> Result:
     from . import ledger
     project = Path(project_dir)
     led = ledger.load(project)
     kind = str(led.get("業務区分") or "")
-    r, doc, others = choose(project.parent, kind, ref, file)
+    if doc_kind not in KINDS:
+        raise OutlineError(f"作る書類は {'・'.join(KINDS)} のどれかです：{doc_kind}")
+    plan = doc_kind == "業務計画書"
+    r, doc, others = choose(project.parent, kind, ref, file, plan)
     words = r.words
     heads: list[Heading] = []
     for ch in doc.chapters:
@@ -147,6 +167,10 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
     drafts = project / "drafts"
     drafts.mkdir(exist_ok=True)
     unit = "シート" if doc.pdf.suffix.lower() == ".xlsx" else "p."
+    if plan:
+        _plan(project, led, r, doc, name, heads, force, res, unit)
+        _finish(drafts, res, name, doc, others, "業務計画書の章立て")
+        return res
 
     # 章立て
     lines = ["# 報告書の章立て（案）", "",
@@ -180,9 +204,15 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
                 e.unlink()
         _write(target, "\n".join(out).rstrip() + "\n", True, res)
 
+    _finish(drafts, res, name, doc, others, "報告書の章立て")
+    return res
+
+
+def _finish(drafts: Path, res: Result, name: str, doc, others: list[str], what: str) -> None:
+    heads = res.headings
     # 参考にした報告書の記録
     rec = drafts / RECORD
-    entry = f"- 報告書の章立て（kenkon outline）：参考報告書 {name} 第1章〜第{doc.chapters[-1].no}章の章・節の見出し（本文は写していない）"
+    entry = f"- {what}（kenkon outline）：参考報告書 {name} 第1章〜第{doc.chapters[-1].no}章の章・節の見出し（本文は写していない）"
     text = rec.read_text(encoding="utf-8") if rec.exists() else "# 参考にした報告書\n\n（成果品に入れない）\n\n"
     if entry not in text:
         rec.write_text(text.rstrip() + "\n" + entry + "\n", encoding="utf-8")
@@ -199,7 +229,43 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
     if others:
         res.notes.append("ほかに使える参考報告書：" + "、".join(others[:5]) + "（--ref・--file で選べる）")
     res.notes.append("章・節の構成が今回の業務（特記仕様書の業務内容）に合っているかは技術者が確かめ、足し引きする")
-    return res
+
+
+def _plan(project: Path, led, r, doc, name: str, heads: list[Heading], force: bool, res: Result, unit: str) -> None:
+    """業務計画書のひな形（drafts/業務計画書.md の1ファイル）。第1112条の記載事項が見出しになければ節を補う。"""
+    from . import plancheck
+    target = project / "drafts" / PLAN_NAME
+    page = lambda h: f"p.{h.page}" if unit == "p." else f"{h.page}枚目のシート"  # noqa: E731
+    out = ["# 業務計画書", "",
+           f"【下書き】参考の業務計画書（{name}）の章・節の見出しを基にしたひな形。本文・数値・氏名は写さず、"
+           f"今回の業務台帳・特記仕様書から書く。章・節の構成は技術者が決める。", "",
+           f"業務名：{led.get('業務名') or '[要確認：業務名]'}", ""]
+    for i, h in enumerate(heads):
+        number = h.number.removeprefix("第").removesuffix("章") + "." if h.level == 1 else h.number
+        out += ["#" * (h.level + 1) + f" {number} {h.title}", ""]
+        nxt = heads[i + 1] if i + 1 < len(heads) else None
+        if nxt is None or nxt.level <= h.level:
+            out += [f"[要確認：この{'章' if h.level == 1 else '節'}を今回の業務台帳と特記仕様書から書く。"
+                    f"書き方・表の形は参考の業務計画書 {r.name}「{doc.pdf.name}」{page(h)} を参考にし、数値・名称・氏名は写さない]", ""]
+    titles = [h.title for h in heads]
+    added = []
+    for item, words, nots in plancheck.ITEMS:
+        if not plancheck._match(titles, words, nots):
+            added.append(item)
+    if added:
+        n = max((int(h.number.removeprefix("第").removesuffix("章")) for h in heads if h.level == 1), default=0)
+        for k, item in enumerate(added, n + 1):
+            out += [f"## {k}. {item}", "",
+                    f"[要確認：{plancheck.BASIS}の記載事項「{item}」。参考の業務計画書の見出しにないので補った。"
+                    "今回の業務台帳・特記仕様書から書くか、ほかの章に含めるなら見出しを合わせる]", ""]
+        res.notes.append("第1112条の記載事項のうち参考の業務計画書の見出しにないものを章として補いました："
+                         + "、".join(added))
+    if target.exists() and not force:
+        res.skipped.append(target)
+        return
+    target.write_text("\n".join(out).rstrip() + "\n", encoding="utf-8")
+    res.written.append(target)
+    res.notes.append("書いたら「業務計画書の記載事項を確かめる」（plancheck）で記載事項・台帳と同じ氏名などを確かめる")
 
 
 def _write(path: Path, text: str, force: bool, res: Result) -> None:

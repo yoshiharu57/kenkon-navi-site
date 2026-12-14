@@ -172,7 +172,7 @@ def _headings(pg: list[tuple[int, list[str]]], pattern: re.Pattern) -> list[tupl
             if m:
                 n = _num(m.group("no"))
                 title = (m.group("title") or "").strip()
-                if n and not re.search(r"[、。]", title):
+                if n and "。" not in title and not ("、" in title and len(title) > 15):  # 「成果品の内容、部数」のような短い見出しはよい
                     found.append((k, page, n, title))
     # 1, 2, 3 … と順に並ぶものを前から拾う
     chain, want = [], 1

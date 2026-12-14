@@ -642,8 +642,12 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         made = f"工程データのひな形（{schedule.FILE.as_posix()}）を業務台帳から作りました。日付を入れてから、もう一度作ってください。" if res.created else ""
         return (f"{made}{res.xlsx.name} と {res.md.name} を作成しました（確認事項 {len(res.notes)}件）。"
                 f"下書きに {schedule.TOKEN} と書くと、Wordにするときこの表が入ります")
-    if action == "outline":
-        res = outline.run(p)
+    if action in ("outline", "outline_plan"):
+        res = outline.run(p, doc_kind="業務計画書" if action == "outline_plan" else "報告書")
+        if action == "outline_plan":
+            notes = "。確認事項：" + "／".join(res.notes[:4]) if res.notes else ""
+            return (f"参考の業務計画書 {res.ref} の章・節の見出しから、業務計画書の下書きのひな形を"
+                    f"{'作りました（drafts/業務計画書.md。見出しと [要確認] だけ）' if res.written else '作りませんでした'}{notes}")
         notes = "。確認事項：" + "／".join(res.notes[:4]) if res.notes else ""
         return (f"参考報告書 {res.ref} の章・節の見出しから、報告書の章立てと章の下書きのひな形を {len(res.written)}ファイル作りました"
                 f"（見出しと [要確認] だけ。本文は今回の業務台帳と資料から書く）{notes}")
