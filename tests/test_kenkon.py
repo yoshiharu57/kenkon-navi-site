@@ -3572,3 +3572,47 @@ def test_outline_plan(sample, monkeypatch):
     assert not res.written and any("書き換えていません" in n for n in res.notes)
     with pytest.raises(outline.OutlineError):
         outline.run(p, doc_kind="照査報告書")
+
+
+def test_outline_tables(sample):
+    """Word の参考報告書の表は、見出しの行（列の名前）だけを表の形としてひな形に入れる。"""
+    from docx import Document
+    from kenkon import outline, references
+    p = sample("design")
+    shutil.rmtree(p / "drafts", ignore_errors=True)
+    d = references.ensure_root(p.parent) / "設計" / "参考W"
+    d.mkdir()
+    doc = Document()
+    doc.add_paragraph("令和5年度 架空線道路詳細設計業務委託 報告書")
+    doc.add_heading("第1章 業務概要", level=1)
+    t = doc.add_table(rows=2, cols=2)
+    t.cell(0, 0).text, t.cell(0, 1).text = "項目", "内容"
+    t.cell(1, 0).text, t.cell(1, 1).text = "業務名", "架空線道路詳細設計"
+    doc.add_paragraph("1.1 業務数量")
+    t = doc.add_table(rows=3, cols=3)
+    for r, row in enumerate([("工種", "数量", "単位"), ("道路詳細設計", "1.2", "km"), ("擁壁", "120", "m")]):
+        for c, v in enumerate(row):
+            t.cell(r, c).text = v
+    t = doc.add_table(rows=1, cols=2)          # 1行目が数値の表は使わない
+    t.cell(0, 0).text, t.cell(0, 1).text = "延長 120m", "幅員 5.5m"
+    doc.add_paragraph("1.2 架空川の概要")
+    t = doc.add_table(rows=1, cols=2)
+    t.cell(0, 0).text, t.cell(0, 1).text = "架空川", "流域面積"
+    doc.add_heading("第2章 設計条件", level=1)
+    doc.add_paragraph("2.1 道路規格")
+    doc.save(d / "報告書.docx")
+    references.prepare(p.parent)
+    (d / references.WORDS_NAME).write_text("架空川\n", encoding="utf-8-sig")
+    res = outline.run(p)
+    ch1 = (p / "drafts" / "報告書_第1章_業務概要.md").read_text(encoding="utf-8")
+    assert ch1.startswith("# 第1章 業務概要\n\n参考の表の形（p.1。") and "| 項目 | 内容 |\n|---|---|\n| [要確認：今回の値] |  |" in ch1
+    assert "## 1.1 業務数量\n\n参考の表の形" in ch1 and "| 工種 | 数量 | 単位 |\n|---|---|---|\n| [要確認：今回の値] |  |  |" in ch1
+    assert "道路詳細設計" not in ch1 and "120" not in ch1 and "1.2 km" not in ch1 and "延長" not in ch1
+    assert "## 1.2 [要確認：今回の名称]の概要" in ch1 and "| [要確認：今回の名称] | 流域面積 |" in ch1
+    assert any("表 3個の見出しの行" in n for n in res.notes)
+    assert outline.table_head("令和5年度｜報告") is None and outline.table_head("a") is None and outline.table_head("工種｜数量") == ["工種", "数量"]
+    # Word にしても表になる
+    from kenkon import report
+    out = report.run(p).path
+    from docx import Document as D
+    assert len(D(out).tables) >= 3

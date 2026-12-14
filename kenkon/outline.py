@@ -4,7 +4,8 @@
 節（n.1、n.1.1 …）の見出しだけを取り出し、今回の業務の
 - drafts/報告書_章立て.md（章と節の一覧。report が章の抜けを確かめる）
 - drafts/報告書_第n章_<題名>.md（「# 第n章 題名」「## n.1 …」の見出しと、見出しごとの [要確認：…]）
-を作る。本文・数値・表の中身は写さない。見出しにある参考報告書の「写さない言葉」（業務名・橋梁名・地名など）は
+を作る。本文・数値・表の中身は写さない。Word の参考報告書の表は、見出しの行（列の名前）だけを「参考の表の形」として
+見出しの下に入れ、中身の行は [要確認：今回の値] にする（数値・年・長い文を含む行は見出しの行として使わない。1つの見出しに3個まで）。見出しにある参考報告書の「写さない言葉」（業務名・橋梁名・地名など）は
 [要確認：今回の名称] に置き換える。AI 担当（report-drafter など）は、このひな形の [要確認] を今回の業務台帳と
 資料から書いて埋め、書き方・表の形は参考報告書の同じ節（ひな形に書いたページ）を参考にする。
 章・節の構成を今回の業務に合わせて足し引きするのは技術者が決める。
@@ -43,6 +44,7 @@ class Heading:
     number: str       # 「第1章」「1.1」「1.1.1」
     title: str
     page: int
+    tables: list[tuple[int, list[str]]] = field(default_factory=list)  # 参考の表の見出しの行（ページ, セル）
 
 
 @dataclass
@@ -60,8 +62,36 @@ def _nums(text: str) -> list[int]:
 
 def sections(no: int, body: list[str]) -> list[Heading]:
     """章の本文から節（n.m）と項（n.m.k）の見出しを、番号が順に並ぶものだけ拾う。"""
-    page, found = 0, []
-    for ln in body:
+    return scan(no, body)[0]
+
+
+def table_head(line: str) -> list[str] | None:
+    """Word の表の行（pdftext が「｜」でつないだもの）を見出しの行として使えるならセルの一覧。
+    数値・年・長い文を含む行は表の中身なので使わない。"""
+    if "｜" not in line:
+        return None
+    cells = [c.strip() for c in line.split("｜")]
+    if sum(1 for c in cells if c) < 2 or len(cells) > 12:
+        return None
+    for c in cells:
+        n = unicodedata.normalize("NFKC", c)
+        if len(c) > 20 or re.search(r"\d{2,}|\d+\.\d|[。、]", n) or re.search(r"(令和|平成|昭和)\s*\d", n):
+            return None
+    return cells
+
+
+def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, list[str]]]]:
+    """節・項の見出し（Heading。tables に、その見出しの下にある表の見出しの行）と、章の最初の節より前の表。"""
+    page, found, tables, prev_table = 0, [], [], False
+    for idx, ln in enumerate(body):
+        if "｜" in ln:
+            if not prev_table:
+                cells = table_head(ln)
+                if cells:
+                    tables.append((idx, page, cells))
+            prev_table = True
+            continue
+        prev_table = False
         m = _PAGE.match(ln.strip())
         if m:
             page = int(m.group(1))
@@ -77,15 +107,35 @@ def sections(no: int, body: list[str]) -> list[Heading]:
         nums = _nums(m.group("nums"))
         if nums[0] != no:
             continue
-        found.append((nums, title, page))
-    out, sec, sub = [], 0, 0
-    for nums, title, page in found:
+        found.append((nums, title, page, idx))
+    out, at, sec, sub = [], [], 0, 0
+    for nums, title, page, idx in found:
         if len(nums) == 2 and nums[1] == sec + 1:
             sec, sub = nums[1], 0
             out.append(Heading(2, f"{no}.{sec}", title, page))
+            at.append(idx)
         elif len(nums) == 3 and sec and nums[1] == sec and nums[2] == sub + 1:
             sub = nums[2]
             out.append(Heading(3, f"{no}.{sec}.{sub}", title, page))
+            at.append(idx)
+    first = []
+    for idx, page, cells in tables:
+        owner = next((h for h, i in zip(reversed(out), reversed(at)) if i < idx), None)
+        target = owner.tables if owner else first
+        if len(target) < 3 and cells not in [c for _, c in target]:
+            target.append((page, cells))
+    return out, first
+
+
+def table_md(h: Heading, unit: str) -> list[str]:
+    """参考の表の形（見出しの行だけ）。中身の行は [要確認]。"""
+    out = []
+    for page, cells in h.tables:
+        where = f"p.{page}" if unit == "p." else f"{page}枚目のシート"
+        out += [f"参考の表の形（{where}。見出しの行だけ。列は今回の業務に合わせて足し引きする）：", "",
+                "| " + " | ".join(c or " " for c in cells) + " |",
+                "|" + "---|" * len(cells),
+                "| [要確認：今回の値] |" + "  |" * (len(cells) - 1), ""]
     return out
 
 
@@ -160,8 +210,11 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
         heads.append(Heading(1, f"第{ch.no}章", _mask(ch.title, words), ch.first_page))
         body_path = r.path / ch.file
         body = body_path.read_text(encoding="utf-8").splitlines() if body_path.exists() else []
-        for h in sections(ch.no, body):
-            heads.append(Heading(h.level, h.number, _mask(h.title, words), h.page))
+        secs, first = scan(ch.no, body)
+        heads[-1].tables = [(pg, [_mask(c, words) for c in cells]) for pg, cells in first]
+        for h in secs:
+            heads.append(Heading(h.level, h.number, _mask(h.title, words), h.page,
+                                 [(pg, [_mask(c, words) for c in cells]) for pg, cells in h.tables]))
     name = f"{r.kind}/{r.name}/{doc.pdf.name}"
     res = Result(name, heads)
     drafts = project / "drafts"
@@ -188,6 +241,7 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
         for i, h in enumerate(mine):
             if h.level > 1:
                 out += ["#" * h.level + f" {h.number} {h.title}", ""]
+            out += table_md(h, unit)
             nxt = mine[i + 1] if i + 1 < len(mine) else None
             if nxt is None or nxt.level <= h.level:
                 ref_page = f"p.{h.page}" if unit == "p." else f"{h.page}枚目のシート"
@@ -220,6 +274,9 @@ def _finish(drafts: Path, res: Result, name: str, doc, others: list[str], what: 
     n_sec = sum(1 for h in heads if h.level > 1)
     if not n_sec:
         res.notes.append("節（n.1 …）の見出しが見つかりませんでした。章だけのひな形です")
+    n_tab = sum(len(h.tables) for h in heads)
+    if n_tab:
+        res.notes.append(f"参考の表 {n_tab}個の見出しの行（列の名前）を表の形として入れました（中身の行は [要確認：今回の値]）")
     masked = sum(1 for h in heads if "[要確認：今回の名称]" in h.title)
     if masked:
         res.notes.append(f"見出しの {masked}か所で、参考報告書の名称（写さない言葉）を [要確認：今回の名称] にしました")
@@ -243,6 +300,7 @@ def _plan(project: Path, led, r, doc, name: str, heads: list[Heading], force: bo
     for i, h in enumerate(heads):
         number = h.number.removeprefix("第").removesuffix("章") + "." if h.level == 1 else h.number
         out += ["#" * (h.level + 1) + f" {number} {h.title}", ""]
+        out += table_md(h, unit)
         nxt = heads[i + 1] if i + 1 < len(heads) else None
         if nxt is None or nxt.level <= h.level:
             out += [f"[要確認：この{'章' if h.level == 1 else '節'}を今回の業務台帳と特記仕様書から書く。"
