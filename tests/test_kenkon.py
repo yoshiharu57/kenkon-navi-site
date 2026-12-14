@@ -1907,7 +1907,7 @@ def test_references(sample, monkeypatch):
     (projects / references.ROOT_NAME / "環境調査" / "参考C").mkdir()
     res = references.prepare(projects)
     n = "\n".join(res.notes)
-    assert "橋梁点検/参考B/b.pdf：文字が取れません（スキャンした画像の PDF）" in n and "環境調査/参考C：PDF がありません" in n
+    assert "橋梁点検/参考B/b.pdf：文字が取れません（スキャンした画像の PDF）" in n and "環境調査/参考C：報告書・業務計画書のファイルがありません" in n
     assert not (e / references.WORDS_NAME).exists()
 
     def broken(path):
@@ -3372,3 +3372,66 @@ def test_cad_drawing(sample):
     assert ("delivery/002D0STZ-擁壁構造図.SFC", "0", "合わない", 0, None) in rows
     assert ("delivery/001D0PLZ-平面図.SFC", "D-TTL", "合う", 10, "黄・白") in rows
     assert ws.cell(row=5, column=1).value == "delivery/001D0PLZ-平面図.SFC"
+
+
+def test_word_excel_text(sample, tmp_path):
+    """Word（.docx）・Excel（.xlsx）からも文字を取り出す（発注者資料・参考報告書）。"""
+    from docx import Document
+    from docx.enum.text import WD_BREAK
+    from openpyxl import Workbook
+    from kenkon import pdftext, references
+    doc = Document()
+    doc.add_paragraph("令和5年度 架空道路詳細設計業務委託 報告書")
+    doc.add_paragraph("").add_run().add_break(WD_BREAK.PAGE)
+    doc.add_heading("業務概要", level=1)          # 自動の章番号の見出し：「第1章」を補う
+    doc.add_paragraph("本業務は架空町の道路詳細設計である。")
+    t = doc.add_table(rows=2, cols=3)
+    t.cell(0, 0).text, t.cell(0, 1).text, t.cell(0, 2).text = "項目", "数量", "単位"
+    t.cell(1, 0).text, t.cell(1, 1).text, t.cell(1, 2).text = "道路詳細設計", "1.0", "km"
+    doc.add_paragraph("").add_run().add_break(WD_BREAK.PAGE)
+    doc.add_heading("第2章 設計条件", level=1)     # 本文に「第2章」があればそのまま
+    doc.add_paragraph("設計速度は 40km/h とした。")
+    w = tmp_path / "報告書.docx"
+    doc.save(w)
+    text, empty = pdftext.extract(w)
+    assert "===== 報告書.docx p.3 =====" in text and "p.4" not in text and empty == []
+    assert "第1章 業務概要" in text and "第2章 設計条件" in text and "第2章 第2章" not in text
+    assert "道路詳細設計｜1.0｜km" in text
+    wb = Workbook()
+    wb.active.title = "数量総括"
+    wb.active.append(["工種", "数量", None])
+    wb.active.append(["掘削", 120.5])
+    wb.create_sheet("空")
+    x = tmp_path / "数量.xlsx"
+    wb.save(x)
+    text, empty = pdftext.extract(x)
+    assert "===== 数量.xlsx p.1 =====\n［数量総括］\n工種\t数量\n掘削\t120.5" in text and empty == [2]
+    assert pdftext.text_stem(w) == "報告書_docx" and pdftext.text_stem(tmp_path / "a.pdf") == "a"
+    # 発注者資料の取り出し（input/）：PDF と同じ名前でも重ならない。古い形式は読まない
+    p = sample("design")
+    (p / "input").mkdir(exist_ok=True)
+    shutil.copy(w, p / "input" / "特記仕様書.docx")
+    (p / "input" / "古い.doc").write_bytes(b"x")
+    (p / "input" / "~$特記仕様書.docx").write_bytes(b"x")
+    res = pdftext.extract_dir(p / "input", p / "input" / "_text")
+    names = [d.name for d, _ in res]
+    assert "特記仕様書_docx.txt" in names and not any("古い" in n or "~$" in n for n in names)
+    assert [o.name for o in pdftext.old_formats(p / "input")] == ["古い.doc"]
+    # 参考報告書：Word を章ごとに分ける
+    projects = p.parent
+    d = references.ensure_root(projects) / "設計" / "参考A"
+    d.mkdir(parents=True)
+    shutil.copy(w, d / "報告書.docx")
+    shutil.copy(x, d / "数量.xlsx")
+    (d / "旧.xls").write_bytes(b"x")
+    res = references.prepare(projects)
+    ref = next(r for r in res.refs if r.name == "参考A")
+    docs = {x.pdf.name: x for x in ref.docs}
+    assert [c.title for c in docs["報告書.docx"].chapters] == ["業務概要", "設計条件"]
+    assert (d / "_text" / "報告書_docx_第1章.txt").read_text(encoding="utf-8").count("道路詳細設計｜1.0｜km") == 1
+    idx = (d / "目次.md").read_text(encoding="utf-8")
+    assert "_text/報告書_docx.txt（3ページ（Word のページは目安））" in idx and "_text/数量_xlsx.txt（2シート）" in idx
+    assert any("旧.xls" in n and "古い形式" in n for n in res.notes)
+    assert any("架空" in wd for wd in ref.words)  # 表紙の業務名・地名は写さない言葉の候補
+    s = next(x for x in references.summary(projects) if x["name"] == "参考A")
+    assert s["pdfs"] == ["報告書.docx", "数量.xlsx"] and not s["stale"]

@@ -440,8 +440,8 @@ def test_references_page(web):
                    files=[("files", ("報告書.pdf", buf.getvalue(), "application/pdf"))], follow_redirects=True)
     assert "1件をアップロードしました" in r.text and "まだ読み込んでいません" in r.text
     r = admin.post("/references/upload", data={"csrf": csrf, "kind": "設計", "name": name},
-                   files=[("files", ("報告書.docx", b"x", "application/octet-stream"))])
-    assert r.status_code == 403
+                   files=[("files", ("報告書.doc", b"x", "application/octet-stream"))])
+    assert r.status_code == 403  # PDF・Word（.docx）・Excel（.xlsx）だけ。古い形式は保存し直す
     r = admin.post("/references/run", data={"csrf": csrf}, follow_redirects=True)
     assert "参考報告書 1業務を読み込みました（確認事項 1件）" in r.text and "まだ読み込んでいません" not in r.text
     assert (d / references.INDEX_NAME).exists() and "_text/報告書.txt" in r.text

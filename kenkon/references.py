@@ -1,15 +1,17 @@
 """参考報告書（過去の業務の報告書・業務計画書）の読み込み（python -m kenkon references、画面の「参考報告書」）。
 
-過去の業務の報告書（PDF）を、業務の種類ごとに 1〜2 業務ずつ参考にして、AI 担当（plan-writer・report-drafter・
+過去の業務の報告書（PDF・Word（.docx）・Excel（.xlsx））を、業務の種類ごとに 1〜2 業務ずつ参考にして、AI 担当（plan-writer・report-drafter・
 bridge-inspector など）が業務計画書・報告書の章立て・書き方・検討の流れ・表の形をそろえる。
 
 置き場所（業務フォルダの置き場所の中。projects/ は Git に入れない。発注者の成果品なので外のサービスに送らない）:
 
-    projects/_参考報告書/<設計|橋梁点検|環境調査>/<参考業務の名前>/*.pdf
+    projects/_参考報告書/<設計|橋梁点検|環境調査>/<参考業務の名前>/*.pdf・*.docx・*.xlsx
 
 このコマンドは:
-- PDF から文字を取り出し（_text/<PDF名>.txt。ページの区切りつき）、章（「第1章 …」、なければ「1. …」）ごとに
-  分けたファイル（_text/<PDF名>_第n章.txt）と、章とページの一覧（目次.md）を作る。
+- PDF・Word・Excel から文字を取り出し（_text/<PDF名>.txt、Word は _text/<名前>_docx.txt。ページの区切りつき。
+  Word のページは目安、Excel はシートごとに1ページ。pdftext.py）、章（「第1章 …」、なければ「1. …」。Word の自動番号の
+  見出し 1 は「第n章」を補う）ごとに分けたファイル（_text/<名前>_第n章.txt）と、章とページの一覧（目次.md）を作る。
+  古い形式（.doc・.xls）は読めないので確認事項に出す。
   文字が取れないページ（スキャンした画像の PDF）は目次.md と確認事項に出す。
 - 写してはいけない言葉の候補（表紙の業務名、○○橋・○○川・○○市などの名前、土木事務所名、技術者の氏名）を
   写さない言葉.txt に書く（なければ作る。あれば技術者の編集を残す）。
@@ -39,7 +41,8 @@ README_NAME = "はじめに.txt"
 README = """参考報告書の置き場所
 
 業務の種類（設計・橋梁点検・環境調査）のフォルダの中に、参考にする業務ごとのフォルダを作り、
-その業務の報告書・業務計画書の PDF を入れてください（1つの種類に 1〜2 業務が目安）。
+その業務の報告書・業務計画書の PDF・Word（.docx）・Excel（.xlsx）を入れてください（1つの種類に 1〜2 業務が目安）。
+古い形式（.doc・.xls）は、Word・Excel で開いて .docx・.xlsx か PDF で保存し直してください。
 
   例：設計/令和5年度 道路詳細設計（参考A）/報告書.pdf
 
@@ -269,19 +272,24 @@ def prepare(projects: str | Path, force: bool = False) -> Result:
     res = Result(r, [])
     for kind, d in ref_dirs(projects):
         ref = Ref(kind, d.name, d)
-        pdfs = sorted(p for p in d.rglob("*.pdf") if TEXT_DIR not in p.relative_to(d).parts)
+        pdfs = pdftext.sources(d, TEXT_DIR)
+        for old in pdftext.old_formats(d, TEXT_DIR):
+            res.notes.append(f"{kind}/{d.name}/{old.name}：古い形式（{old.suffix}）は読めません。"
+                             "Word・Excel で開いて .docx・.xlsx か PDF で保存し直してください")
         if not pdfs:
-            res.notes.append(f"{kind}/{d.name}：PDF がありません（報告書・業務計画書の PDF を入れてください）")
+            res.notes.append(f"{kind}/{d.name}：報告書・業務計画書のファイルがありません（PDF・Word・Excel を入れてください）")
         out_dir = d / TEXT_DIR
         all_text, firsts = [], []
         for pdf in pdfs:
-            txt = out_dir / (pdf.stem + ".txt")
-            meta = out_dir / (pdf.stem + ".json")
+            stem = pdftext.text_stem(pdf)
+            is_pdf = pdf.suffix.lower() == ".pdf"
+            txt = out_dir / (stem + ".txt")
+            meta = out_dir / (stem + ".json")
             try:
                 if force or not txt.exists() or not meta.exists() or txt.stat().st_mtime < pdf.stat().st_mtime:
                     text, empty = pdftext.extract(pdf)
                     out_dir.mkdir(exist_ok=True)
-                    for old in out_dir.glob(f"{pdf.stem}_第*章.txt"):
+                    for old in out_dir.glob(f"{stem}_第*章.txt"):
                         old.unlink()
                     txt.write_text(text, encoding="utf-8")
                     meta.write_text(json.dumps({"empty": empty}, ensure_ascii=False), encoding="utf-8")
@@ -290,21 +298,22 @@ def prepare(projects: str | Path, force: bool = False) -> Result:
                     empty = json.loads(meta.read_text(encoding="utf-8")).get("empty", [])
             except Exception as e:  # noqa: BLE001  壊れた PDF・暗号化 PDF
                 ref.docs.append(Doc(pdf, 0, [], [], f"読めませんでした（{type(e).__name__}）"))
-                res.notes.append(f"{kind}/{d.name}/{pdf.name}：読めませんでした（{type(e).__name__}）。PDF を開けるか確かめてください")
+                res.notes.append(f"{kind}/{d.name}/{pdf.name}：読めませんでした（{type(e).__name__}）。ファイルを開けるか確かめてください")
                 continue
             pg = pages(text)
             chs, bodies = chapters(text)
             for ch, body in zip(chs, bodies):
-                ch.file = f"{TEXT_DIR}/{pdf.stem}_第{ch.no}章.txt"
+                ch.file = f"{TEXT_DIR}/{stem}_第{ch.no}章.txt"
                 (d / ch.file).write_text("\n".join(body) + "\n", encoding="utf-8")
             ref.docs.append(Doc(pdf, len(pg), empty, chs))
             if pg and len(empty) == len(pg):
                 res.notes.append(f"{kind}/{d.name}/{pdf.name}：文字が取れません（スキャンした画像の PDF）。"
-                                 "文字の入った PDF にするか、OCR をかけてください")
-            elif empty:
+                                 "文字の入った PDF にするか、OCR をかけてください" if is_pdf else
+                                 f"{kind}/{d.name}/{pdf.name}：文字がありません（図・画像だけのファイル）")
+            elif empty and is_pdf:
                 res.notes.append(f"{kind}/{d.name}/{pdf.name}：文字が取れないページがあります（{_pages(empty)}。図面・写真のページなら問題ありません）")
             if pg and len(empty) < len(pg) and not chs:
-                res.notes.append(f"{kind}/{d.name}/{pdf.name}：章（「第1章 …」「1. …」）が見つかりません。全文（{TEXT_DIR}/{pdf.stem}.txt）を参考にします")
+                res.notes.append(f"{kind}/{d.name}/{pdf.name}：章（「第1章 …」「1. …」）が見つかりません。全文（{TEXT_DIR}/{stem}.txt）を参考にします")
             if len(empty) < len(pg):
                 all_text.append(text)
             if pg:
@@ -338,8 +347,11 @@ def _index(ref: Ref) -> str:
         if doc.error:
             lines += [f"- {doc.error}", ""]
             continue
-        lines.append(f"- 全文：{TEXT_DIR}/{doc.pdf.stem}.txt（{doc.pages}ページ）")
-        if doc.empty:
+        from .pdftext import text_stem
+        suffix = doc.pdf.suffix.lower()
+        unit = "シート" if suffix == ".xlsx" else "ページ" + ("（Word のページは目安）" if suffix == ".docx" else "")
+        lines.append(f"- 全文：{TEXT_DIR}/{text_stem(doc.pdf)}.txt（{doc.pages}{unit}）")
+        if doc.empty and suffix == ".pdf":
             lines.append(f"- 文字が取れないページ：{_pages(doc.empty)}" + ("（すべて。スキャンした画像の PDF）" if len(doc.empty) == doc.pages else ""))
         if doc.chapters:
             lines += ["", "| 章 | 題名 | ページ | ファイル |", "|---|---|---|---|"]
@@ -402,12 +414,14 @@ def leftovers(project: str | Path, led, documents: list[tuple[str, str]] | None 
 
 
 def summary(projects: str | Path) -> list[dict]:
-    """画面に出す一覧（種類・業務・PDF・章の数・写さない言葉の数・目次）。"""
+    """画面に出す一覧（種類・業務・ファイル（PDF・Word・Excel）・章の数・写さない言葉の数・目次）。"""
     out = []
     for kind, d in ref_dirs(projects):
-        pdfs = sorted(p.name for p in d.rglob("*.pdf") if TEXT_DIR not in p.relative_to(d).parts)
+        from . import pdftext
+        srcs = pdftext.sources(d, TEXT_DIR)
+        pdfs = [p.name for p in srcs]
         idx = d / INDEX_NAME
-        stale = not idx.exists() or any(p.stat().st_mtime > idx.stat().st_mtime for p in d.rglob("*.pdf"))
+        stale = not idx.exists() or any(p.stat().st_mtime > idx.stat().st_mtime for p in srcs)
         out.append({"kind": kind, "name": d.name, "pdfs": pdfs, "words": len(read_words(d / WORDS_NAME)),
                     "index": idx.read_text(encoding="utf-8") if idx.exists() else "", "stale": stale,
                     "has_words": (d / WORDS_NAME).exists()})

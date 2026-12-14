@@ -2,7 +2,7 @@
 {% block title %}参考報告書 - 建コンナビ{% endblock %}
 {% block body %}
 <h1>参考報告書</h1>
-<p class="note">過去の業務の報告書・業務計画書（PDF）を、業務の種類ごとに 1〜2 業務入れておくと、AI 担当（業務計画書・報告書・点検調書の下書き）が章立て・書き方・検討の流れ・表の形を参考にする。数値・業務名・地名・発注者・氏名・設計条件・診断は写さず、今回の業務台帳と資料から書く。下書きに参考報告書の「写さない言葉」（表紙の業務名・橋梁名・河川名・地名・氏名など）が残っていると、整合チェックが知らせる。発注者の成果品なので、インターネット上のサービスに送らない。{% if not is_admin %}追加・アップロード・読み込みは管理者が行う。{% endif %}</p>
+<p class="note">過去の業務の報告書・業務計画書（PDF・Word（.docx）・Excel（.xlsx））を、業務の種類ごとに 1〜2 業務入れておくと、AI 担当（業務計画書・報告書・点検調書の下書き）が章立て・書き方・検討の流れ・表の形を参考にする。数値・業務名・地名・発注者・氏名・設計条件・診断は写さず、今回の業務台帳と資料から書く。下書きに参考報告書の「写さない言葉」（表紙の業務名・橋梁名・河川名・地名・氏名など）が残っていると、整合チェックが知らせる。発注者の成果品なので、インターネット上のサービスに送らない。{% if not is_admin %}追加・アップロード・読み込みは管理者が行う。{% endif %}</p>
 
 {% if is_admin %}
 <h2>参考報告書を追加する</h2>
@@ -13,11 +13,11 @@
   <button class="span">追加</button>
 </form>
 <h2>読み込む</h2>
-<p class="note">PDF を入れたら押す。文字を取り出し、章ごとに分けて目次と写さない言葉（候補）を作る。写さない言葉は、あれば技術者の編集を残す。</p>
+<p class="note">ファイルを入れたら押す。文字を取り出し、章ごとに分けて目次と写さない言葉（候補）を作る。写さない言葉は、あれば技術者の編集を残す。</p>
 <form method="post" action="/references/run" style="display:flex;gap:16px;align-items:center;margin:8px 0 16px">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <button>読み込む</button>
-  <label class="check"><input type="checkbox" name="force" value="1"> 取り出し直す（PDF を差し替えたときは自動）</label>
+  <label class="check"><input type="checkbox" name="force" value="1"> 取り出し直す（ファイルを差し替えたときは自動）</label>
 </form>
 {% endif %}
 
@@ -26,7 +26,7 @@
 {% set items = refs | selectattr('kind', 'equalto', k) | list %}
 {% for r in items %}
 <details {% if r.stale or not r.pdfs %}open{% endif %}>
-  <summary>{{ r.name }}（PDF {{ r.pdfs | length }}件、写さない言葉 {{ r.words }}）{% if r.pdfs and r.stale %} <span class="msg warn">まだ読み込んでいません</span>{% endif %}</summary>
+  <summary>{{ r.name }}（ファイル {{ r.pdfs | length }}件、写さない言葉 {{ r.words }}）{% if r.pdfs and r.stale %} <span class="msg warn">まだ読み込んでいません</span>{% endif %}</summary>
   <ul>
   {% for f in r.pdfs %}
     <li>{{ f }}{% if is_admin %}
@@ -35,17 +35,17 @@
         <button class="small">削除</button>
       </form>{% endif %}</li>
   {% else %}
-    <li>PDF がありません。</li>
+    <li>ファイルがありません（PDF・Word・Excel）。</li>
   {% endfor %}
   </ul>
   {% if is_admin %}
   <form method="post" action="/references/upload" enctype="multipart/form-data" class="inline">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="{{ r.kind }}"><input type="hidden" name="name" value="{{ r.name }}">
-    <input type="file" name="files" accept=".pdf,application/pdf" multiple required>
-    <button>PDF をアップロード</button>
+    <input type="file" name="files" accept=".pdf,.docx,.xlsx" multiple required>
+    <button>アップロード（PDF・Word・Excel）</button>
   </form>
   <p>{% if r.has_words %}<a href="/references/words?kind={{ r.kind | urlencode }}&name={{ r.name | urlencode }}">写さない言葉を見直す</a>{% endif %}
-    <form method="post" action="/references/delete" class="inline" onsubmit='return confirm({{ ("参考報告書 " ~ r.name ~ " を削除しますか（PDF と取り出した文字も消えます）") | tojson }})'>
+    <form method="post" action="/references/delete" class="inline" onsubmit='return confirm({{ ("参考報告書 " ~ r.name ~ " を削除しますか（ファイルと取り出した文字も消えます）") | tojson }})'>
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="{{ r.kind }}"><input type="hidden" name="name" value="{{ r.name }}">
       <button class="small">この参考報告書を削除</button>
     </form></p>

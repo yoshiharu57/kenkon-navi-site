@@ -55,7 +55,7 @@ Claude Code を起動し、ふだんの言葉で依頼します。
 
 ```bash
 python -m kenkon new R8-123 ○○線道路詳細設計業務委託 --type 設計   # 業務フォルダを作る
-python -m kenkon extract projects/<業務フォルダ>                      # PDFからテキストを取り出す
+python -m kenkon extract projects/<業務フォルダ>                      # PDF・Word（.docx）・Excel（.xlsx）からテキストを取り出す
 python -m kenkon ledger  projects/<業務フォルダ>                      # 業務台帳を検証
 python -m kenkon docx    projects/<業務フォルダ> drafts/業務計画書.md --title 業務計画書
 python -m kenkon schedule projects/<業務フォルダ> [--final]           # 業務工程表（schedule/工程表.yaml、旬単位のExcelと計画書用の月単位の表）
@@ -83,7 +83,7 @@ python -m kenkon subcontract projects/<業務フォルダ>                  # �
 python -m kenkon liaison projects/<業務フォルダ>                      # 関係官公庁・地元関係者との協議記録（監督職員への報告・承諾。第1114条・第1115条。記録は drafts/関係者との協議.csv）
 python -m kenkon incidents projects/<業務フォルダ>                    # 事故・臨機の措置・一時中止・不当介入の記録と屋外作業の安全確認表（第1124条・第1132条・第1133条・第1137条。記録は drafts/事故・中止等の記録.csv）
 python -m kenkon privacy projects/<業務フォルダ>                      # 個人情報の管理台帳（資料の複製・承諾・返却等、従事者への周知。第1131条。記録は drafts/個人情報管理台帳.csv・個人情報_周知.csv）
-python -m kenkon references [--force]                                 # 参考報告書（過去の業務の報告書 PDF。projects/_参考報告書/<種類>/<業務>/）を章ごとの文字・目次・写さない言葉にする
+python -m kenkon references [--force]                                 # 参考報告書（過去の業務の報告書 PDF・Word・Excel。projects/_参考報告書/<種類>/<業務>/）を章ごとの文字・目次・写さない言葉にする
 python -m kenkon kinds [--kind 設計] [--out 設計種別・調査種別の一覧.xlsx]   # 道路編・河川編の設計種別ごとの業務内容・設計概要書の項目・標準の貸与資料・成果品一覧表と、環境影響評価・河川水辺環境調査の調査種別ごとの業務内容・条文が求めることの一覧（roadwork・deliverables が使う写し。画面は「基準の要点」→「設計種別・調査種別の一覧」）
 python -m kenkon articles [--kind 設計] [--out 条文の対応表.xlsx]       # 共通仕様書の条文ごとに、建コンナビで見ること・コマンド・技術者が行うことの対応表（standards/tochigi/条文の対応表.yaml。画面は「基準の要点」→「条文の対応表」）
 python -m kenkon staff [--days 90]                                    # 技術者の配置（業務ごとの体制）と資格の有効期限。会社の技術者名簿は projects/技術者名簿.csv。橋梁点検は点検データの定期点検者と道路橋に関する資格（道路橋定期点検要領 3.）も見る
@@ -128,7 +128,7 @@ templates/project/        業務フォルダのひな形
 kenkon/                   ツール本体（Python）
 samples/                  架空の業務サンプル
 tests/                    テスト（python -m pytest）
-projects/                 実際の業務フォルダ（Gitの管理対象外）。_参考報告書/ に過去の業務の報告書 PDF
+projects/                 実際の業務フォルダ（Gitの管理対象外）。_参考報告書/ に過去の業務の報告書（PDF・Word・Excel）
 ```
 
 ## 今後の予定

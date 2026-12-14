@@ -595,10 +595,12 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         return f"{res.out.name} を作成しました（{len(res.records)}箇所に差し込み）{warn}"
     if action == "extract":
         res = pdftext.extract_dir(p / "input", p / "input" / "_text")
+        olds = [o.name for o in pdftext.old_formats(p / "input")]
+        old = f"。読めない古い形式：{'、'.join(olds)}（.docx・.xlsx か PDF で保存し直す）" if olds else ""
         if not res:
-            return "発注者資料にPDFがありません"
-        empty = [f"{d.stem}（p.{','.join(map(str, e))}）" for d, e in res if e]
-        return f"{len(res)}件のPDFから文字を取り出しました" + (f"。文字が取れないページ：{'、'.join(empty)}（スキャン画像の可能性）" if empty else "")
+            return "発注者資料に PDF・Word（.docx）・Excel（.xlsx）がありません" + old
+        empty = [f"{d.stem}（p.{','.join(map(str, e))}）" for d, e in res if e and d.stem == d.stem.removesuffix("_docx").removesuffix("_xlsx")]
+        return f"{len(res)}件のファイル（PDF・Word・Excel）から文字を取り出しました" + (f"。文字が取れないページ：{'、'.join(empty)}（スキャン画像の可能性）" if empty else "") + old
     if action == "quantity":
         outs = quantity.run(p, draft=not final)
         return (f"数量計算書を{len(outs) - 1}件と{quantity.SUMMARY_NAME}を作成しました" if outs
@@ -942,7 +944,7 @@ def standards_file(request: Request, path: str):
     return FileResponse(hikari.ROOT / path, filename=Path(path).name)
 
 
-# ---- 参考報告書（過去の業務の報告書 PDF。業務の種類ごとに 1〜2 業務） ----
+# ---- 参考報告書（過去の業務の報告書 PDF・Word・Excel。業務の種類ごとに 1〜2 業務） ----
 
 def _ref_dir(kind: str, name: str) -> Path:
     if kind not in references.KINDS:
@@ -973,7 +975,7 @@ def references_new(request: Request, csrf: str = Form(""), kind: str = Form(...)
         return _redirect("/references", f"{kind}／{d.name} はもうあります", "err")
     d.mkdir(parents=True)
     store.audit(me, "参考報告書の追加", detail=f"{kind}/{d.name}", ip=_ip(request))
-    return _redirect("/references", f"{kind}／{d.name} を作りました。PDF をアップロードしてください")
+    return _redirect("/references", f"{kind}／{d.name} を作りました。報告書・業務計画書（PDF・Word・Excel）をアップロードしてください")
 
 
 @app.post("/references/upload")
@@ -989,8 +991,8 @@ async def references_upload(request: Request, csrf: str = Form(""), kind: str = 
         if not up.filename:
             continue
         fname = _safe_name(up.filename)
-        if not fname.lower().endswith(".pdf"):
-            raise NotAllowed(f"{fname}: PDF だけをアップロードできます")
+        if not fname.lower().endswith(pdftext.SUFFIXES):
+            raise NotAllowed(f"{fname}: PDF・Word（.docx）・Excel（.xlsx）だけをアップロードできます（.doc・.xls は保存し直す）")
         dest = d / fname
         tmp = d / f".upload-{secrets.token_hex(6)}"
         size = 0
@@ -1019,7 +1021,7 @@ def references_delete(request: Request, csrf: str = Form(""), kind: str = Form(.
         raise NotAllowed("参考報告書が見つかりません")
     if file:
         target = d / _safe_name(file)
-        if not target.is_file() or not target.name.lower().endswith(".pdf"):
+        if not target.is_file() or not target.name.lower().endswith(pdftext.SUFFIXES):
             raise NotAllowed("ファイルが見つかりません")
         target.unlink()
         done = f"{kind}／{d.name} の {target.name} を削除しました"

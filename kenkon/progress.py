@@ -36,7 +36,7 @@ class Step:
 # 業務の画面のボタン名（project.html と合わせる）。CLI では python -m kenkon <キー> に当たる
 BUTTONS = {
     "ledger": "台帳を開く",
-    "extract": "発注者資料（PDF）から文字を取り出す",
+    "extract": "発注者資料（PDF・Word・Excel）から文字を取り出す",
     "docx": "Wordを作る",
     "form": "様式に差し込む",
     "schedule": "業務工程表を作る",

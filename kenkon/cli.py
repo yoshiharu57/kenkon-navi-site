@@ -32,7 +32,9 @@ def cmd_extract(a):
     p = _project(a.project)
     results = pdftext.extract_dir(p / "input", p / "input" / "_text")
     if not results:
-        print("input/ にPDFがありません。")
+        print("input/ に PDF・Word（.docx）・Excel（.xlsx）がありません。")
+    for old in pdftext.old_formats(p / "input"):
+        print(f"  読めません: {old.name}（.doc・.xls は .docx・.xlsx か PDF で保存し直す）")
     for dest, empty in results:
         msg = f"  文字が取れないページ: {empty}（スキャン画像の可能性。目視で確認）" if empty else ""
         print(f"抽出: {dest}{msg}")
@@ -620,7 +622,7 @@ def main(argv=None):
     s.add_argument("--type", required=True, choices=ledger.BUSINESS_TYPES, help="業務区分")
     s.set_defaults(func=cmd_new)
 
-    s = sub.add_parser("extract", help="input/ のPDFからテキストを取り出す")
+    s = sub.add_parser("extract", help="input/ の PDF・Word（.docx）・Excel（.xlsx）からテキストを取り出す")
     s.add_argument("project")
     s.set_defaults(func=cmd_extract)
 

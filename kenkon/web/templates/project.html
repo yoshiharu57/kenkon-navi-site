@@ -38,7 +38,7 @@
   {% set final_plain = ('schedule', 'quantity', 'photos', 'meetings', 'loans', 'changes', 'extension', 'sitework', 'submittals', 'completion', 'repairs', 'subcontract', 'liaison', 'incidents', 'privacy', 'basis', 'planchange', 'envplan', 'inquiries', 'thirdparty', 'sensitive', 'bridgestatus', 'conditions', 'infosec', 'eco', 'results', 'deliverables', 'roadwork') %}
   {% for group, acts in [
       ('書類をつくる', [
-        ('extract', '発注者資料（PDF）から文字を取り出す', all3),
+        ('extract', '発注者資料（PDF・Word・Excel）から文字を取り出す', all3),
         ('schedule', '業務工程表を作る（Excel）', all3),
         ('plancheck', '業務計画書の記載事項を確かめる（第1112条）', all3),
         ('quantity', '数量計算書を作る（Excel）', all3),
