@@ -84,7 +84,7 @@ python -m kenkon liaison projects/<業務フォルダ>                      # �
 python -m kenkon incidents projects/<業務フォルダ>                    # 事故・臨機の措置・一時中止・不当介入の記録と屋外作業の安全確認表（第1124条・第1132条・第1133条・第1137条。記録は drafts/事故・中止等の記録.csv）
 python -m kenkon privacy projects/<業務フォルダ>                      # 個人情報の管理台帳（資料の複製・承諾・返却等、従事者への周知。第1131条。記録は drafts/個人情報管理台帳.csv・個人情報_周知.csv）
 python -m kenkon outline projects/<業務フォルダ> [--doc 報告書|業務計画書] [--ref 設計/参考A] [--file 報告書.pdf] [--force]  # 参考報告書の章・節の見出しから報告書の章立てと章ごとの下書きのひな形（見出しと [要確認] だけ。本文は写さない）を作る。--doc 業務計画書 は drafts/業務計画書.md（第1112条の記載事項がなければ補う）
-python -m kenkon references [--force]                                 # 参考報告書（過去の業務の報告書 PDF・Word・Excel。projects/_参考報告書/<種類>/<業務>/）を章ごとの文字・目次・写さない言葉にする
+python -m kenkon references [--force]                                 # 参考報告書（過去の業務の報告書 PDF・Word・Excel。projects/_参考報告書/<種類>/<業務>/）を章ごとの文字・目次・写さない言葉にする（check が下書きに残った写さない言葉と、参考報告書の本文の40文字以上の写しを知らせる）
 python -m kenkon kinds [--kind 設計] [--out 設計種別・調査種別の一覧.xlsx]   # 道路編・河川編の設計種別ごとの業務内容・設計概要書の項目・標準の貸与資料・成果品一覧表と、環境影響評価・河川水辺環境調査の調査種別ごとの業務内容・条文が求めることの一覧（roadwork・deliverables が使う写し。画面は「基準の要点」→「設計種別・調査種別の一覧」）
 python -m kenkon articles [--kind 設計] [--out 条文の対応表.xlsx]       # 共通仕様書の条文ごとに、建コンナビで見ること・コマンド・技術者が行うことの対応表（standards/tochigi/条文の対応表.yaml。画面は「基準の要点」→「条文の対応表」）
 python -m kenkon staff [--days 90]                                    # 技術者の配置（業務ごとの体制）と資格の有効期限。会社の技術者名簿は projects/技術者名簿.csv。橋梁点検は点検データの定期点検者と道路橋に関する資格（道路橋定期点検要領 3.）も見る

@@ -122,6 +122,10 @@ def run(project_dir: str | Path) -> tuple[Path, list[ledger_mod.Issue], list[Fin
     for x in references.leftovers(project, led, documents):  # 参考報告書の業務名・地名・氏名などの写し残し
         findings.append(Finding(x.file, x.line, "参考報告書の言葉",
                                 f"参考報告書（{x.ref}）の「{x.word}」が残っています。今回の業務の台帳・資料から書いてください"))
+    for c in references.copies(project, led, [(n, t) for n, t in documents if n.startswith("drafts/")]):
+        findings.append(Finding(c.file, c.line, "参考報告書の写し",
+                                f"参考報告書（{c.ref}「{c.source}」p.{c.page}）と同じ文が {c.length}文字続いています（「{c.excerpt}」）。"
+                                "章立て・書き方だけを参考にし、今回の業務の内容で書いてください"))
 
     out = project / "output" / "照査チェック結果.md"
     out.parent.mkdir(parents=True, exist_ok=True)

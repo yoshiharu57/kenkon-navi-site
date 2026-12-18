@@ -16,7 +16,8 @@ bridge-inspector など）が業務計画書・報告書の章立て・書き方
 - 写してはいけない言葉の候補（表紙の業務名、○○橋・○○川・○○市などの名前、土木事務所名、技術者の氏名）を
   写さない言葉.txt に書く（なければ作る。あれば技術者の編集を残す）。
 - 業務の整合チェック（python -m kenkon check）は、下書きに写さない言葉が残っていないかを確かめる
-  （いまの業務の台帳と input/ の資料にもある言葉は除く）。
+  （いまの業務の台帳と input/ の資料にもある言葉は除く）。あわせて、下書きの文が参考報告書の本文と長く同じところ
+  （空白を除いて40文字以上。台帳・input/ の資料・基準の要点にもある文は除く）を「参考報告書の写し」として知らせる。
 
 数値・業務名・地名・発注者・氏名・設計条件・診断は参考報告書から写さない。今回の業務台帳と資料から書く。
 """
@@ -410,6 +411,108 @@ def leftovers(project: str | Path, led, documents: list[tuple[str, str]] | None 
             for key, w, ref in squeeze:
                 if key and key in flat:
                     out.append(Leftover(name, no, w, ref))
+    return out
+
+
+@dataclass
+class Copy:
+    file: str
+    line: int
+    length: int
+    excerpt: str
+    ref: str
+    source: str
+    page: int
+
+
+COPY_MIN = 40   # 空白を除いてこの文字数以上が参考報告書と同じなら「写し」として知らせる
+_SHINGLE = 16   # 照合の目印の文字数
+_STEP = 8       # 目印をとる間隔（COPY_MIN >= _SHINGLE + _STEP - 1）
+_PLACE = re.compile(r"\[要確認[^\]]*\]")
+
+
+def _flat(text: str) -> str:
+    return re.sub(r"\s+", "", text)
+
+
+def _standards_text() -> str:
+    """基準の要点（standards/ の md・yaml・csv）。基準の文の引用は写しとしない。"""
+    base = Path(__file__).resolve().parent.parent / "standards"
+    parts = []
+    if base.is_dir():
+        for p in sorted(base.rglob("*")):
+            if p.suffix.lower() in (".md", ".yaml", ".yml", ".csv", ".txt") and "原本" not in p.parts:
+                try:
+                    parts.append(p.read_text(encoding="utf-8"))
+                except (OSError, UnicodeDecodeError):
+                    pass
+    return "\n".join(parts)
+
+
+def copies(project: str | Path, led, documents: list[tuple[str, str]] | None = None,
+           minimum: int = COPY_MIN) -> list[Copy]:
+    """下書きの文が参考報告書の文と長く同じところ（空白を除いて minimum 文字以上）。参考報告書がなければ空。
+
+    章立て・書き方は参考にしてよいが、本文をそのまま写すと前の業務の内容・数値・結論が残るおそれがある。
+    いまの業務の台帳・input/ の資料・基準の要点（standards/）にもある文は除く（台帳の引用・基準の引用）。
+    """
+    from . import pdftext
+    project = Path(project)
+    refs = ref_dirs(project.parent)
+    if not refs:
+        return []
+    # 参考報告書の本文（空白を除いたもの）と、_STEP 文字おきの _SHINGLE 文字の目印。minimum >= _SHINGLE + _STEP - 1 なら
+    # minimum 文字以上の一致は必ず目印を1つ含むので、目印で見つけてから前後に伸ばして長さを測る
+    texts: list[tuple[str, str, str, list[tuple[int, int]]]] = []  # (参考業務, ファイル名, 本文, [(始まりの位置, ページ)])
+    index: dict[str, tuple[int, int]] = {}
+    for kind, d in refs:
+        for src in pdftext.sources(d, TEXT_DIR):
+            txt = d / TEXT_DIR / (pdftext.text_stem(src) + ".txt")
+            if not txt.exists():
+                continue
+            parts, starts, pos = [], [], 0
+            for page, lines in pages(txt.read_text(encoding="utf-8")):
+                flat = _flat("".join(lines))
+                starts.append((pos, page))
+                parts.append(flat)
+                pos += len(flat)
+            body = "".join(parts)
+            k = len(texts)
+            texts.append((f"{kind}/{d.name}", src.name, body, starts))
+            for i in range(0, len(body) - _SHINGLE + 1, _STEP):
+                index.setdefault(body[i:i + _SHINGLE], (k, i))
+    if not index:
+        return []
+    own = _flat(_own_text(project, led)) + "\x00" + _flat(_standards_text())
+    if documents is None:
+        documents = [(p.relative_to(project).as_posix(), p.read_text(encoding="utf-8"))
+                     for p in sorted((project / "drafts").glob("*.md"))]
+    out: list[Copy] = []
+    for name, text in documents:
+        for no, line in enumerate(text.splitlines(), 1):
+            flat = _flat(_PLACE.sub("\x00", line))  # [要確認] をまたいだ一致は数えない（参考報告書に \x00 はない）
+            i, done, n = 0, 0, len(flat)
+            while i <= n - _SHINGLE:
+                hit = index.get(flat[i:i + _SHINGLE])
+                if not hit:
+                    i += 1
+                    continue
+                k, off = hit
+                body = texts[k][2]
+                left = 0
+                while i - left > done and off - left > 0 and flat[i - left - 1] == body[off - left - 1]:
+                    left += 1
+                right = _SHINGLE
+                while i + right < n and off + right < len(body) and flat[i + right] == body[off + right]:
+                    right += 1
+                span = flat[i - left:i + right]
+                if len(span) >= minimum and span not in own:
+                    page = max((pg for st, pg in texts[k][3] if st <= off - left), default=1)
+                    excerpt = span if len(span) <= 30 else span[:30] + "…"
+                    out.append(Copy(name, no, len(span), excerpt, texts[k][0], texts[k][1], page))
+                    done = i = i + right
+                else:
+                    i += 1
     return out
 
 

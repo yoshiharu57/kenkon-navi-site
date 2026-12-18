@@ -3616,3 +3616,49 @@ def test_outline_tables(sample):
     out = report.run(p).path
     from docx import Document as D
     assert len(D(out).tables) >= 3
+
+
+COPY_REF = """===== 報告書.pdf p.1 =====
+第1章 業務概要
+===== 報告書.pdf p.2 =====
+本設計では、既設擁壁の背面に湧水が多く見られたため、排水工として水抜きパイプを
+2m 間隔で千鳥に配置し、背面に透水マットを全面に設置する計画とした。
+===== 報告書.pdf p.3 =====
+本業務は、栃木県 業務委託共通仕様書に基づき実施するものであり、成果品は電子納品とする。
+"""
+
+
+def test_reference_copies(sample, monkeypatch):
+    from kenkon import check, pdftext, references
+    p = sample("design")
+    projects = p.parent
+    d = projects / references.ROOT_NAME / "設計" / "参考A"
+    d.mkdir(parents=True)
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    monkeypatch.setattr(pdftext, "extract", lambda path: (COPY_REF, []))
+    references.prepare(projects)
+    (p / "drafts").mkdir(exist_ok=True)
+    (p / "drafts" / "報告書_第3章_設計.md").write_text(
+        "# 第3章 設計\n\n"
+        # 1. 参考報告書の文をそのまま写した（PDF の改行・空白は無視して比べる）
+        "本設計では、既設擁壁の背面に湧水が多く見られたため、排水工として水抜きパイプを 2m間隔で千鳥に配置した。\n"
+        # 2. 短い一致（書き方を参考にした程度）は知らせない
+        "本設計では、既設擁壁の背面の状況を[要確認：今回の踏査結果]から整理した。\n"
+        # 3. [要確認] をまたいだ一致は数えない
+        "本設計では、既設擁壁の背面に湧水が多く見られたため、[要確認：今回の値]排水工として水抜きパイプを配置した。\n",
+        encoding="utf-8")
+    cs = references.copies(p, __import__("kenkon.ledger", fromlist=["load"]).load(p))
+    assert [(c.file, c.line, c.ref, c.source, c.page) for c in cs] == [
+        ("drafts/報告書_第3章_設計.md", 3, "設計/参考A", "報告書.pdf", 2)]
+    assert cs[0].length >= references.COPY_MIN and cs[0].excerpt.endswith("…")
+    # いまの業務の資料にも同じ文があれば写しとしない（特記仕様書の引用など）
+    t = p / "input" / "_text"
+    t.mkdir(parents=True, exist_ok=True)
+    (t / "特記仕様書.txt").write_text("本設計では、既設擁壁の背面に湧水が多く見られたため、排水工として水抜きパイプを2m間隔で千鳥に配置した。", encoding="utf-8")
+    assert references.copies(p, __import__("kenkon.ledger", fromlist=["load"]).load(p)) == []
+    (t / "特記仕様書.txt").unlink()
+    out, _, findings = check.run(p)
+    hits = [f for f in findings if f.kind == "参考報告書の写し"]
+    assert [(f.file, f.line) for f in hits] == [("drafts/報告書_第3章_設計.md", 3)]
+    assert "参考報告書（設計/参考A「報告書.pdf」p.2）と同じ文が" in hits[0].message
+    assert "参考報告書の写し" in out.read_text(encoding="utf-8")
