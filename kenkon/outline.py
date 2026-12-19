@@ -217,6 +217,7 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
                                  [(pg, [_mask(c, words) for c in cells]) for pg, cells in h.tables]))
     name = f"{r.kind}/{r.name}/{doc.pdf.name}"
     res = Result(name, heads)
+    _style(project, doc, name, doc_kind, force, res)
     drafts = project / "drafts"
     drafts.mkdir(exist_ok=True)
     unit = "シート" if doc.pdf.suffix.lower() == ".xlsx" else "p."
@@ -324,6 +325,28 @@ def _plan(project: Path, led, r, doc, name: str, heads: list[Heading], force: bo
     target.write_text("\n".join(out).rstrip() + "\n", encoding="utf-8")
     res.written.append(target)
     res.notes.append("書いたら「業務計画書の記載事項を確かめる」（plancheck）で記載事項・台帳と同じ氏名などを確かめる")
+
+
+def _style(project: Path, doc, name: str, doc_kind: str, force: bool, res: Result) -> None:
+    """参考報告書が Word なら、本文を消した書式の見本（書式/<書類>.docx）を作る（report・docx がその書式を使う）。"""
+    from . import wordstyle
+    out = wordstyle.path(project, doc_kind)
+    if doc.pdf.suffix.lower() != ".docx":
+        if not out.exists():
+            res.notes.append(f"参考報告書が Word ではないので、Word にするときは会社の標準の書式を使います"
+                             f"（書式をそろえるなら Word の参考報告書を --file で選ぶか、{wordstyle.DIR}/{out.name} に書式の Word を置く）")
+        return
+    if out.exists() and not force:
+        res.notes.append(f"書式の見本（{wordstyle.DIR}/{out.name}）は既にあるので作り直していません")
+        return
+    try:
+        w = wordstyle.make(doc.pdf, out, name)
+    except Exception as e:  # noqa: BLE001  壊れた Word
+        res.notes.append(f"書式の見本を作れませんでした（{type(e).__name__}）。Word にするときは会社の標準の書式を使います")
+        return
+    res.written.append(out)
+    res.notes.append(f"参考報告書の書式（{w.notes[0]}）から書式の見本（{wordstyle.DIR}/{out.name}。本文・ヘッダー等の文字は消した）を作りました。"
+                     f"{'報告書をまとめる（report）' if doc_kind == '報告書' else '業務計画書を Word にする（docx）'}ときにこの書式を使います")
 
 
 def _write(path: Path, text: str, force: bool, res: Result) -> None:

@@ -113,6 +113,10 @@ def run(project_dir: str | Path, title: str | None = None, final: bool = False) 
     body = "\n\n<!-- pagebreak -->\n\n".join(c.path.read_text(encoding="utf-8").strip() for c in chs) + "\n"
     body = review_plan.expand_all(hikari.fill_tokens(body, led), project)
     name = (title or "").strip() or default_title(led)
+    from . import wordstyle
+    style = wordstyle.find(project, "報告書")
+    if style:
+        notes.append(f"書式の見本（{wordstyle.DIR}/{style.name}）の用紙・余白・スタイルで作りました")
     out = markdown_to_docx(body, project / "output" / f"{name}.docx", ledger=led, title=name, draft=not final,
-                           toc=True, page_numbers=True)
+                           toc=True, page_numbers=True, style=style)
     return Result(out, chs, notes)

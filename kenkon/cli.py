@@ -133,8 +133,12 @@ def cmd_docx(a):
     led = ledger.load(p)
     title = a.title or src.stem
     out = p / "output" / f"{title}.docx"
-    markdown_to_docx(review_plan.expand_all(fill_tokens(src.read_text(encoding="utf-8"), led), p), out, ledger=led, title=title, draft=not a.final)
-    print(f"Wordを出力しました: {out}" + ("" if a.final else "（下書き表示つき）"))
+    from . import wordstyle
+    style = wordstyle.find(p, wordstyle.kind_of(title))
+    markdown_to_docx(review_plan.expand_all(fill_tokens(src.read_text(encoding="utf-8"), led), p), out, ledger=led, title=title,
+                     draft=not a.final, style=style)
+    print(f"Wordを出力しました: {out}" + ("" if a.final else "（下書き表示つき）")
+          + (f"。書式の見本（{wordstyle.DIR}/{style.name}）の書式で作りました" if style else ""))
 
 
 def cmd_parts(a):
@@ -308,6 +312,16 @@ def cmd_outline(a):
         print(f"  作成: drafts/{p.name}")
     for w in res.notes:
         print(f"  確認: {w}")
+
+
+def cmd_wordstyle(a):
+    from . import wordstyle
+    res = wordstyle.run(_project(a.project), kind=a.doc, src=a.source, ref=a.ref or "", file=a.file or "", force=a.force)
+    print(f"書式の見本を作りました: {res.path}（{res.source} から。本文 {res.removed_body}段落・表、"
+          f"ヘッダー・フッターの文字 {res.removed_header}文字を消しました）")
+    for w in res.notes:
+        print(f"  書式: {w}")
+    print(f"  {'報告書をまとめる（report）' if a.doc == '報告書' else '名前に「計画書」を含む下書きを Word にする（docx）'}ときにこの書式を使います")
 
 
 def cmd_basis(a):
@@ -735,6 +749,15 @@ def main(argv=None):
     s.add_argument("--doc", choices=outline.KINDS, default="報告書",
                    help="作る書類（報告書：章ごとのひな形、業務計画書：drafts/業務計画書.md。第1112条の記載事項がなければ補う）")
     s.set_defaults(func=cmd_outline)
+
+    s = sub.add_parser("wordstyle", help="参考報告書（Word）から本文を消した書式の見本（書式/<報告書|業務計画書>.docx：用紙・余白・スタイル・ページ番号）を作る。report・docx がその書式で Word を作る")
+    s.add_argument("project")
+    s.add_argument("--doc", choices=("報告書", "業務計画書"), default="報告書", help="書式の見本の種類")
+    s.add_argument("--source", help="書式の Word（.docx）のパス（会社の書式など。省略時は参考報告書の Word から選ぶ）")
+    s.add_argument("--ref", help="参考報告書（「設計/参考A」か参考業務の名前）")
+    s.add_argument("--file", help="参考報告書のファイル名（.docx）")
+    s.add_argument("--force", action="store_true", help="既にある書式の見本を作り直す")
+    s.set_defaults(func=cmd_wordstyle)
 
     s = sub.add_parser("changes", help="業務内容の変更対比表（当初と変更の数量。共通仕様書 第1121条・第1122条）を作る")
     s.add_argument("project")

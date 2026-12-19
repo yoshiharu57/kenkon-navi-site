@@ -62,15 +62,23 @@ def _set_font(run, name: str, size: float | None = None, bold: bool | None = Non
         run.bold = bold
 
 
-def _add_inline(paragraph, text: str, size: float = 10.5, font: str = BODY_FONT) -> None:
+def _add_inline(paragraph, text: str, size: float | None = 10.5, font: str | None = BODY_FONT) -> None:
+    """**太字** を含む文字を入れる。font が None なら段落のスタイルのフォント・大きさのまま。"""
+    def put(s: str, bold: bool | None = None):
+        r = paragraph.add_run(s)
+        if font is None:
+            if bold:
+                r.bold = True
+        else:
+            _set_font(r, font, size, bold=bold)
     pos = 0
     for m in _BOLD.finditer(text):
         if m.start() > pos:
-            _set_font(paragraph.add_run(text[pos:m.start()]), font, size)
-        _set_font(paragraph.add_run(m.group(1)), font, size, bold=True)
+            put(text[pos:m.start()])
+        put(m.group(1), True)
         pos = m.end()
     if pos < len(text):
-        _set_font(paragraph.add_run(text[pos:]), font, size)
+        put(text[pos:])
 
 
 def _field(paragraph, instr: str, placeholder: str = "") -> None:
@@ -95,7 +103,19 @@ def _field(paragraph, instr: str, placeholder: str = "") -> None:
     p.append(fld("end"))
 
 
-def _page_numbers(doc: Document, skip_first: bool = False) -> None:
+def _page_numbers(doc: Document, skip_first: bool = False, styled: bool = False) -> None:
+    if styled and _has_page_field(doc):
+        # 書式の見本にページ番号があればそれを使う。表紙だけ番号を出さない
+        if skip_first:
+            for sec in doc.sections:
+                head = sec.header.paragraphs[0].text if sec.header.paragraphs else ""
+                if not sec.different_first_page_header_footer:
+                    sec.different_first_page_header_footer = True
+                    if head:
+                        q = sec.first_page_header.paragraphs[0]
+                        q.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                        _set_font(q.add_run(head), HEAD_FONT, 9, bold=True)
+        return
     for sec in doc.sections:
         if skip_first:  # 表紙にはページ番号を出さない（下書き表示は表紙にも出す）
             sec.different_first_page_header_footer = True
@@ -157,7 +177,22 @@ def _toc(doc: Document, entries: list[tuple[int, str]]) -> None:
     doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
 
 
-def _new_document(draft: bool) -> Document:
+def _new_document(draft: bool, style: str | Path | None = None) -> Document:
+    if style:
+        # 書式の見本（参考報告書の用紙・余白・スタイル。wordstyle.py）。本文は空のはずだが、念のため消す
+        from .wordstyle import clean
+        doc = Document(str(style))
+        clean(doc)
+        sec = doc.sections[-1]
+        if draft:
+            head = sec.header
+            head.is_linked_to_previous = False
+            first = head.paragraphs[0] if head.paragraphs else head.add_paragraph()
+            p = first.insert_paragraph_before() if first._p.getchildren() and any(
+                c.tag == qn("w:r") or c.tag == qn("w:fldSimple") for c in first._p) else first
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            _set_font(p.add_run(DRAFT_MARK), HEAD_FONT, 9, bold=True)
+        return doc
     doc = Document()
     sec = doc.sections[0]
     sec.page_height, sec.page_width = Mm(297), Mm(210)
@@ -173,6 +208,32 @@ def _new_document(draft: bool) -> Document:
         r = p.add_run(DRAFT_MARK)
         _set_font(r, HEAD_FONT, 9, bold=True)
     return doc
+
+
+_HEAD_NO = re.compile(r"^(?:第\s*[0-9０-９]+\s*章|[0-9０-９]+(?:[.．\-－][0-9０-９]+)*[.．]?)[\s　]*")
+
+
+def _numbered(style) -> bool:
+    """スタイル（またはその基のスタイル）に段落番号（numPr）があるか。"""
+    seen = 0
+    while style is not None and seen < 10:
+        ppr = style.element.pPr
+        if ppr is not None and ppr.find(qn("w:numPr")) is not None:
+            num = ppr.find(qn("w:numPr")).find(qn("w:numId"))
+            return num is None or num.get(qn("w:val")) != "0"
+        style, seen = style.base_style, seen + 1
+    return False
+
+
+def _has_page_field(doc: Document) -> bool:
+    for sec in doc.sections:
+        for hf in (sec.footer, sec.header, sec.first_page_footer):
+            el = hf._element
+            if any("PAGE" in (t.text or "") for t in el.iter(qn("w:instrText"))):
+                return True
+            if any("PAGE" in (f.get(qn("w:instr")) or "") for f in el.iter(qn("w:fldSimple"))):
+                return True
+    return False
 
 
 def _cover(doc: Document, ledger: Ledger, title: str) -> None:
@@ -200,17 +261,39 @@ def _cover(doc: Document, ledger: Ledger, title: str) -> None:
     doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
 
 
-def _table(doc: Document, rows: list[list[str]]) -> None:
+def _borders(table) -> None:
+    """罫線（書式の見本に「表 (格子)」のスタイルがないとき）。"""
+    tblPr = table._tbl.tblPr
+    b = OxmlElement("w:tblBorders")
+    for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        e = OxmlElement(f"w:{side}")
+        e.set(qn("w:val"), "single")
+        e.set(qn("w:sz"), "4")
+        e.set(qn("w:space"), "0")
+        e.set(qn("w:color"), "000000")
+        b.append(e)
+    tblPr.append(b)
+
+
+def _table(doc: Document, rows: list[list[str]], styled: bool = False) -> None:
     ncols = max(len(r) for r in rows)
     table = doc.add_table(rows=len(rows), cols=ncols)
-    table.style = "Table Grid"
+    try:
+        table.style = "Table Grid"
+    except KeyError:
+        _borders(table)
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
     for i, row in enumerate(rows):
         for j in range(ncols):
             cell = table.cell(i, j)
             cell.paragraphs[0].text = ""
             text = row[j] if j < len(row) else ""
-            if i == 0:
+            if styled:  # 書式の見本のフォント・大きさを使う
+                if i == 0:
+                    cell.paragraphs[0].add_run(text.replace("**", "")).bold = True
+                else:
+                    _add_inline(cell.paragraphs[0], text, None, None)
+            elif i == 0:
                 _set_font(cell.paragraphs[0].add_run(text.replace("**", "")), HEAD_FONT, 9.5, bold=True)
             else:
                 _add_inline(cell.paragraphs[0], text, 9.5)
@@ -227,8 +310,12 @@ def _split_row(line: str) -> list[str]:
 
 
 def markdown_to_docx(markdown: str, out_path: str | Path, ledger: Ledger | None = None,
-                     title: str | None = None, draft: bool = True, toc: bool = False, page_numbers: bool = False) -> Path:
-    doc = _new_document(draft)
+                     title: str | None = None, draft: bool = True, toc: bool = False, page_numbers: bool = False,
+                     style: str | Path | None = None) -> Path:
+    """style：書式の見本（wordstyle.py。参考報告書の用紙・余白・スタイル）。なければ会社の標準の書式。"""
+    styled = bool(style)
+    doc = _new_document(draft, style)
+    bfont, bsize = (None, None) if styled else (BODY_FONT, 10.5)
     if ledger is not None and title:
         _cover(doc, ledger, title)
     if toc:
@@ -239,7 +326,7 @@ def markdown_to_docx(markdown: str, out_path: str | Path, ledger: Ledger | None 
                 entries.append((min(len(st) - len(st.lstrip("#")), 4), st.lstrip("#").strip()))
         _toc(doc, entries)
     if page_numbers:
-        _page_numbers(doc, skip_first=ledger is not None and bool(title))
+        _page_numbers(doc, skip_first=ledger is not None and bool(title), styled=styled)
 
     lines = markdown.splitlines()
     i = 0
@@ -248,8 +335,9 @@ def markdown_to_docx(markdown: str, out_path: str | Path, ledger: Ledger | None 
     def flush():
         if para:
             p = doc.add_paragraph()
-            p.paragraph_format.first_line_indent = Pt(10.5)
-            _add_inline(p, "".join(s.strip() for s in para))
+            if not styled:
+                p.paragraph_format.first_line_indent = Pt(10.5)
+            _add_inline(p, "".join(s.strip() for s in para), bsize, bfont)
             para.clear()
 
     while i < len(lines):
@@ -265,6 +353,19 @@ def markdown_to_docx(markdown: str, out_path: str | Path, ledger: Ledger | None 
         elif stripped.startswith("#"):
             flush()
             level = min(len(stripped) - len(stripped.lstrip("#")), 4)
+            if styled:
+                text = stripped.lstrip("#").strip()
+                try:  # 書式の見本の見出しのスタイル（フォント・大きさ・番号）をそのまま使う
+                    h = doc.add_paragraph(style=f"Heading {level}")
+                except KeyError:
+                    h = doc.add_paragraph()
+                    h.add_run(text).bold = True
+                else:
+                    if _numbered(h.style):  # 見出しに自動の番号があれば、下書きの番号は外す（二重にしない）
+                        text = _HEAD_NO.sub("", text, count=1) or text
+                    h.add_run(text)
+                i += 1
+                continue
             h = doc.add_paragraph(style=f"Heading {level}")
             size = {1: 16, 2: 13, 3: 11.5, 4: 10.5}[level]
             h.paragraph_format.space_before = Pt(10 if level <= 2 else 6)
@@ -281,7 +382,7 @@ def markdown_to_docx(markdown: str, out_path: str | Path, ledger: Ledger | None 
                     rows.append(_split_row(lines[i]))
                 i += 1
             if rows:
-                _table(doc, rows)
+                _table(doc, rows, styled)
             continue
         elif stripped.startswith(("- ", "* ", "・")):
             flush()
@@ -289,13 +390,13 @@ def markdown_to_docx(markdown: str, out_path: str | Path, ledger: Ledger | None 
             p = doc.add_paragraph()
             p.paragraph_format.left_indent = Pt(21)
             p.paragraph_format.first_line_indent = Pt(-10.5)
-            _add_inline(p, "・" + text)
+            _add_inline(p, "・" + text, bsize, bfont)
         elif _NUM.match(stripped):
             flush()
             p = doc.add_paragraph()
             p.paragraph_format.left_indent = Pt(21)
             p.paragraph_format.first_line_indent = Pt(-15)
-            _add_inline(p, stripped)
+            _add_inline(p, stripped, bsize, bfont)
         else:
             para.append(line)
         i += 1

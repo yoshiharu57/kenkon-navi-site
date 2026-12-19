@@ -822,9 +822,12 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
             raise ValueError("Wordにする下書き（drafts/*.md）を選んでください")
         name = _safe_name(title.strip() or src.stem)
         led = ledger.load(p)
+        from .. import wordstyle
+        style = wordstyle.find(p, wordstyle.kind_of(name))
         out = markdown_to_docx(review_plan.expand_all(hikari.fill_tokens(src.read_text(encoding="utf-8"), led), p), p / "output" / f"{name}.docx",
-                               ledger=led, title=name, draft=not final)
-        return f"{out.name} を作成しました" + ("（下書き表示なし：技術者確認済み）" if final else "（下書き表示つき）")
+                               ledger=led, title=name, draft=not final, style=style)
+        return (f"{out.name} を作成しました" + ("（下書き表示なし：技術者確認済み）" if final else "（下書き表示つき）")
+                + (f"。書式の見本（{wordstyle.DIR}/{style.name}）の書式で作りました" if style else ""))
     raise ValueError(f"不明な操作です: {action}")
 
 

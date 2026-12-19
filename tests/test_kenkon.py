@@ -3662,3 +3662,77 @@ def test_reference_copies(sample, monkeypatch):
     assert [(f.file, f.line) for f in hits] == [("drafts/報告書_第3章_設計.md", 3)]
     assert "参考報告書（設計/参考A「報告書.pdf」p.2）と同じ文が" in hits[0].message
     assert "参考報告書の写し" in out.read_text(encoding="utf-8")
+
+
+def test_wordstyle(sample):
+    """Word の参考報告書から書式の見本（本文・ヘッダーの文字を消したもの）を作り、報告書をその書式で作る。"""
+    import zipfile
+    from docx import Document
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Mm, Pt
+    from kenkon import docx_writer, outline, references, report, wordstyle
+    p = sample("design")
+    shutil.rmtree(p / "drafts", ignore_errors=True)
+    d = references.ensure_root(p.parent) / "設計" / "参考W"
+    d.mkdir()
+    doc = Document()
+    sec = doc.sections[0]
+    sec.page_width, sec.page_height = Mm(210), Mm(297)
+    sec.top_margin, sec.left_margin, sec.right_margin, sec.bottom_margin = Mm(30), Mm(30), Mm(20), Mm(25)
+    normal = doc.styles["Normal"]
+    normal.font.size = Pt(11)
+    normal.element.get_or_add_rPr().get_or_add_rFonts().set(qn("w:eastAsia"), "ＭＳ 明朝")
+    h1 = doc.styles["Heading 1"]
+    num = OxmlElement("w:numPr")
+    nid = OxmlElement("w:numId")
+    nid.set(qn("w:val"), "1")
+    num.append(nid)
+    h1.element.get_or_add_pPr().append(num)   # 見出し 1 に自動の番号
+    sec.header.paragraphs[0].text = "令和5年度 架空線道路詳細設計業務委託"
+    docx_writer._field(sec.footer.paragraphs[0], "PAGE", "3")
+    doc.core_properties.title = "架空線道路詳細設計"
+    doc.core_properties.author = "架空 一郎"
+    doc.add_heading("第1章 業務概要", level=1)
+    doc.add_paragraph("1.1 業務の目的")
+    doc.add_paragraph("本業務は架空川に架かる架空川大橋の詳細設計である。")
+    doc.add_heading("第2章 設計条件", level=1)
+    doc.save(d / "報告書.docx")
+    references.prepare(p.parent)
+    res = outline.run(p)
+    style = p / wordstyle.DIR / "報告書.docx"
+    assert style in res.written and any("書式の見本（書式/報告書.docx" in n for n in res.notes)
+    assert any("余白 上30・下25・左30・右20mm" in n and "ＭＳ 明朝 11pt" in n and "自動の番号" in n for n in res.notes)
+    s = Document(style)
+    assert not [q for q in s.paragraphs if q.text.strip()] and not s.tables
+    assert "架空" not in s.sections[0].header.paragraphs[0].text
+    assert any("PAGE" in (t.text or "") for t in s.sections[0].footer._element.iter(qn("w:instrText")))
+    assert s.core_properties.title == "" and s.core_properties.author == ""
+    # 2回目は作り直さない
+    res = outline.run(p)
+    assert style not in res.written and any("既にあるので作り直していません" in n for n in res.notes)
+    # 報告書はその書式で作る（下書き表示はヘッダーに足す。ページ番号は見本のものを使い、足さない）
+    r = report.run(p)
+    assert any("書式の見本（書式/報告書.docx）" in n for n in r.notes)
+    out = Document(r.path)
+    sec = out.sections[-1]
+    assert round(sec.top_margin / Mm(1)) == 30 and round(sec.left_margin / Mm(1)) == 30
+    assert docx_writer.DRAFT_MARK in sec.header.paragraphs[0].text
+    pages = [t for t in sec.footer._element.iter(qn("w:instrText")) if "PAGE" in (t.text or "")]
+    assert len(pages) == 1
+    heads = [q for q in out.paragraphs if q.style.name == "Heading 1"]
+    assert heads and heads[0].text == "業務概要"   # 自動の番号と二重にしない
+    with zipfile.ZipFile(r.path) as z:
+        for n in z.namelist():
+            if n.endswith(".xml"):
+                assert "架空線道路" not in z.read(n).decode("utf-8"), n
+    # 書式の見本がなければ会社の標準の書式（A4・余白 25mm）
+    style.unlink()
+    sec = Document(report.run(p).path).sections[-1]
+    assert round(sec.top_margin / Mm(1)) == 25
+    # PDF の参考報告書からは作れない。会社の書式の Word を指定して作れる
+    assert wordstyle.kind_of("業務計画書") == "業務計画書" and wordstyle.kind_of("照査報告書") == "" and wordstyle.kind_of("報告書") == "報告書"
+    w = wordstyle.run(p, "業務計画書", src=d / "報告書.docx")
+    assert w.path == p / wordstyle.DIR / "業務計画書.docx" and w.removed_body == 4 and w.removed_header > 0
+    with pytest.raises(ValueError):
+        wordstyle.run(p, "業務計画書", src=d / "報告書.docx")
