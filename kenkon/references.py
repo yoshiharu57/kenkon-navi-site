@@ -1,0 +1,531 @@
+"""参考報告書（過去の業務の報告書・業務計画書）の読み込み（python -m kenkon references、画面の「参考報告書」）。
+
+過去の業務の報告書（PDF・Word（.docx）・Excel（.xlsx））を、業務の種類ごとに 1〜2 業務ずつ参考にして、AI 担当（plan-writer・report-drafter・
+bridge-inspector など）が業務計画書・報告書の章立て・書き方・検討の流れ・表の形をそろえる。
+
+置き場所（業務フォルダの置き場所の中。projects/ は Git に入れない。発注者の成果品なので外のサービスに送らない）:
+
+    projects/_参考報告書/<設計|橋梁点検|環境調査>/<参考業務の名前>/*.pdf・*.docx・*.xlsx
+
+このコマンドは:
+- PDF・Word・Excel から文字を取り出し（_text/<PDF名>.txt、Word は _text/<名前>_docx.txt。ページの区切りつき。
+  Word のページは目安、Excel はシートごとに1ページ。pdftext.py）、章（「第1章 …」、なければ「1. …」。Word の自動番号の
+  見出し 1 は「第n章」を補う）ごとに分けたファイル（_text/<名前>_第n章.txt）と、章とページの一覧（目次.md）を作る。
+  古い形式（.doc・.xls）は読めないので確認事項に出す。
+  文字が取れないページ（スキャンした画像の PDF）は目次.md と確認事項に出す。
+- 写してはいけない言葉の候補（表紙の業務名、○○橋・○○川・○○市などの名前、土木事務所名、技術者の氏名）を
+  写さない言葉.txt に書く（なければ作る。あれば技術者の編集を残す）。
+- 業務の整合チェック（python -m kenkon check）は、下書きに写さない言葉が残っていないかを確かめる
+  （いまの業務の台帳と input/ の資料にもある言葉は除く）。あわせて、下書きの文が参考報告書の本文と長く同じところ
+  （空白を除いて40文字以上。台帳・input/ の資料・基準の要点にもある文は除く）を「参考報告書の写し」として知らせる。
+
+数値・業務名・地名・発注者・氏名・設計条件・診断は参考報告書から写さない。今回の業務台帳と資料から書く。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import ledger as ledger_mod
+
+ROOT_NAME = "_参考報告書"
+KINDS = ledger_mod.BUSINESS_TYPES
+TEXT_DIR = "_text"
+INDEX_NAME = "目次.md"
+WORDS_NAME = "写さない言葉.txt"
+README_NAME = "はじめに.txt"
+
+README = """参考報告書の置き場所
+
+業務の種類（設計・橋梁点検・環境調査）のフォルダの中に、参考にする業務ごとのフォルダを作り、
+その業務の報告書・業務計画書の PDF・Word（.docx）・Excel（.xlsx）を入れてください（1つの種類に 1〜2 業務が目安）。
+古い形式（.doc・.xls）は、Word・Excel で開いて .docx・.xlsx か PDF で保存し直してください。
+
+  例：設計/令和5年度 道路詳細設計（参考A）/報告書.pdf
+
+入れたら「python -m kenkon references」（画面の「参考報告書」→「読み込む」）を実行すると、
+文字を取り出して章ごとに分け、目次.md と 写さない言葉.txt ができます。
+写さない言葉.txt は、表紙の業務名や地名・橋梁名・氏名などの候補です。技術者が見直して、
+足りない言葉を足し、写してもよい一般的な言葉は消してください。
+
+発注者の成果品なので、このフォルダをインターネット上のサービスに送らないでください。
+"""
+
+_MARK = re.compile(r"^===== (?P<name>.+) p\.(?P<page>\d+) =====$")
+_CHAPTER = re.compile(r"^\s*第\s*(?P<no>[0-9０-９一二三四五六七八九十]{1,3})\s*章\s*(?P<title>\S.{0,40}?)?\s*$")
+_NUMBERED = re.compile(r"^\s*(?P<no>[0-9０-９]{1,2})\s*[\.．]\s*(?P<title>[^\d\s.．、。].{0,24}?)\s*$")
+_TOC_LINE = re.compile(r"…|‥|\.{3,}|・{3,}|･{3,}|-{3,}|\s\d+\s*[-－]\s*\d+\s*$|\s\d{1,3}\s*$")
+_KANJI = {c: i for i, c in enumerate("〇一二三四五六七八九", 0)}
+
+# ○○橋・○○川などの名前の候補（一般的な言葉は除く）
+_NAME = re.compile(r"[一-龥々ヶ]{1,6}(?:大橋|橋|川|市|町|村|地区|トンネル|交差点|土木事務所|事務所)")
+_STOP = {
+    "道路橋", "歩道橋", "跨線橋", "跨道橋", "横断歩道橋", "鋼橋", "桁橋", "斜張橋", "吊橋", "床版橋", "単純橋", "連続橋",
+    "既設橋", "新設橋", "対象橋", "本橋", "当該橋", "各橋", "全橋", "上部橋", "仮橋", "側道橋", "人道橋", "水路橋", "陸橋",
+    "鉄道橋", "高架橋", "河川橋", "函渠橋", "床版橋", "箱桁橋", "鈑桁橋", "下路橋", "上路橋", "可動橋", "固定橋",
+    "河川", "一級河川", "二級河川", "準用河川", "普通河川", "小河川", "中小河川", "支川", "本川", "派川", "旧河川",
+    "都市", "市町", "市町村", "区市町村", "当該地区", "本地区", "各地区", "対象地区", "周辺地区", "同地区", "全地区",
+    "事務所", "監督事務所", "現場事務所", "設計事務所", "建築事務所", "当事務所", "本事務所",
+    "当該市", "当該町", "当該村", "同市", "同町", "同村", "各市", "各町", "各村", "本市", "本町",
+}
+_PERSON = re.compile(r"(?:管理技術者|主任技術者|照査技術者|担当技術者)[ \t　：:]*(?P<name>[一-龥々]{1,4}[ 　]?[一-龥々]{1,4})(?![一-龥々])")
+_NOT_NAME = ("氏名", "資格", "所属", "技術", "部門", "登録", "番号", "経歴", "配置", "業務", "担当", "照査", "管理")
+_PREFIX = re.compile(r"^[一-龥々]*?(?:河川|県道|市道|町道|村道|国道|地方道|県)(?=[一-龥々]{2})")
+
+
+@dataclass
+class Chapter:
+    no: int
+    title: str
+    first_page: int
+    last_page: int
+    file: str = ""
+
+
+@dataclass
+class Doc:
+    pdf: Path
+    pages: int
+    empty: list[int]
+    chapters: list[Chapter]
+    error: str = ""
+
+
+@dataclass
+class Ref:
+    kind: str
+    name: str
+    path: Path
+    docs: list[Doc] = field(default_factory=list)
+    words: list[str] = field(default_factory=list)
+    words_created: bool = False
+
+
+@dataclass
+class Result:
+    root: Path
+    refs: list[Ref]
+    notes: list[str] = field(default_factory=list)
+
+
+def root(projects: str | Path) -> Path:
+    return Path(projects) / ROOT_NAME
+
+
+def ensure_root(projects: str | Path) -> Path:
+    r = root(projects)
+    for k in KINDS:
+        (r / k).mkdir(parents=True, exist_ok=True)
+    readme = r / README_NAME
+    if not readme.exists():
+        readme.write_text(README, encoding="utf-8-sig")
+    return r
+
+
+def ref_dirs(projects: str | Path) -> list[tuple[str, Path]]:
+    r = root(projects)
+    out = []
+    for k in KINDS:
+        d = r / k
+        if d.is_dir():
+            out += [(k, p) for p in sorted(d.iterdir()) if p.is_dir() and not p.name.startswith((".", "_"))]
+    return out
+
+
+def _num(text: str) -> int:
+    text = text.translate(str.maketrans("０１２３４５６７８９", "0123456789"))
+    if text.isdigit():
+        return int(text)
+    if text == "十":
+        return 10
+    if "十" in text:
+        a, _, b = text.partition("十")
+        return (_KANJI.get(a, 1) if a else 1) * 10 + (_KANJI.get(b, 0) if b else 0)
+    return _KANJI.get(text, 0)
+
+
+def pages(text: str) -> list[tuple[int, list[str]]]:
+    """pdftext の出力（===== 名前 p.N ===== の区切り）をページごとの行にする。"""
+    out: list[tuple[int, list[str]]] = []
+    for line in text.splitlines():
+        m = _MARK.match(line)
+        if m:
+            out.append((int(m.group("page")), []))
+        elif out:
+            out[-1][1].append(line)
+    return out
+
+
+def _headings(pg: list[tuple[int, list[str]]], pattern: re.Pattern) -> list[tuple[int, int, int, str]]:
+    """見出しの候補 (通し行番号, ページ, 番号, 題名)。目次のページと、ページ番号つきの目次の行は除く。"""
+    found, k = [], 0
+    for page, lines in pg:
+        toc = any("目次" in ln.replace(" ", "").replace("　", "") for ln in lines[:5])
+        for ln in lines:
+            k += 1
+            if toc or _TOC_LINE.search(ln):
+                continue
+            m = pattern.match(ln)
+            if m:
+                n = _num(m.group("no"))
+                title = (m.group("title") or "").strip()
+                if n and "。" not in title and not ("、" in title and len(title) > 15):  # 「成果品の内容、部数」のような短い見出しはよい
+                    found.append((k, page, n, title))
+    # 1, 2, 3 … と順に並ぶものを前から拾う
+    chain, want = [], 1
+    for h in found:
+        if h[2] == want:
+            chain.append(h)
+            want += 1
+    return chain
+
+
+def chapters(text: str) -> tuple[list[Chapter], list[list[str]]]:
+    """章の一覧と、章ごとの本文（ページの区切りつき）。「第n章」がなければ「n. 題名」で分ける。"""
+    pg = pages(text)
+    heads = _headings(pg, _CHAPTER)
+    if len(heads) < 2:
+        heads = _headings(pg, _NUMBERED)
+    if len(heads) < 2:
+        return [], []
+    flat: list[tuple[int, str]] = []  # (ページ, 行)。ページの区切りも行として残す
+    for page, lines in pg:
+        flat.append((page, f"===== p.{page} ====="))
+        flat += [(page, ln) for ln in lines]
+    # 見出しの通し行番号（区切りを除いた数え方）を flat の位置に直す
+    pos, k = {}, 0
+    for i, (page, ln) in enumerate(flat):
+        if ln.startswith("===== p."):
+            continue
+        k += 1
+        pos[k] = i
+    out, bodies = [], []
+    for j, (k, page, n, title) in enumerate(heads):
+        start = pos[k]
+        end = pos[heads[j + 1][0]] if j + 1 < len(heads) else len(flat)
+        while end > start + 1 and flat[end - 1][1].startswith("===== p."):  # 次の章の前のページの区切りは入れない
+            end -= 1
+        body = [ln for _, ln in flat[start:end]]
+        last = flat[end - 1][0]
+        out.append(Chapter(n, title, page, last))
+        bodies.append([f"===== p.{page} ====="] + body)
+    return out, bodies
+
+
+def candidates(text: str, first_page: str = "") -> list[str]:
+    """写さない言葉の候補：表紙の業務名、○○橋・○○川などの名前、技術者の氏名。"""
+    words: list[str] = []
+    for ln in first_page.splitlines():  # 表紙（最初の章の見出しより前）の業務名
+        if _CHAPTER.match(ln):
+            break
+        s = re.sub(r"\s+", "", ln)
+        s = re.sub(r"(?:業務)?報告書$|業務計画書$", "", s) if s.endswith(("委託報告書", "委託業務報告書", "委託業務計画書")) else s
+        if 6 <= len(s) <= 60 and (s.endswith(("業務委託", "業務")) or "業務委託" in s):
+            words.append(s)
+    count = Counter(_PREFIX.sub("", m.group(0)) for m in _NAME.finditer(text))
+    for w, c in count.most_common():
+        if len(w) < 2 or w in _STOP or (not w.endswith("土木事務所") and any(len(s) >= 3 and w.endswith(s) for s in _STOP)):
+            continue
+        if c >= 2 or w.endswith(("土木事務所", "大橋")):
+            words.append(w)
+    for m in _PERSON.finditer(text):
+        name = re.sub(r"\s+", " ", m.group("name"))
+        if not any(x in name for x in _NOT_NAME):
+            words.append(name)
+    seen, out = set(), []
+    for w in words:
+        if w not in seen:
+            seen.add(w)
+            out.append(w)
+    return out
+
+
+def read_words(path: Path) -> list[str]:
+    if not path.exists():
+        return []
+    out = []
+    for ln in path.read_text(encoding="utf-8-sig").splitlines():
+        s = ln.strip()
+        if s and not s.startswith("#"):
+            out.append(s)
+    return out
+
+
+def _write_words(path: Path, ref_name: str, words: list[str]) -> None:
+    head = [f"# 写さない言葉（参考報告書「{ref_name}」）",
+            "# 下書きにこの言葉が残っていたら、整合チェック（check）が知らせます。1行に1つ。# で始まる行は説明です。",
+            "# プログラムが表紙・本文から拾った候補です。技術者が見直して、足りない言葉（地名・施設名・氏名・業務番号など）を足し、",
+            "# 写してもよい一般的な言葉は消してください。"]
+    path.write_text("\n".join(head + words) + "\n", encoding="utf-8-sig")
+
+
+def _safe(text: str) -> str:
+    return re.sub(r'[\\/:*?"<>|\s]+', "_", text).strip("_")[:40]
+
+
+def prepare(projects: str | Path, force: bool = False) -> Result:
+    from . import pdftext
+    r = ensure_root(projects)
+    res = Result(r, [])
+    for kind, d in ref_dirs(projects):
+        ref = Ref(kind, d.name, d)
+        pdfs = pdftext.sources(d, TEXT_DIR)
+        for old in pdftext.old_formats(d, TEXT_DIR):
+            res.notes.append(f"{kind}/{d.name}/{old.name}：古い形式（{old.suffix}）は読めません。"
+                             "Word・Excel で開いて .docx・.xlsx か PDF で保存し直してください")
+        if not pdfs:
+            res.notes.append(f"{kind}/{d.name}：報告書・業務計画書のファイルがありません（PDF・Word・Excel を入れてください）")
+        out_dir = d / TEXT_DIR
+        all_text, firsts = [], []
+        for pdf in pdfs:
+            stem = pdftext.text_stem(pdf)
+            is_pdf = pdf.suffix.lower() == ".pdf"
+            txt = out_dir / (stem + ".txt")
+            meta = out_dir / (stem + ".json")
+            try:
+                if force or not txt.exists() or not meta.exists() or txt.stat().st_mtime < pdf.stat().st_mtime:
+                    text, empty = pdftext.extract(pdf)
+                    out_dir.mkdir(exist_ok=True)
+                    for old in out_dir.glob(f"{stem}_第*章.txt"):
+                        old.unlink()
+                    txt.write_text(text, encoding="utf-8")
+                    meta.write_text(json.dumps({"empty": empty}, ensure_ascii=False), encoding="utf-8")
+                else:
+                    text = txt.read_text(encoding="utf-8")
+                    empty = json.loads(meta.read_text(encoding="utf-8")).get("empty", [])
+            except Exception as e:  # noqa: BLE001  壊れた PDF・暗号化 PDF
+                ref.docs.append(Doc(pdf, 0, [], [], f"読めませんでした（{type(e).__name__}）"))
+                res.notes.append(f"{kind}/{d.name}/{pdf.name}：読めませんでした（{type(e).__name__}）。ファイルを開けるか確かめてください")
+                continue
+            pg = pages(text)
+            chs, bodies = chapters(text)
+            for ch, body in zip(chs, bodies):
+                ch.file = f"{TEXT_DIR}/{stem}_第{ch.no}章.txt"
+                (d / ch.file).write_text("\n".join(body) + "\n", encoding="utf-8")
+            ref.docs.append(Doc(pdf, len(pg), empty, chs))
+            if pg and len(empty) == len(pg):
+                res.notes.append(f"{kind}/{d.name}/{pdf.name}：文字が取れません（スキャンした画像の PDF）。"
+                                 "文字の入った PDF にするか、OCR をかけてください" if is_pdf else
+                                 f"{kind}/{d.name}/{pdf.name}：文字がありません（図・画像だけのファイル）")
+            elif empty and is_pdf:
+                res.notes.append(f"{kind}/{d.name}/{pdf.name}：文字が取れないページがあります（{_pages(empty)}。図面・写真のページなら問題ありません）")
+            if pg and len(empty) < len(pg) and not chs:
+                res.notes.append(f"{kind}/{d.name}/{pdf.name}：章（「第1章 …」「1. …」）が見つかりません。全文（{TEXT_DIR}/{stem}.txt）を参考にします")
+            if len(empty) < len(pg):
+                all_text.append(text)
+            if pg:
+                firsts.append("\n".join(pg[0][1]))
+        words_path = d / WORDS_NAME
+        if not words_path.exists() and all_text:
+            _write_words(words_path, d.name, candidates("\n".join(all_text), "\n".join(firsts)))
+            ref.words_created = True
+        ref.words = read_words(words_path)
+        (d / INDEX_NAME).write_text(_index(ref), encoding="utf-8")
+        res.refs.append(ref)
+    for k in KINDS:
+        n = sum(1 for x in res.refs if x.kind == k)
+        if n > 2:
+            res.notes.append(f"{k}：参考報告書が {n}業務あります（1〜2 業務が目安。似た業務だけにすると下書きがそろいやすい）")
+    return res
+
+
+def _pages(nums: list[int]) -> str:
+    if len(nums) > 8:
+        return "p." + ", ".join(map(str, nums[:8])) + f" ほか {len(nums) - 8}ページ"
+    return "p." + ", ".join(map(str, nums))
+
+
+def _index(ref: Ref) -> str:
+    lines = [f"# 参考報告書：{ref.name}（{ref.kind}）", "",
+             "AI 担当は、この一覧から今回の書類に近い章を選び、章のファイルを読んで、章立て・書き方・検討の流れ・表の形を参考にする。",
+             f"数値・業務名・地名・発注者・氏名・設計条件・診断は写さない（{WORDS_NAME} の言葉は整合チェックが知らせる）。", ""]
+    for doc in ref.docs:
+        lines.append(f"## {doc.pdf.name}")
+        if doc.error:
+            lines += [f"- {doc.error}", ""]
+            continue
+        from .pdftext import text_stem
+        suffix = doc.pdf.suffix.lower()
+        unit = "シート" if suffix == ".xlsx" else "ページ" + ("（Word のページは目安）" if suffix == ".docx" else "")
+        lines.append(f"- 全文：{TEXT_DIR}/{text_stem(doc.pdf)}.txt（{doc.pages}{unit}）")
+        if doc.empty and suffix == ".pdf":
+            lines.append(f"- 文字が取れないページ：{_pages(doc.empty)}" + ("（すべて。スキャンした画像の PDF）" if len(doc.empty) == doc.pages else ""))
+        if doc.chapters:
+            lines += ["", "| 章 | 題名 | ページ | ファイル |", "|---|---|---|---|"]
+            for ch in doc.chapters:
+                pg = f"p.{ch.first_page}" + (f"〜{ch.last_page}" if ch.last_page != ch.first_page else "")
+                lines.append(f"| 第{ch.no}章 | {ch.title} | {pg} | {ch.file} |")
+        else:
+            lines.append("- 章が見つかりません（全文を参考にする）")
+        lines.append("")
+    return "\n".join(lines)
+
+
+@dataclass
+class Leftover:
+    file: str
+    line: int
+    word: str
+    ref: str
+
+
+def _own_text(project: Path, led) -> str:
+    """いまの業務の台帳と input/ の資料の文字（そこにもある言葉は写し残しとしない）。"""
+    parts = [json.dumps(getattr(led, "data", {}) or {}, ensure_ascii=False)]
+    t = project / "input" / "_text"
+    if t.is_dir():
+        for p in sorted(t.glob("*.txt")):
+            try:
+                parts.append(p.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError):
+                pass
+    return "\n".join(parts)
+
+
+def leftovers(project: str | Path, led, documents: list[tuple[str, str]] | None = None) -> list[Leftover]:
+    """下書きに残った参考報告書の言葉（写さない言葉.txt）。参考報告書がなければ空。"""
+    project = Path(project)
+    refs = ref_dirs(project.parent)
+    if not refs:
+        return []
+    own_flat = re.sub(r"\s+", "", _own_text(project, led))
+    words: list[tuple[str, str]] = []
+    for kind, d in refs:
+        for w in read_words(d / WORDS_NAME):
+            if re.sub(r"\s+", "", w) not in own_flat:
+                words.append((w, f"{kind}/{d.name}"))
+    if not words:
+        return []
+    if documents is None:
+        documents = [(p.relative_to(project).as_posix(), p.read_text(encoding="utf-8"))
+                     for p in sorted((project / "drafts").glob("*.md"))]
+    out = []
+    squeeze = [(re.sub(r"\s+", "", w), w, ref) for w, ref in words]  # PDF の文字は空白が抜けたり入ったりするので空白を無視して比べる
+    for name, text in documents:
+        for no, line in enumerate(text.splitlines(), 1):
+            flat = re.sub(r"\s+", "", line)
+            for key, w, ref in squeeze:
+                if key and key in flat:
+                    out.append(Leftover(name, no, w, ref))
+    return out
+
+
+@dataclass
+class Copy:
+    file: str
+    line: int
+    length: int
+    excerpt: str
+    ref: str
+    source: str
+    page: int
+
+
+COPY_MIN = 40   # 空白を除いてこの文字数以上が参考報告書と同じなら「写し」として知らせる
+_SHINGLE = 16   # 照合の目印の文字数
+_STEP = 8       # 目印をとる間隔（COPY_MIN >= _SHINGLE + _STEP - 1）
+_PLACE = re.compile(r"\[要確認[^\]]*\]")
+
+
+def _flat(text: str) -> str:
+    return re.sub(r"\s+", "", text)
+
+
+def _standards_text() -> str:
+    """基準の要点（standards/ の md・yaml・csv）。基準の文の引用は写しとしない。"""
+    base = Path(__file__).resolve().parent.parent / "standards"
+    parts = []
+    if base.is_dir():
+        for p in sorted(base.rglob("*")):
+            if p.suffix.lower() in (".md", ".yaml", ".yml", ".csv", ".txt") and "原本" not in p.parts:
+                try:
+                    parts.append(p.read_text(encoding="utf-8"))
+                except (OSError, UnicodeDecodeError):
+                    pass
+    return "\n".join(parts)
+
+
+def copies(project: str | Path, led, documents: list[tuple[str, str]] | None = None,
+           minimum: int = COPY_MIN) -> list[Copy]:
+    """下書きの文が参考報告書の文と長く同じところ（空白を除いて minimum 文字以上）。参考報告書がなければ空。
+
+    章立て・書き方は参考にしてよいが、本文をそのまま写すと前の業務の内容・数値・結論が残るおそれがある。
+    いまの業務の台帳・input/ の資料・基準の要点（standards/）にもある文は除く（台帳の引用・基準の引用）。
+    """
+    from . import pdftext
+    project = Path(project)
+    refs = ref_dirs(project.parent)
+    if not refs:
+        return []
+    # 参考報告書の本文（空白を除いたもの）と、_STEP 文字おきの _SHINGLE 文字の目印。minimum >= _SHINGLE + _STEP - 1 なら
+    # minimum 文字以上の一致は必ず目印を1つ含むので、目印で見つけてから前後に伸ばして長さを測る
+    texts: list[tuple[str, str, str, list[tuple[int, int]]]] = []  # (参考業務, ファイル名, 本文, [(始まりの位置, ページ)])
+    index: dict[str, tuple[int, int]] = {}
+    for kind, d in refs:
+        for src in pdftext.sources(d, TEXT_DIR):
+            txt = d / TEXT_DIR / (pdftext.text_stem(src) + ".txt")
+            if not txt.exists():
+                continue
+            parts, starts, pos = [], [], 0
+            for page, lines in pages(txt.read_text(encoding="utf-8")):
+                flat = _flat("".join(lines))
+                starts.append((pos, page))
+                parts.append(flat)
+                pos += len(flat)
+            body = "".join(parts)
+            k = len(texts)
+            texts.append((f"{kind}/{d.name}", src.name, body, starts))
+            for i in range(0, len(body) - _SHINGLE + 1, _STEP):
+                index.setdefault(body[i:i + _SHINGLE], (k, i))
+    if not index:
+        return []
+    own = _flat(_own_text(project, led)) + "\x00" + _flat(_standards_text())
+    if documents is None:
+        documents = [(p.relative_to(project).as_posix(), p.read_text(encoding="utf-8"))
+                     for p in sorted((project / "drafts").glob("*.md"))]
+    out: list[Copy] = []
+    for name, text in documents:
+        for no, line in enumerate(text.splitlines(), 1):
+            flat = _flat(_PLACE.sub("\x00", line))  # [要確認] をまたいだ一致は数えない（参考報告書に \x00 はない）
+            i, done, n = 0, 0, len(flat)
+            while i <= n - _SHINGLE:
+                hit = index.get(flat[i:i + _SHINGLE])
+                if not hit:
+                    i += 1
+                    continue
+                k, off = hit
+                body = texts[k][2]
+                left = 0
+                while i - left > done and off - left > 0 and flat[i - left - 1] == body[off - left - 1]:
+                    left += 1
+                right = _SHINGLE
+                while i + right < n and off + right < len(body) and flat[i + right] == body[off + right]:
+                    right += 1
+                span = flat[i - left:i + right]
+                if len(span) >= minimum and span not in own:
+                    page = max((pg for st, pg in texts[k][3] if st <= off - left), default=1)
+                    excerpt = span if len(span) <= 30 else span[:30] + "…"
+                    out.append(Copy(name, no, len(span), excerpt, texts[k][0], texts[k][1], page))
+                    done = i = i + right
+                else:
+                    i += 1
+    return out
+
+
+def summary(projects: str | Path) -> list[dict]:
+    """画面に出す一覧（種類・業務・ファイル（PDF・Word・Excel）・章の数・写さない言葉の数・目次）。"""
+    out = []
+    for kind, d in ref_dirs(projects):
+        from . import pdftext
+        srcs = pdftext.sources(d, TEXT_DIR)
+        pdfs = [p.name for p in srcs]
+        idx = d / INDEX_NAME
+        stale = not idx.exists() or any(p.stat().st_mtime > idx.stat().st_mtime for p in srcs)
+        out.append({"kind": kind, "name": d.name, "pdfs": pdfs, "words": len(read_words(d / WORDS_NAME)),
+                    "index": idx.read_text(encoding="utf-8") if idx.exists() else "", "stale": stale,
+                    "has_words": (d / WORDS_NAME).exists()})
+    return out

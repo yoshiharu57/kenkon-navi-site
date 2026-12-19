@@ -1,0 +1,88 @@
+"""照査計画（業務計画書の 〔照査計画〕 を表に置き換える）。
+
+栃木県 業務委託共通仕様書 第1108条：照査技術者の配置の定めがある場合、照査技術者は照査計画を作成し
+業務計画書に記載する。業務の節目ごとに成果を確認し、照査報告書をとりまとめる。
+
+- 段階と照査項目は、照査チェックリスト（standards/company/checklist.yaml と drafts/照査項目_追加.yaml）から取る。
+- 照査の時期は、工程データ（schedule/工程表.yaml）の「照査」に書いた日を使う。なければ [要確認]。
+- 照査の時期・方法を決めるのは照査技術者である。ここでは表に整理するだけ。
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import date
+from pathlib import Path
+
+TOKEN = "〔照査計画〕"
+
+
+def version_label(version: str) -> str:
+    """照査チェックリストの版（「2026年12月 社内整理（第2版案：…）」）を書類向けの和暦の短い表記にする。"""
+    from .docx_writer import wareki_month
+    m = re.match(r"\s*(\d{4})年(\d{1,2})月\s*([^（(]*)(?:[（(]([^：:）)]*))?", version or "")
+    if not m:
+        return version
+    label = f"{wareki_month(date(int(m.group(1)), int(m.group(2)), 1))} {m.group(3).strip()}".strip()
+    return f"{label} {m.group(4).strip()}".strip() if m.group(4) else label
+
+
+def markdown(project: Path, led) -> str:
+    from . import checklist, schedule
+    from .forms import wareki
+    project = Path(project)
+    team = led.get("体制") or {}
+    name = str(team.get("照査技術者") or "").strip()
+    if not name:
+        return "[要確認：照査技術者の配置（特記仕様書）。配置の定めがあれば業務台帳の体制に照査技術者を入れる]\n"
+    version, entries = checklist.entries_for(project, led)
+    stages: dict[str, list[str]] = {}
+    for e in sorted(entries, key=lambda e: e.stage):
+        stages.setdefault(e.stage, []).append(e.item)
+    days: dict[str, str] = {}
+    if (project / schedule.FILE).exists():
+        try:
+            sch = schedule.load(project, led.data)
+            for rv in sch.reviews:
+                if rv.day:
+                    days[rv.name] = wareki(rv.day)
+        except (ValueError, OSError):
+            pass
+
+    def when(stage: str) -> str:
+        if stage in days:
+            return days[stage]
+        num = stage.split()[0]
+        hit = next((v for k, v in days.items() if k.split()[0] == num), "")
+        return hit or "[要確認：照査の時期]"
+
+    kind = str(led.get("業務区分") or "")
+    lines = [f"照査技術者：{name}", "",
+             "| 段階 | 照査の時期 | 主な照査項目 |", "|---|---|---|"]
+    for st, items in stages.items():
+        lines.append(f"| {st} | {when(st)} | {'、'.join(items)} |")
+    lines.append("")
+    lines.append(f"照査の方法：段階ごとに照査チェックリスト（社内標準 {version_label(version)}）の各項目を確認し、"
+                 "照査結果・指摘事項・対応を記録する。")
+    if kind == "設計":
+        lines.append("")
+        lines.append("詳細設計では、設計図・設計計算書・数量計算書等について、それぞれ及び相互の整合を確認し、"
+                     "確認マーク等でわかりやすく示す照査（赤黄チェック）を行う（栃木県 業務委託共通仕様書 第1108条）。")
+    lines.append("")
+    lines.append("照査技術者は段階ごとに照査報告書をとりまとめ、業務完了時に全体の照査報告書を作成し、署名のうえ主任技術者に提出する"
+                 "（栃木県 業務委託共通仕様書 第1108条）。主任技術者は照査結果を確認する（同 第1107条）。")
+    return "\n".join(lines) + "\n"
+
+
+def expand(text: str, project: Path) -> str:
+    """下書きの 〔照査計画〕 を照査計画の表に置き換える。"""
+    if TOKEN not in text:
+        return text
+    from . import ledger
+    return text.replace(TOKEN, markdown(project, ledger.load(project)).rstrip("\n"))
+
+
+def expand_all(text: str, project: Path) -> str:
+    """Word にするときの差し込み（〔業務工程表〕〔照査計画〕）。"""
+    from . import schedule
+    return expand(schedule.expand(text, Path(project)), Path(project))
