@@ -844,9 +844,17 @@ def _attachments(p: Path) -> list[str]:
 
 @app.get("/p/{folder}/hikari", response_class=HTMLResponse)
 def hikari_page(request: Request, folder: str, doc: str = "plan", attach: str = "", mask: str = "",
-                ask: str = ""):
+                ask: str = "", tpl: str = ""):
     p = _project(request, folder)
     led = ledger.load(p)
+    tpls = hikari.templates(p)
+    if doc == "fill" and not tpl and tpls:
+        tpl = tpls[0]
+    tpl_text = ""
+    if tpl and doc == "fill":
+        if tpl not in tpls:
+            raise NotAllowed("選べないひな形です（kenkon outline で作った drafts/ のひな形を選んでください）")
+        tpl_text = _safe_path(p, tpl).read_text(encoding="utf-8-sig", errors="replace")
     attach_text = ""
     if attach:
         if attach not in _attachments(p):
@@ -855,16 +863,20 @@ def hikari_page(request: Request, folder: str, doc: str = "plan", attach: str = 
     masked = mask != "0"
     try:
         prompt, notes = hikari.build_prompt(led.data, doc, masked=masked, request=ask,
-                                            attach_name=Path(attach).name if attach else "", attach_text=attach_text)
+                                            attach_name=Path(attach).name if attach else "", attach_text=attach_text,
+                                            template_name=tpl if tpl_text else "", template_text=tpl_text)
     except ValueError as e:
         raise NotAllowed(str(e))
     title = hikari.DOCS[doc]["title"]
     store.audit(_user(request), "光AI指示文の作成", folder,
-                f"{title}／添付: {attach or 'なし'}／伏せ字: {'あり' if masked else 'なし'}", _ip(request))
+                f"{title}／添付: {attach or 'なし'}" + (f"／ひな形: {tpl}" if tpl_text else "")
+                + f"／伏せ字: {'あり' if masked else 'なし'}", _ip(request))
     return templates.TemplateResponse(request, "hikari.html", _ctx(
         request, folder=folder, led=led.data, doc=doc, title=title, prompt=prompt, notes=notes, masked=masked,
         attach=attach, ask=ask, docs=hikari.docs_for(led.data.get("業務区分", "")), attachments=_attachments(p),
-        save_name=hikari.DOCS[doc].get("save_name") or title.split("（")[0] + ".md"))
+        templates=tpls, tpl=tpl if doc == "fill" else "",
+        save_name=Path(tpl).name if doc == "fill" and tpl_text else
+        (hikari.DOCS[doc].get("save_name") or title.split("（")[0] + ".md")))
 
 
 @app.post("/p/{folder}/hikari/save")

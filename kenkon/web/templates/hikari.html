@@ -10,6 +10,7 @@
   <form method="get" action="/p/{{ folder | urlencode }}/hikari" class="grid">
     <label>書類<select name="doc">{% for k, t in docs %}<option value="{{ k }}" {% if k == doc %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></label>
     <label>添付する資料（任意）<select name="attach"><option value="">（添付しない）</option>{% for a in attachments %}<option {% if a == attach %}selected{% endif %}>{{ a }}</option>{% endfor %}</select></label>
+    {% if doc == 'fill' %}<label class="span">ひな形（参考報告書の章立てから作った drafts/ の下書き。[要確認] が残っているもの）<select name="tpl">{% for t in templates %}<option {% if t == tpl %}selected{% endif %}>{{ t }}</option>{% else %}<option value="">（ひな形がありません。業務の画面の「参考報告書の章立てから…ひな形を作る」で作る）</option>{% endfor %}</select></label>{% endif %}
     <label class="span">技術者からの依頼（任意。例：第3章 擁壁工の検討 を書く／踏査は令和8年7月10日）<textarea name="ask" rows="2">{{ ask }}</textarea></label>
     <label class="check span"><input type="radio" name="mask" value="1" {% if masked %}checked{% endif %}> 業務名・発注者・業務箇所・技術者名を伏せ字にする（推奨）</label>
     <label class="check span"><input type="radio" name="mask" value="0" {% if not masked %}checked{% endif %}> 伏せ字にしない（会社のルールで認められている場合のみ）</label>

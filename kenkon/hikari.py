@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import csv
+import re
 from pathlib import Path
 
 from .ledger import Ledger
@@ -50,9 +51,18 @@ YAML_FORMAT = """## 出力の形式
 """
 
 
+TEMPLATE_FORMAT = """## 出力の形式
+- 下の「ひな形」と同じ形の Markdown 全体だけを出力する（前置きや説明文、コードブロックの囲み ``` は付けない）。
+- 1行目はひな形の1行目の見出しのまま。見出しの行（# で始まる行）の文字と順番を変えない。
+- 「## 要確認事項」の一覧は付けない（[要確認：…] は本文の中に残す）。
+"""
+
+
 def _rules(spec: dict) -> str:
     if spec.get("format") == "YAML":
         return COMMON_RULES.split("## 出力の形式")[0] + YAML_FORMAT
+    if spec.get("format") == "TEMPLATE":
+        return COMMON_RULES.split("## 出力の形式")[0] + TEMPLATE_FORMAT
     return COMMON_RULES
 
 
@@ -66,6 +76,18 @@ PLAN_COMMON = """\
 - 照査計画の節の本文には、照査技術者が照査チェックリストで段階ごとに照査することを書く（表は 〔照査計画〕 で入る）。
 - その他に、個人情報の取扱い（第1131条）、安全等の確保（第1132条）、行政情報流出防止対策（第1136条）を書く。
 """
+
+FILL_BODY = (
+    "- 下の「ひな形」は、参考報告書（過去の業務の成果品）の章・節の見出しだけから作ったものである。"
+    "見出しは技術者が決めた構成なので、文字も順番も変えず、足さない・消さない。\n"
+    "- 「[要確認：この章（節）の本文を…]」の箇所を、業務の基本情報・資料・技術者からの依頼に書かれていることだけで本文に書き換える。"
+    "書けないこと・資料にないことは [要確認：何を確認するか] として残す。\n"
+    "- 「[要確認：今回の名称]」は、基本情報・資料にある今回の業務の名称（橋梁名・河川名・地名など）にする。わからなければそのまま残す。\n"
+    "- 「参考の表の形（…）：」の行は消し、その下の表の列見出しを使って、資料の値で行を書く。列は今回の資料に合わせて足し引きしてよい。"
+    "値が資料にない欄は [要確認：今回の値] とする。\n"
+    "- 参考報告書の本文・数値・名称・結論はここにない。想像で補わない。ひな形にある参考報告書のページの記載は消す。\n"
+    "- 今回の業務にない節だと思うときは、見出しは残し、本文を [要確認：この節が今回の業務にあるか] とする。\n"
+)
 
 DOCS = {
     "plan": {
@@ -181,6 +203,16 @@ DOCS = {
 }
 
 
+DOCS["fill"] = {
+    "title": "ひな形の [要確認] を埋める（参考報告書のひな形）",
+    "kinds": ("設計", "橋梁点検", "環境調査"),
+    "attach_hint": "その章の材料（特記仕様書・踏査報告・集計表など）",
+    "format": "TEMPLATE",
+    "template": True,
+    "body": {"*": FILL_BODY},
+}
+
+
 def docs_for(kind: str) -> list[tuple[str, str]]:
     return [(k, d["title"]) for k, d in DOCS.items() if kind in d["kinds"]]
 
@@ -256,9 +288,26 @@ def _basic_info(d: dict) -> str:
     return "\n\n".join(out)
 
 
+_OUTLINE_MARK = re.compile(r"\[要確認：この(?:章|節)(?:の本文)?を今回の業務")
+
+
+def templates(project: str | Path) -> list[str]:
+    """参考報告書のひな形（kenkon outline が作った drafts/*.md で、まだ埋めていない箇所が残るもの）。"""
+    d = Path(project) / "drafts"
+    out = []
+    for f in sorted(d.glob("*.md")) if d.is_dir() else []:
+        try:
+            if _OUTLINE_MARK.search(f.read_text(encoding="utf-8")):
+                out.append(f.relative_to(Path(project)).as_posix())
+        except (OSError, UnicodeDecodeError):
+            pass
+    return out
+
+
 def build_prompt(data: dict, doc: str, masked: bool = True, request: str = "",
-                 attach_name: str = "", attach_text: str = "") -> tuple[str, list[str]]:
-    """指示文と注意事項を返す。"""
+                 attach_name: str = "", attach_text: str = "",
+                 template_name: str = "", template_text: str = "") -> tuple[str, list[str]]:
+    """指示文と注意事項を返す。template_*：ひな形を埋めるとき（doc="fill"）のひな形の下書き。"""
     if doc not in DOCS:
         raise ValueError(f"書類の種類が正しくありません: {doc}")
     spec = DOCS[doc]
@@ -288,7 +337,17 @@ def build_prompt(data: dict, doc: str, masked: bool = True, request: str = "",
         parts += [f"## 資料：{hide(attach_name)}", "-----資料ここから-----", hide(attach_text.strip()), "-----資料ここまで-----", ""]
     else:
         notes.append(f"資料を添付していません。{spec['attach_hint']}を添付するか、光AIにファイルをアップロードしてください。")
-    parts += [f"以上の情報だけを使って「{spec['title']}」の下書きを {spec.get('format', 'Markdown')} で出力してください。"]
+    if spec.get("template"):
+        if template_text.strip():
+            parts += [f"## ひな形：{hide(template_name)}（この形のまま [要確認] を埋める）", "-----ひな形ここから-----",
+                      hide(template_text.strip()), "-----ひな形ここまで-----", ""]
+            notes.append("回答は、ひな形と同じファイル名（" + Path(template_name).name + "）で「上書きする」にチェックして保存します。"
+                         "見出しが変わっていないか、[要確認] の残りを確かめてください。")
+        else:
+            notes.insert(0, "ひな形を選んでいません。「参考報告書の章立てから報告書の下書きのひな形を作る」で作ったひな形（drafts/）を選んでください。")
+        parts += ["以上の情報だけを使って、ひな形の [要確認] を埋めた Markdown 全体を出力してください。"]
+    else:
+        parts += [f"以上の情報だけを使って「{spec['title']}」の下書きを {spec.get('format', 'Markdown')} で出力してください。"]
     text = "\n".join(parts)
     if masked:
         notes.insert(0, "業務名・発注者・業務箇所・技術者名を〔〕の伏せ字にしています。資料の中の地名・人名・電話番号などは伏せ字になりません。貼り付ける前に確認してください。")

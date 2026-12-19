@@ -510,3 +510,42 @@ def test_run_does_not_shadow_modules():
         if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
             stored = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
             assert not stored & mods, (fn.name, stored & mods)
+
+
+def test_hikari_fill_template(web):
+    """参考報告書のひな形（drafts/）を選び、[要確認] を埋める光AI用の指示文を作り、同じ名前で上書き保存する。"""
+    import html
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-004", "name": "町道ひな形線設計", "kind": "設計"})
+    folder = "R8-004_町道ひな形線設計"
+    taro.post(f"/p/{folder}/ledger", data={
+        "csrf": csrf, "業務番号": "R8-004", "業務名": "町道ひな形線設計", "発注者": "栃木県架空土木事務所", "業務区分": "設計",
+        "業務箇所": "架空市本町地内", "着手": "2026-06-01", "完了": "2027-02-26", "業務内容": "道路詳細設計, 0.8, km",
+        "主任技術者": "建設 太郎", "照査技術者": "照査 花子", "担当技術者": "担当 一郎"})
+    tpl = ("# 第1章 業務概要\n\n## 1.1 業務の目的\n\n"
+           "[要確認：この節の本文を今回の業務台帳と資料から書く。書き方・表の形は参考報告書 参考A「報告書.pdf」p.3 を参考にし、数値・名称・結論は写さない]\n\n"
+           "## 1.2 業務数量\n\n参考の表の形（p.4。見出しの行だけ。列は今回の業務に合わせて足し引きする）：\n\n"
+           "| 工種 | 数量 | 単位 |\n|---|---|---|\n| [要確認：今回の値] |  |  |\n")
+    taro.post(f"/p/{folder}/upload", data={"csrf": csrf, "area": "drafts"},
+              files={"files": ("報告書_第1章_業務概要.md", tpl.encode())})
+    taro.post(f"/p/{folder}/upload", data={"csrf": csrf, "area": "drafts"},
+              files={"files": ("踏査メモ.md", "町道ひな形線設計の起点は架空市本町地内。".encode())})
+    r = taro.get(f"/p/{folder}/hikari", params={"doc": "fill", "attach": "drafts/踏査メモ.md"})
+    assert r.status_code == 200
+    prompt = html.unescape(re.search(r'<textarea id="prompt"[^>]*>(.*?)</textarea>', r.text, re.S).group(1))
+    assert "## ひな形：drafts/報告書_第1章_業務概要.md" in prompt and "| 工種 | 数量 | 単位 |" in prompt
+    assert "見出しの行（# で始まる行）の文字と順番を変えない" in prompt and "## 要確認事項」の一覧は付けない" in prompt
+    assert "町道ひな形線設計" not in prompt and "架空市本町地内" not in prompt   # 伏せ字
+    assert 'value="報告書_第1章_業務概要.md"' in r.text                      # 保存名はひな形と同じ
+    assert 'option selected>drafts/報告書_第1章_業務概要.md' in r.text
+    # ひな形でない下書きは選べない
+    assert taro.get(f"/p/{folder}/hikari", params={"doc": "fill", "tpl": "drafts/踏査メモ.md"}).status_code == 403
+    # 回答を上書き保存（伏せ字を戻す）
+    answer = "# 第1章 業務概要\n\n## 1.1 業務の目的\n\n本業務は〔業務名〕である。\n"
+    r = taro.post(f"/p/{folder}/hikari/save", data={"csrf": csrf, "name": "報告書_第1章_業務概要.md", "text": answer,
+                                                    "overwrite": "1"}, follow_redirects=False)
+    assert r.status_code == 303
+    r = taro.get(f"/p/{folder}/hikari", params={"doc": "fill"})
+    assert "ひな形を選んでいません" in html.unescape(r.text)            # 埋めたものはひな形の一覧から外れる
