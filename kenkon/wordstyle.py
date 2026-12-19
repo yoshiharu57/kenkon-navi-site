@@ -6,6 +6,9 @@
 - 書式の見本には、参考報告書の用紙の大きさ・余白・スタイル（標準・見出し 1〜4・表のスタイル）・段落番号の定義・
   ヘッダー・フッターのページ番号のフィールドだけを残す。本文・ヘッダー・フッターの文字（前の業務の業務名など）・
   文書のプロパティ（タイトル・作成者など）は消す。図（ロゴなど）も消す。
+- 参考報告書の初めに表紙（最初の改ページ・セクション区切りまで。その前に章・目次の見出しがないもの）があれば残し、
+  業務名・書名・業務番号・発注者・年月を伏せ字（〔業務名〕〔書名〕〔業務番号〕〔発注者〕〔年月〕）に、ほかの写さない言葉を
+  [要確認：今回の名称] にする。Word にするとき伏せ字を業務台帳の値・書名・作った年月にして、会社の標準の表紙の代わりに使う。
 - 書式の見本がなければ会社の標準の書式（docx_writer）で作る。
 - 書式の見本は、outline が Word の参考報告書を選んだときに作る（python -m kenkon wordstyle でも作れる）。
   会社で決めた書式の Word があれば、それを書式/<書類>.docx に置いてもよい。
@@ -13,6 +16,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -30,6 +34,7 @@ class Result:
     source: str
     removed_body: int = 0
     removed_header: int = 0
+    cover: bool = False
     notes: list[str] = field(default_factory=list)
 
 
@@ -77,12 +82,13 @@ def _strip_part(part_el) -> int:
     return max(removed, 0)
 
 
-def clean(doc: Document) -> tuple[int, int]:
-    """本文・ヘッダー・フッターの文字・文書のプロパティを消す。（消した本文の段落・表の数, ヘッダー等の文字数）"""
+def clean(doc: Document, keep: int = 0) -> tuple[int, int]:
+    """本文・ヘッダー・フッターの文字・文書のプロパティを消す（keep：本文の初めから残す数。表紙）。
+    （消した本文の段落・表の数, ヘッダー等の文字数）"""
     body = doc.element.body
     n_body = 0
-    for el in list(body):
-        if el.tag == qn("w:sectPr"):
+    for k, el in enumerate(list(body)):
+        if el.tag == qn("w:sectPr") or k < keep:
             continue
         if el.tag == qn("w:p"):
             # 途中の節の区切り（sectPr を持つ段落）は最後の節の設定だけを残すので消す
@@ -116,16 +122,155 @@ def clean(doc: Document) -> tuple[int, int]:
     return n_body, n_head
 
 
-def make(src: str | Path, out: str | Path, source_name: str = "") -> Result:
+# ---- 表紙 ----
+# 参考報告書の表紙（最初の改ページ・セクション区切りまで）を残し、業務名などを伏せ字にする。
+# Word にするとき伏せ字を業務台帳の値に戻す（hikari.fill_tokens と同じ〔業務名〕など。〔年月〕は作った月）。
+
+COVER_MAX = 60          # 表紙とみなす本文の段落・表の数の上限
+MONTH = "〔年月〕"
+NAME_TOKEN = "[要確認：今回の名称]"
+_DATE = re.compile(r"(?:令和|平成)\s*[0-9０-９元]+\s*年\s*[0-9０-９]+\s*月(?:\s*[0-9０-９]+\s*日)?")
+_LABEL_NO = re.compile(r"^(?P<label>(?:業務|契約|委託)番号)[\s　:：]*(?P<value>.+)$")
+_LABEL_ORDER = re.compile(r"^(?P<label>発\s*注\s*者|発注機関|発注者名)[\s　:：]*(?P<value>.+)$")
+_CHAPTER_HEAD = re.compile(r"^\s*(?:第\s*[0-9０-９一二三四五六七八九十]+\s*章|目\s*次)")
+_TITLE_SUFFIX = re.compile(r"(?:業務)?(?:報告書|計画書|業務計画書)$")
+
+
+def _ptext(p) -> str:
+    return "".join(t.text or "" for t in p.iter(qn("w:t")))
+
+
+def _breaks_page(el) -> bool:
+    for br in el.iter(qn("w:br")):
+        if br.get(qn("w:type")) == "page":
+            return True
+    if el.find(qn("w:pPr")) is not None and el.find(qn("w:pPr")).find(qn("w:sectPr")) is not None:
+        return True
+    ppr = el.find(qn("w:pPr"))
+    return False if ppr is None else ppr.find(qn("w:pageBreakBefore")) is not None
+
+
+def cover_count(doc: Document) -> int:
+    """本文の初めの表紙の段落・表の数（最初の改ページ・セクション区切りまで）。見つからなければ 0。"""
+    body = list(doc.element.body)
+    for k, el in enumerate(body[:COVER_MAX + 1]):
+        if el.tag == qn("w:p"):
+            ppr = el.find(qn("w:pPr"))
+            style = ppr.find(qn("w:pStyle")).get(qn("w:val")) if ppr is not None and ppr.find(qn("w:pStyle")) is not None else ""
+            text = _ptext(el)
+            if (style and ("heading" in style.lower() or style in ("1", "2", "Heading1"))) or _CHAPTER_HEAD.match(text):
+                return 0          # 改ページより前に章・目次が来る：表紙ではない
+            if ppr is not None and ppr.find(qn("w:pageBreakBefore")) is not None and k > 0:
+                return k
+            if _breaks_page(el):
+                return k + 1
+        elif el.tag == qn("w:sectPr"):
+            return 0
+    return 0
+
+
+def _set_ptext(p, text: str) -> None:
+    """段落の文字を置き換える（最初の文字の書式を使う。フィールド・図は残す）。"""
+    runs = [r for r in p.iter(qn("w:r")) if r.find(qn("w:t")) is not None]
+    if not runs:
+        return
+    first = True
+    for r in runs:
+        for t in r.findall(qn("w:t")):
+            if first:
+                t.text = text
+                t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+                first = False
+            else:
+                r.remove(t)
+
+
+def mask_cover(doc: Document, n: int, words: list[str]) -> list[str]:
+    """表紙の文字を伏せ字にする。業務名→〔業務名〕、報告書・計画書の書名→〔書名〕、発注者→〔発注者〕、業務番号→〔業務番号〕、年月→〔年月〕、
+    ほかの写さない言葉→[要確認：今回の名称]。変えたことの一覧を返す。"""
+    done: list[str] = []
+    body = list(doc.element.body)[:n]
+    office = [w for w in words if w.endswith("事務所")]
+    others = sorted((w for w in words if w not in office), key=len, reverse=True)
+    for el in body:
+        for p in el.iter(qn("w:p")):
+            raw = _ptext(p)
+            flat = re.sub(r"[\s　]+", "", raw)
+            if not flat:
+                continue
+            new = raw
+            core = _TITLE_SUFFIX.sub("", flat) if flat.endswith(("委託報告書", "委託業務報告書", "委託業務計画書")) else flat
+            m_no, m_order = _LABEL_NO.match(raw.strip()), _LABEL_ORDER.match(raw.strip())
+            if 6 <= len(core) <= 60 and (core.endswith(("業務委託", "業務")) or "業務委託" in core) and not m_no:
+                new = "〔業務名〕" + flat[len(core):]
+                done.append("業務名")
+            elif flat.endswith(("報告書", "計画書")) and len(flat) <= 15 and "業務委託" not in flat:
+                new = "〔書名〕"
+                done.append("書名")
+            elif m_no:
+                new = m_no.group("label") + "　〔業務番号〕"
+                done.append("業務番号")
+            elif m_order or any(o in flat for o in office):
+                new = (m_order.group("label") + "　" if m_order else "") + "〔発注者〕"
+                done.append("発注者")
+            else:
+                if _DATE.search(new):
+                    new = _DATE.sub(MONTH, new)
+                    done.append("年月")
+                for w in others:
+                    key = re.sub(r"\s+", "", w)
+                    if key and key in re.sub(r"[\s　]+", "", new):
+                        new = re.sub(r"[\s　]*".join(map(re.escape, key)), NAME_TOKEN, new)
+                        done.append("名称")
+            if new != raw:
+                _set_ptext(p, new)
+    return done
+
+
+def fill_cover(doc: Document, led, title: str = "") -> int:
+    """表紙の伏せ字を業務台帳の値に戻す。表紙がなければ 0、あれば表紙の段落・表の数。"""
+    from datetime import date
+    from .docx_writer import wareki_month
+    from .hikari import fill_tokens
+    body = [el for el in doc.element.body if el.tag != qn("w:sectPr")]
+    if not body:
+        return 0
+    data = getattr(led, "data", led) or {}
+    for el in body:
+        for t in el.iter(qn("w:t")):
+            if t.text and "〔" in t.text:
+                v = fill_tokens(t.text, data).replace(MONTH, wareki_month(date.today()))
+                if title:
+                    v = v.replace("〔書名〕", title)
+                t.text = re.sub(r"〔([^〕]+)〕", r"[要確認：\1]", v)
+    return len(body)
+
+
+def cover_pending(p: str | Path) -> int:
+    """書式の見本の表紙に残る [要確認] の数。"""
+    doc = Document(str(p))
+    n = cover_count(doc)
+    return sum(_ptext(q).count("[要確認") for el in list(doc.element.body)[:n] for q in el.iter(qn("w:p")))
+
+
+def make(src: str | Path, out: str | Path, source_name: str = "", words: list[str] | None = None,
+         cover: bool = True) -> Result:
     src, out = Path(src), Path(out)
     if src.suffix.lower() != ".docx":
         raise ValueError(f"書式の見本にできるのは Word（.docx）だけです：{src.name}")
     doc = Document(str(src))
-    n_body, n_head = clean(doc)
+    n_cover = cover_count(doc) if cover else 0
+    changed = mask_cover(doc, n_cover, list(words or [])) if n_cover else []
+    n_body, n_head = clean(doc, keep=n_cover)
     out.parent.mkdir(parents=True, exist_ok=True)
     doc.save(str(out))
     res = Result(out, source_name or src.name, n_body, n_head)
     res.notes.append(describe(out))
+    if n_cover:
+        kinds = "・".join(dict.fromkeys(changed)) or "なし"
+        res.cover = True
+        res.notes.append(f"表紙（{n_cover}段落・表）を残しました。台帳の値に差し替える言葉：{kinds}"
+                         "（Word にするとき業務台帳の値と作った年月を入れる。表紙のほかの文字・ロゴが今回の業務に合うかは技術者が確かめる）")
     return res
 
 
@@ -159,7 +304,7 @@ def _has_style(doc: Document, name: str) -> bool:
 
 
 def run(project: str | Path, kind: str = "報告書", src: str | Path | None = None,
-        ref: str = "", file: str = "", force: bool = False) -> Result:
+        ref: str = "", file: str = "", force: bool = False, cover: bool = True) -> Result:
     """書式の見本を作る。src を指定しなければ参考報告書（Word）から選ぶ。"""
     from . import ledger, outline
     project = Path(project)
@@ -174,7 +319,7 @@ def run(project: str | Path, kind: str = "報告書", src: str | Path | None = N
         if doc.pdf.suffix.lower() != ".docx":
             raise ValueError(f"参考報告書「{doc.pdf.name}」は Word（.docx）ではないので書式の見本にできません"
                              "（PDF・Excel の書式は読めません。--file で .docx を選ぶか、会社の書式の Word を置いてください）")
-        src, name = doc.pdf, f"{r.kind}/{r.name}/{doc.pdf.name}"
+        src, name, words = doc.pdf, f"{r.kind}/{r.name}/{doc.pdf.name}", r.words
     else:
-        name = Path(src).name
-    return make(src, out, name)
+        name, words = Path(src).name, []
+    return make(src, out, name, words, cover)

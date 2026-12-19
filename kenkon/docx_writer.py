@@ -107,7 +107,7 @@ def _page_numbers(doc: Document, skip_first: bool = False, styled: bool = False)
     if styled and _has_page_field(doc):
         # 書式の見本にページ番号があればそれを使う。表紙だけ番号を出さない
         if skip_first:
-            for sec in doc.sections:
+            for sec in doc.sections[:1]:  # 表紙が別のセクションなら、表紙のセクションだけ
                 head = sec.header.paragraphs[0].text if sec.header.paragraphs else ""
                 if not sec.different_first_page_header_footer:
                     sec.different_first_page_header_footer = True
@@ -177,22 +177,29 @@ def _toc(doc: Document, entries: list[tuple[int, str]]) -> None:
     doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
 
 
-def _new_document(draft: bool, style: str | Path | None = None) -> Document:
+def _new_document(draft: bool, style: str | Path | None = None, ledger: Ledger | None = None,
+                  cover: bool = False, title: str = "") -> tuple[Document, bool]:
+    """(文書, 書式の見本の表紙を使ったか)。"""
     if style:
-        # 書式の見本（参考報告書の用紙・余白・スタイル。wordstyle.py）。本文は空のはずだが、念のため消す
-        from .wordstyle import clean
+        # 書式の見本（参考報告書の用紙・余白・スタイル・表紙。wordstyle.py）。表紙のほかの本文は消す
+        from .wordstyle import clean, cover_count, fill_cover
         doc = Document(str(style))
-        clean(doc)
-        sec = doc.sections[-1]
+        n = cover_count(doc) if cover and ledger is not None else 0
+        clean(doc, keep=n)
+        if n:
+            fill_cover(doc, ledger, title)
         if draft:
-            head = sec.header
-            head.is_linked_to_previous = False
-            first = head.paragraphs[0] if head.paragraphs else head.add_paragraph()
-            p = first.insert_paragraph_before() if first._p.getchildren() and any(
-                c.tag == qn("w:r") or c.tag == qn("w:fldSimple") for c in first._p) else first
-            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            _set_font(p.add_run(DRAFT_MARK), HEAD_FONT, 9, bold=True)
-        return doc
+            for k, sec in enumerate(doc.sections):
+                head = sec.header
+                if head.is_linked_to_previous and k > 0:  # 前のセクションと同じヘッダー
+                    continue
+                head.is_linked_to_previous = False
+                first = head.paragraphs[0] if head.paragraphs else head.add_paragraph()
+                p = first.insert_paragraph_before() if any(
+                    c.tag == qn("w:r") or c.tag == qn("w:fldSimple") for c in first._p) else first
+                p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                _set_font(p.add_run(DRAFT_MARK), HEAD_FONT, 9, bold=True)
+        return doc, bool(n)
     doc = Document()
     sec = doc.sections[0]
     sec.page_height, sec.page_width = Mm(297), Mm(210)
@@ -207,7 +214,7 @@ def _new_document(draft: bool, style: str | Path | None = None) -> Document:
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         r = p.add_run(DRAFT_MARK)
         _set_font(r, HEAD_FONT, 9, bold=True)
-    return doc
+    return doc, False
 
 
 _HEAD_NO = re.compile(r"^(?:第\s*[0-9０-９]+\s*章|[0-9０-９]+(?:[.．\-－][0-9０-９]+)*[.．]?)[\s　]*")
@@ -314,9 +321,9 @@ def markdown_to_docx(markdown: str, out_path: str | Path, ledger: Ledger | None 
                      style: str | Path | None = None) -> Path:
     """style：書式の見本（wordstyle.py。参考報告書の用紙・余白・スタイル）。なければ会社の標準の書式。"""
     styled = bool(style)
-    doc = _new_document(draft, style)
+    doc, own_cover = _new_document(draft, style, ledger, cover=ledger is not None and bool(title), title=title or "")
     bfont, bsize = (None, None) if styled else (BODY_FONT, 10.5)
-    if ledger is not None and title:
+    if ledger is not None and title and not own_cover:
         _cover(doc, ledger, title)
     if toc:
         entries = []

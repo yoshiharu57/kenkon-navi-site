@@ -316,7 +316,8 @@ def cmd_outline(a):
 
 def cmd_wordstyle(a):
     from . import wordstyle
-    res = wordstyle.run(_project(a.project), kind=a.doc, src=a.source, ref=a.ref or "", file=a.file or "", force=a.force)
+    res = wordstyle.run(_project(a.project), kind=a.doc, src=a.source, ref=a.ref or "", file=a.file or "", force=a.force,
+                       cover=not a.no_cover)
     print(f"書式の見本を作りました: {res.path}（{res.source} から。本文 {res.removed_body}段落・表、"
           f"ヘッダー・フッターの文字 {res.removed_header}文字を消しました）")
     for w in res.notes:
@@ -757,6 +758,7 @@ def main(argv=None):
     s.add_argument("--ref", help="参考報告書（「設計/参考A」か参考業務の名前）")
     s.add_argument("--file", help="参考報告書のファイル名（.docx）")
     s.add_argument("--force", action="store_true", help="既にある書式の見本を作り直す")
+    s.add_argument("--no-cover", action="store_true", help="表紙を残さない（会社の標準の表紙を使う）")
     s.set_defaults(func=cmd_wordstyle)
 
     s = sub.add_parser("changes", help="業務内容の変更対比表（当初と変更の数量。共通仕様書 第1121条・第1122条）を作る")

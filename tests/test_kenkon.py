@@ -3736,3 +3736,71 @@ def test_wordstyle(sample):
     assert w.path == p / wordstyle.DIR / "業務計画書.docx" and w.removed_body == 4 and w.removed_header > 0
     with pytest.raises(ValueError):
         wordstyle.run(p, "業務計画書", src=d / "報告書.docx")
+
+
+def test_wordstyle_cover(sample):
+    """参考報告書の表紙（最初の改ページまで）を書式の見本に残し、業務名などを今回の業務台帳の値にする。"""
+    import zipfile
+    from docx import Document
+    from docx.enum.text import WD_BREAK
+    from kenkon import docx_writer, ledger, outline, references, report, wordstyle
+    p = sample("design")
+    shutil.rmtree(p / "drafts", ignore_errors=True)
+    d = references.ensure_root(p.parent) / "設計" / "参考C"
+    d.mkdir()
+    doc = Document()
+    doc.add_paragraph("令和5年度 架空線道路詳細設計業務委託")
+    doc.add_paragraph("報 告 書")
+    doc.add_paragraph("業務番号　第R5-12号")
+    t = doc.add_table(rows=1, cols=1)
+    t.cell(0, 0).text = "栃木県 架空土木事務所"
+    doc.add_paragraph("令和6年3月")
+    doc.add_paragraph("架空川大橋")
+    last = doc.add_paragraph("株式会社ダイミック")
+    last.add_run().add_break(WD_BREAK.PAGE)
+    doc.add_heading("第1章 業務概要", level=1)
+    doc.add_paragraph("本業務は架空川大橋の詳細設計である。")
+    doc.add_heading("第2章 設計条件", level=1)
+    doc.save(d / "報告書.docx")
+    references.prepare(p.parent)
+    res = outline.run(p)
+    assert any("表紙（7段落・表）を残しました" in n and "業務名・書名・業務番号・発注者・年月・名称" in n for n in res.notes)
+    s = Document(p / wordstyle.DIR / "報告書.docx")
+    texts = [q.text for q in s.paragraphs]
+    assert texts[:3] == ["〔業務名〕", "〔書名〕", "業務番号　〔業務番号〕"] and "〔年月〕" in texts and "[要確認：今回の名称]" in texts
+    assert s.tables[0].cell(0, 0).text == "〔発注者〕" and "株式会社ダイミック" in texts
+    assert not any("業務概要" in x or "架空" in x for x in texts)
+    # 報告書の表紙は見本の表紙に台帳の値を入れる（会社の標準の表紙は作らない）
+    led = ledger.load(p)
+    out = Document(report.run(p).path)
+    texts = [q.text for q in out.paragraphs]
+    assert texts[0] == led.get("業務名") and texts[1] == "報告書" and texts[2] == f"業務番号　{led.get('業務番号')}"
+    assert out.tables[0].cell(0, 0).text == led.get("発注者")
+    assert docx_writer.wareki_month(__import__("datetime").date.today()) in texts
+    assert sum(1 for x in texts if x == led.get("業務名")) == 1      # 表紙は1つ
+    assert docx_writer.DRAFT_MARK in out.sections[0].header.paragraphs[0].text   # 下書き表示（見本にヘッダーがなくても足す）
+    assert docx_writer.DRAFT_MARK in out.sections[0].first_page_header.paragraphs[0].text
+    r = report.run(p)
+    assert any("表紙に [要確認] が 1件" in n for n in r.notes)
+    for f in (p / "drafts").glob("報告書_第*章*.md"):
+        f.write_text(__import__('re').sub(r"\[要確認[^\]]*\]", "本文", f.read_text(encoding="utf-8")), encoding="utf-8")
+    with pytest.raises(report.ReportError, match="表紙に"):
+        report.run(p, final=True)
+    assert texts.index("株式会社ダイミック") < next(i for i, x in enumerate(texts) if "目" in x and "次" in x)
+    with zipfile.ZipFile(report.run(p).path) as z:
+        xml = z.read("word/document.xml").decode("utf-8")
+    assert "架空線道路" not in xml and "架空川大橋" not in xml and "〔" not in xml
+    # 業務計画書の見本も表紙を使う（書名は「業務計画書」）
+    w = wordstyle.run(p, "業務計画書", src=d / "報告書.docx")
+    assert w.cover
+    (p / "drafts" / "業務計画書.md").write_text("# 1. 業務概要\n\n本文\n", encoding="utf-8")
+    out = p / "output" / "業務計画書.docx"
+    docx_writer.markdown_to_docx("# 1. 業務概要\n\n本文\n", out, ledger=led, title="業務計画書",
+                                 style=wordstyle.find(p, wordstyle.kind_of("業務計画書")))
+    assert [q.text for q in Document(out).paragraphs][1] == "業務計画書"
+    # 改ページより前に章が来る Word には表紙がない
+    doc = Document()
+    doc.add_heading("第1章 概要", level=1)
+    doc.add_paragraph("x").add_run().add_break(WD_BREAK.PAGE)
+    doc.save(p / "x.docx")
+    assert not wordstyle.run(p, "報告書", src=p / "x.docx", force=True).cover
