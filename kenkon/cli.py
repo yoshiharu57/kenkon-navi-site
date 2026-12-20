@@ -337,6 +337,8 @@ def cmd_tables(a):
         print(f"  {u.token}（{'、'.join(u.files)}）：[要確認] {u.pending}件　もと：{u.source}")
     if not res.uses:
         print("  下書きに表の差し込みの印はありません")
+    for t, fs in res.unknown.items():
+        print(f"  確認: 置き換わらない印 {t}（{'、'.join(fs)}）。印の名前の書き違いか、業務台帳にない値")
     print(f"表の差し込みの確認を出力しました: {res.path}（印 {len(res.uses)}種類、表から出る [要確認] {res.pending}件）")
 
 

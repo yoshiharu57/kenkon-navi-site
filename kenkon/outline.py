@@ -942,9 +942,13 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
             if nxt is None or nxt.level <= h.level:
                 ref_page = f"p.{h.page}" if unit == "p." else f"{h.page}枚目のシート"
                 pf = prefill(h.title, project, led) if h.level > 1 else binder(h.title)
+                bound = h.level == 1 and pf is not None
+                if h.level == 1 and pf is None:   # 節のない章でも、表の差し込み（〔設計条件〕など）になる題名なら使う
+                    pf2 = prefill(h.title, project, led)
+                    pf = pf2 if pf2 and pf2[0].startswith("〔") else None
                 if pf:
                     out += pf
-                    if h.level == 1:
+                    if bound:
                         res.bound += 1
                     else:
                         res.filled += 1

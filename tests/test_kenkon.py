@@ -3783,7 +3783,8 @@ def test_wordstyle_cover(sample):
     r = report.run(p)
     assert any("表紙に [要確認] が 1件" in n for n in r.notes)
     for f in (p / "drafts").glob("報告書_第*章*.md"):
-        f.write_text(__import__('re').sub(r"\[要確認[^\]]*\]", "本文", f.read_text(encoding="utf-8")), encoding="utf-8")
+        body = __import__('re').sub(r"\[要確認[^\]]*\]", "本文", f.read_text(encoding="utf-8"))
+        f.write_text(__import__('re').sub(r"〔[^〕]+〕", "本文", body), encoding="utf-8")   # 表の差し込みも本文にする
     with pytest.raises(report.ReportError, match="表紙に"):
         report.run(p, final=True)
     assert texts.index("株式会社ダイミック") < next(i for i, x in enumerate(texts) if "目" in x and "次" in x)
@@ -4747,3 +4748,36 @@ def test_record_tables(sample):
     assert "| 第1回打合せ | 1 | 令和8年6月5日 | 指示 | 擁壁の形式を比較する | 比較表を提出する | 済 | 第4章に反映 |" in text
     assert "| 第1回打合せ | 2 | 令和8年6月5日 | 協議 | 設計速度の確認 |  | [要確認：対応状況（技術者が書く）] |  |" in text
     assert "| 1 | 令和8年7月10日 | 架空河川事務所 | 交渉を受けた | 占用の条件 | 令和8年7月11日 | 条件を設計に反映する |" in text
+
+
+def test_outline_chapter_without_sections_gets_table(sample, monkeypatch):
+    """節のない章でも、題名が表の差し込みに当たれば印を入れる（その他の章の文は入れない）。"""
+    from kenkon import outline, pdftext, references
+    p = sample("design")
+    shutil.rmtree(p / "drafts", ignore_errors=True)
+    d = references.ensure_root(p.parent) / "設計" / "参考T"
+    d.mkdir(parents=True)
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    text = ("===== 報告書.pdf p.1 =====\n表紙\n===== 報告書.pdf p.2 =====\n第１章　業務概要\n1.1 業務の目的\n"
+            "===== 報告書.pdf p.3 =====\n第２章　設計条件\n===== 報告書.pdf p.4 =====\n第３章　その他\n")
+    monkeypatch.setattr(pdftext, "extract", lambda path: (text, []))
+    outline.run(p, ref="設計/参考T")
+    files = {f.name: f.read_text(encoding="utf-8") for f in (p / "drafts").glob("報告書_第*章*.md")}
+    ch2 = next(v for k, v in files.items() if k.startswith("報告書_第2章"))
+    ch3 = next(v for k, v in files.items() if k.startswith("報告書_第3章"))
+    assert "〔設計条件〕" in ch2
+    assert "第1131条" not in ch3 and "この章の本文を" in ch3
+
+
+def test_leftover_tokens(sample):
+    from kenkon import report, review_plan, tables
+    p = sample("design")
+    (p / "drafts").mkdir(exist_ok=True)
+    (p / "drafts" / "報告書_第1章_概要.md").write_text("# 第1章 概要\n\n〔業務名〕の概要。\n\n〔設計条件書〕\n\n〔業務項目〕\n", encoding="utf-8")
+    assert review_plan.leftover(review_plan.render((p / "drafts" / "報告書_第1章_概要.md").read_text(encoding="utf-8"), p)) == ["〔設計条件書〕"]
+    assert any("置き換わらない印があります：〔設計条件書〕" in n for n in report.check(p, report.chapters(p)))
+    with pytest.raises(report.ReportError, match="置き換わらない印.*〔設計条件書〕"):
+        report.run(p, final=True)
+    res = tables.run(p)
+    assert res.unknown == {"〔設計条件書〕": ["drafts/報告書_第1章_概要.md"]}
+    assert "## 置き換わらない印" in res.path.read_text(encoding="utf-8")

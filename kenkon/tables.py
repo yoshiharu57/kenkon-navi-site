@@ -59,6 +59,7 @@ class Result:
     path: Path
     uses: list[Use]
     available: list[tuple[str, str, str]]
+    unknown: dict[str, list[str]] = field(default_factory=dict)
 
     @property
     def pending(self) -> int:
@@ -118,7 +119,21 @@ def run(project_dir: str | Path) -> Result:
         lines += ["## 使える印（まだ使っていないもの）", "", "| 印 | 表 | もとの記録 |", "|---|---|---|"]
         lines += [f"| {t} | {w} | {s} |" for t, w, s in available]
         lines.append("")
+    unknown: dict[str, list[str]] = {}
+    for f in sorted((project / "drafts").rglob("*.md")) if (project / "drafts").is_dir() else []:
+        if f.name.startswith((".", "~$")) or "_前のひな形" in f.parts:
+            continue
+        try:
+            left = review_plan.leftover(review_plan.render(f.read_text(encoding="utf-8"), project, led))
+        except Exception:
+            continue
+        for t in left:
+            unknown.setdefault(t, []).append(f.relative_to(project).as_posix())
+    if unknown:
+        lines += ["## 置き換わらない印", "", "Word にしてもそのまま残る 〔…〕。印の名前の書き違いか、業務台帳にない値（〔業務名〕など）。", ""]
+        lines += [f"- {t}（{'、'.join(fs)}）" for t, fs in unknown.items()]
+        lines.append("")
     out = project / "output" / OUT_NAME
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(lines), encoding="utf-8")
-    return Result(out, uses, available)
+    return Result(out, uses, available, unknown)

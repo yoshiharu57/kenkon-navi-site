@@ -808,7 +808,8 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         res = tables.run(p)
         if not res.uses:
             return f"{res.path.name} を作成しました。下書きに表の差し込みの印はありません（使える印の一覧を書きました）"
-        return (f"{res.path.name} を作成しました（印 {len(res.uses)}種類、表から出る [要確認] {res.pending}件）。"
+        bad = f"置き換わらない印 {len(res.unknown)}種類（{'、'.join(list(res.unknown)[:3])}）。" if res.unknown else ""
+        return (f"{res.path.name} を作成しました（印 {len(res.uses)}種類、表から出る [要確認] {res.pending}件）。{bad}"
                 "表の値を直すときは、もとの記録（業務台帳・工程データ・設計条件の一覧など）を直してください")
     if action == "basis":
         res = basis.run(p, draft=not final)

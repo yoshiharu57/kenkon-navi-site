@@ -106,7 +106,16 @@ def check(project: Path, chs: list[Chapter]) -> list[str]:
         if c.pending:
             notes.append(f"{c.path.name}: [要確認] が {c.pending}件 残っています")
         from . import review_plan
-        extra = review_plan.table_pending(Path(project), c.path.read_text(encoding="utf-8"))
+        text = c.path.read_text(encoding="utf-8")
+        if "〔" in text:
+            try:
+                left = review_plan.leftover(review_plan.render(text, Path(project)))
+            except Exception:  # 記録の誤りは各コマンドで知らせる
+                left = []
+            if left:
+                notes.append(f"{c.path.name}: Word にしても置き換わらない印があります：{'、'.join(left[:5])}"
+                             "（印の名前の書き違いか、業務台帳にない値。「表の差し込みを確かめる」で使える印を確かめる）")
+        extra = review_plan.table_pending(Path(project), text)
         if extra:
             notes.append(f"{c.path.name}: Word にするとき、表の差し込み（〔設計条件〕〔橋梁点検結果一覧〕など）から [要確認] が {extra}件 出ます"
                          "（承諾日・診断の区分などもとの記録を書くと消えます）")

@@ -106,8 +106,20 @@ def pending(text: str) -> int:
     return len(PENDING.findall(text))
 
 
+LEFTOVER = re.compile(r"〔[^〔〕\n]{1,30}〕")
+
+
+def leftover(text: str) -> list[str]:
+    """Word にする本文に残った 〔…〕（印の名前の書き違い・台帳にない値。置き換わらずにそのまま出る）。"""
+    return list(dict.fromkeys(LEFTOVER.findall(text)))
+
+
 def final_guard(text: str, raw: str) -> None:
-    """下書き表示を外すとき（--final）、[要確認] が残っていれば止める（表の差し込みから出るものも数える）。"""
+    """下書き表示を外すとき（--final）、[要確認] や置き換わらない印 〔…〕 が残っていれば止める（表の差し込みから出るものも数える）。"""
+    left = leftover(text)
+    if left:
+        raise ValueError(f"置き換わらない印が残っているため、下書き表示を外せません：{'、'.join(left[:5])}"
+                         "（印の名前の書き違いか、業務台帳にない値。「表の差し込みを確かめる」で使える印を確かめる）")
     n = pending(text)
     if n:
         extra = n - pending(raw)
