@@ -4512,3 +4512,30 @@ def test_bridge_report_tables(sample):
     (p / "bridge" / "inspection.yaml").write_text(src.replace("履歴:\n  - {区分: 補修", "履歴: []\n#  - {区分: 補修"), encoding="utf-8")
     text = review_plan.expand_all(bridgetables.REPAIRS, p)
     assert "| サンプル橋 | [要確認：補修・補強の履歴" in text
+    # 損傷の一覧（状態の記録 様式2）
+    assert outline.prefill("損傷状況一覧", p, led)[0] == bridgetables.DAMAGES
+    text = review_plan.expand_all(bridgetables.DAMAGES, p)
+    assert text.count("| サンプル橋 |") == 5 and "| サンプル橋 | 上部構造 |" in text and "| 進行 |" in text
+
+
+def test_report_conditions_table(sample):
+    from kenkon import conditions, outline, review_plan
+    p = sample("design")
+    led = ledger.load(p)
+    assert outline.prefill("設計条件の整理", p, led)[0] == "〔設計条件〕"
+    assert outline.prefill("調査条件", p, led) is None
+    assert "がない。「設計条件の一覧を作る」" in review_plan.expand_all("〔設計条件〕", p)
+    C = conditions.Condition
+    conditions.write_list(p / "drafts" / conditions.LIST_NAME, [
+        C(conditions.CONDITION, "設計速度", "40km/h", "道路構造令 第20条", conditions.SHOWN, "", "2026-06-20"),
+        C(conditions.CONDITION, "樋管の函体の土被り", "", "特記仕様書 p.2", conditions.NOT_SHOWN, note="樋管"),
+        C(conditions.PROGRAM, "計算プログラム", "（架空の計算ソフト）", "", "", "", "", conditions.NOT_NEEDED),
+    ])
+    text = review_plan.expand_all("〔設計条件〕\n\n〔設計条件：樋管〕\n", p)
+    assert "| 1 | 設計速度 | 40km/h | 道路構造令 第20条 | 承諾 令和8年6月20日 |" in text
+    assert "| 2 | 樋管の函体の土被り | [要確認：設定値（技術者が決める）] | 特記仕様書 p.2 | [要確認：承諾（第1209条第1項）] |" in text
+    assert "計算プログラム" not in text   # 設計条件の区分だけ
+    assert "| 1 | 樋管の函体の土被り |" in text   # 言葉で絞った表
+    bp = sample("bridge")
+    assert outline.prefill("調査条件", bp, ledger.load(bp))[0] == "〔調査条件〕"
+    assert "drafts/調査条件.csv）がない" in review_plan.expand_all("〔調査条件〕", bp)

@@ -5,6 +5,7 @@
 〔第三者被害の記録〕 は drafts/第三者被害の記録.csv の記録（部位・状態・応急措置・措置後の状態・次回点検までの
 措置の要否）の表に置き換わる。〔橋梁諸元〕 は点検データの諸元、〔点検・調査履歴〕〔補修・補強履歴〕 は点検データの
 「前回点検」と「履歴」（区分・年度・内容・資料。台帳・貸与資料から技術者が写す）の表に置き換わる。
+〔損傷一覧〕 は点検データの状態の記録（様式2：構成要素・径間・部材番号・部材種別・変状の種類・前回との比較・写真）の表に置き換わる。
 
 - 健全性の診断の区分は「診断（技術者記入）」の区分と確定者があるものだけを書く。確定していない橋は
   [要確認] にする（区分（案）は報告書に書かない。区分は技術者が決める）。
@@ -20,7 +21,8 @@ THIRDPARTY = "〔第三者被害の記録〕"
 SPECS = "〔橋梁諸元〕"
 INSPECTIONS = "〔点検・調査履歴〕"
 REPAIRS = "〔補修・補強履歴〕"
-TOKENS = (RESULTS, THIRDPARTY, SPECS, INSPECTIONS, REPAIRS)
+DAMAGES = "〔損傷一覧〕"
+TOKENS = (RESULTS, THIRDPARTY, SPECS, INSPECTIONS, REPAIRS, DAMAGES)
 SPEC_FIELDS = ("橋梁名", "路線名", "所在地", "架設年度", "橋長", "幅員", "橋梁形式", "路下条件", "緊急輸送道路", "占用物件")
 
 
@@ -141,6 +143,26 @@ def history_markdown(project: Path, kinds: tuple[str, ...]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def damages_markdown(project: Path) -> str:
+    items, broken = _bridges(project)
+    if not items:
+        return _NO_DATA
+    lines = ["| 橋梁名 | 構成要素 | 径間 | 部材番号 | 部材種別 | 変状の種類 | 前回との比較 | 写真 | 備考 |",
+             "|---|---|---|---|---|---|---|---|---|"]
+    for insp in items:
+        name = insp.bridge.get("橋梁名")
+        recs = [(c.name, r) for c in insp.components for r in c.records if r.member_no or r.deformation or r.photos or r.note]
+        if not recs:
+            lines.append(f"| {_cell(name)} | [要確認：状態の記録（様式2）がない。変状がなければ「なし」と書く] |  |  |  |  |  |  |  |")
+        for comp, r in recs:
+            lines.append("| " + " | ".join(_cell(v) for v in (name, comp, r.span, r.member_no, r.member_type, r.deformation,
+                                                               r.change, "、".join(r.photos), r.note)) + " |")
+    lines += ["", "（点検データの状態の記録（様式2）。写真は photos/ のファイル名・写真台帳の番号と同じ）"]
+    if broken:
+        lines += ["", f"[要確認：読めない点検データがある（{'、'.join(broken)}）]"]
+    return "\n".join(lines) + "\n"
+
+
 def thirdparty_markdown(project: Path) -> str:
     from . import thirdparty
     from .bridge import _wareki_text
@@ -163,7 +185,7 @@ def thirdparty_markdown(project: Path) -> str:
 
 
 def expand(text: str, project: Path) -> str:
-    """下書きの 〔橋梁点検結果一覧〕〔第三者被害の記録〕〔橋梁諸元〕〔点検・調査履歴〕〔補修・補強履歴〕 を表に置き換える。"""
+    """下書きの 〔橋梁点検結果一覧〕〔第三者被害の記録〕〔橋梁諸元〕〔点検・調査履歴〕〔補修・補強履歴〕〔損傷一覧〕 を表に置き換える。"""
     if RESULTS in text:
         text = text.replace(RESULTS, results_markdown(Path(project)).rstrip("\n"))
     if THIRDPARTY in text:
@@ -172,6 +194,8 @@ def expand(text: str, project: Path) -> str:
         text = text.replace(SPECS, specs_markdown(Path(project)).rstrip("\n"))
     if INSPECTIONS in text:
         text = text.replace(INSPECTIONS, history_markdown(Path(project), ("点検", "調査")).rstrip("\n"))
+    if DAMAGES in text:
+        text = text.replace(DAMAGES, damages_markdown(Path(project)).rstrip("\n"))
     if REPAIRS in text:
         text = text.replace(REPAIRS, history_markdown(Path(project), ("補修", "補強")).rstrip("\n"))
     return text

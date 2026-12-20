@@ -424,3 +424,47 @@ def run(project_dir: str | Path, draft: bool = True, today: date | None = None) 
                              + "」の言葉がない。特記仕様書の定めとあわせて技術者が確かめる")
     res.path = write_excel(res, led, project / "output" / mode.out_name, draft)
     return res
+
+
+# ---- 報告書の 〔設計条件〕〔調査条件〕 ----
+
+TOKEN_RE = re.compile(r"〔(設計条件|調査条件)(?:[：:]([^〕]+))?〕")
+
+
+def _day_text(text: str) -> str:
+    try:
+        return wareki(date.fromisoformat(str(text).strip().replace("/", "-")))
+    except ValueError:
+        return str(text or "")
+
+
+def markdown(project: Path, which: str = "設計条件", word: str = "") -> str:
+    """設計条件（調査条件）の一覧の表。word があれば区分・項目・根拠・備考にその言葉がある行だけ。値・承諾は記録のまま写す。"""
+    mode = DESIGN if which == "設計条件" else STUDY
+    path = Path(project) / "drafts" / mode.list_name
+    if not path.is_file():
+        return f"[要確認：{which}の一覧（drafts/{mode.list_name}）がない。「{which}の一覧を作る」で作り、技術者が{which}を書く]"
+    items = [x for x in read_list(path, mode) if x.kind == mode.cond]
+    if word:
+        items = [x for x in items if any(word in v for v in (x.kind, x.item, x.basis, x.note))]
+    if not items:
+        return f"[要確認：drafts/{mode.list_name} に{which}" + (f"（「{word}」を含むもの）" if word else "") + "の記録がない]"
+    lines = [f"| No. | 項目 | 設定値 | 根拠 | 監督職員の{'承諾' if mode is DESIGN else '承諾・確認'} |", "|---|---|---|---|---|"]
+    for n, x in enumerate(items, 1):
+        if x.approved:
+            ok = f"承諾 {_day_text(x.approved)}"
+        elif x.confirm_only:
+            ok = "図書等に示されている（確認）"
+        else:
+            ok = f"[要確認：承諾（{mode.article}第1項）]"
+        cells = (n, x.item or "[要確認：項目]", x.value or "[要確認：設定値（技術者が決める）]", x.basis or "[要確認：根拠]", ok)
+        lines.append("| " + " | ".join(str(c).replace("|", "／").replace("\n", " ") for c in cells) + " |")
+    lines += ["", f"（drafts/{mode.list_name} の{which}。{SPEC}{mode.article}）"]
+    return "\n".join(lines) + "\n"
+
+
+def expand(text: str, project: Path) -> str:
+    """下書きの 〔設計条件〕〔設計条件：樋管〕〔調査条件〕 を表に置き換える。"""
+    if "〔" not in text:
+        return text
+    return TOKEN_RE.sub(lambda m: markdown(Path(project), m.group(1), (m.group(2) or "").strip()).rstrip("\n"), text)
