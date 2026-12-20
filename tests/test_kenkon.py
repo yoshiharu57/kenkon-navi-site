@@ -4320,7 +4320,10 @@ def test_outline_prefill_from_spec_and_ledger(sample, monkeypatch):
     res = outline.run(p, ref="設計/参考F")
     ch1 = next((p / "drafts").glob("報告書_第1章*.md")).read_text(encoding="utf-8")
     assert "## 1.1 業務の目的\n\n本業務は、仮名川の河道詳細設計を行い、工事に必要な資料を作成することを目的とする。（特記仕様書 第2条）" in ch1
-    assert "| 業務名 | 〔業務名〕 |" in ch1 and "| 受注者 | 株式会社ダイミック |" in ch1
+    assert "## 1.2 業務概要\n\n〔業務概要〕" in ch1
+    from kenkon import plantables
+    ov = plantables.overview_markdown(p)
+    assert f"| 業務名 | {led.get('業務名')} |" in ov and "| 受注者 | 株式会社ダイミック |" in ov and "令和8年6月1日 から" in ov
     # 業務台帳に業務内容があれば 〔業務項目〕（特記仕様書の項目は確かめる行に出す）、貸与資料は 〔貸与資料〕
     assert "## 1.3 業務項目\n\n〔業務項目〕" in ch1 and "特記仕様書（特記仕様書）の業務内容の項目：設計計画、現地踏査。" in ch1
     assert "## 1.4 貸与資料\n\n〔貸与資料〕" in ch1
@@ -4379,7 +4382,9 @@ def test_outline_prefill_safety_contact_other(sample):
     safety = "\n".join(outline.prefill("安全管理", p, led))
     assert "第1132条" in safety and "事故報告書" in safety and "[要確認：この業務の現地作業に応じた安全対策" in safety
     contact = "\n".join(outline.prefill("連絡体制（緊急時含む）", p, led))
-    assert "| 受注者 | 株式会社ダイミック |" in contact and "[要確認：緊急時" in contact
+    assert contact.startswith("〔連絡体制〕") and "[要確認：緊急時" in contact
+    from kenkon import plantables
+    assert "| 受注者 | 株式会社ダイミック | 主任技術者 " in plantables.contact_markdown(p, led)
     other = "\n".join(outline.prefill("その他", p, led))
     assert "個人情報の取扱い（第1131条）" in other and "行政情報流出防止対策（第1136条）" in other
 

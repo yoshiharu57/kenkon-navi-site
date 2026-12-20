@@ -415,17 +415,8 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
             return None
         return [text + f"（{src}）", "", "[要確認：特記仕様書の文をそのまま写した。業務の目的として足りるか技術者が確かめる]", ""]
     if t == "業務概要":
-        period = get("履行期間") or {}
-        rows = [("業務名", "〔業務名〕" if get("業務名") else "[要確認：業務名]"),
-                ("業務番号", "〔業務番号〕" if get("業務番号") else "[要確認：業務番号]"),
-                ("業務箇所", "〔業務箇所〕" if get("業務箇所") else "[要確認：業務箇所]"),
-                ("履行期間", (f"{_wareki(period.get('着手'))} から {_wareki(period.get('完了'))} まで"
-                          if period.get("着手") and period.get("完了") else "[要確認：契約書の履行期間]")),
-                ("業務内容", "、".join(_item_text(x) for x in (get("業務内容") or []) if x.get("項目")) or "[要確認：業務内容]"),
-                ("発注者", "〔発注者〕" if get("発注者") and not str(get("発注者")).startswith("[") else "[要確認：発注者]")]
-        from .docx_writer import company_info
-        rows.append(("受注者", company_info().get("会社名", "[要確認：会社名]")))
-        return ["| 項目 | 内容 |", "|---|---|"] + [f"| {a} | {b} |" for a, b in rows] + ["", "（業務台帳から写した。〔〕は Word にするとき台帳の値になる）", ""]
+        return ["〔業務概要〕", "", "（Word にするとき、業務台帳の業務名・業務番号・業務箇所・履行期間・業務内容・発注者と会社名の表に置き換わる。"
+                "変更契約で台帳を直せば表も変わる）", ""]
     if t in ("業務項目", "業務内容", "実施項目"):
         items, name = work_items(project)
         if any(isinstance(x, dict) and str(x.get("項目") or "").strip() for x in get("業務内容") or []):
@@ -489,17 +480,8 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
                 "", "[要確認：この業務の現地作業に応じた安全対策（交通規制・高所作業・水辺の作業など）を書く]", "",
                 "（共通仕様書 第1132条の要点（standards/tochigi/common-spec.md）から写した）", ""]
     if t in ("連絡体制", "連絡体制（緊急時含む）", "連絡体制（緊急時を含む）", "緊急時の連絡体制"):
-        from .docx_writer import company_info
-        info = company_info()
-        tel = str(info.get("電話") or "")
-        team = get("体制") or {}
-        chief = "〔主任技術者〕" if str(team.get("主任技術者") or "").strip() else "[要確認：主任技術者]"
-        return ["| 区分 | 連絡先 | 担当 | 電話 |", "|---|---|---|---|",
-                f"| 発注者 | {'〔発注者〕' if get('発注者') and not str(get('発注者')).startswith('[') else '[要確認：発注者]'} "
-                f"| 監督職員 {(get('監督職員') or {}).get('氏名') or '[要確認：氏名]'} | {(get('監督職員') or {}).get('電話') or '[要確認]'} |",
-                f"| 受注者 | {info.get('会社名') or '[要確認：会社名]'} | 主任技術者 {chief} | {tel if tel and not tel.startswith('[') else '[要確認]'} |",
-                "", "[要確認：緊急時（事故・災害）の連絡の順番と夜間・休日の連絡先]", "",
-                "（業務台帳と会社情報から写した）", ""]
+        return ["〔連絡体制〕", "", "（Word にするとき、業務台帳の発注者・監督職員・主任技術者と会社情報の表に置き換わる）", "",
+                "[要確認：緊急時（事故・災害）の連絡の順番と夜間・休日の連絡先]", ""]
     if t == "その他":
         return [f"{spec} により、次の事項を守る。", "",
                 "- 個人情報の取扱い（第1131条）：[要確認：個人情報を含む資料の有無と管理の責任者]",

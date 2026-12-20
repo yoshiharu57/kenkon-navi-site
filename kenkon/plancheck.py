@@ -291,6 +291,8 @@ def run(project_dir: str | Path) -> Result:
     from . import roadwork
     text = schedule.expand_meetings(staff.expand(fill_tokens(plan.read_text(encoding="utf-8-sig"), led), project, led), project, led)
     text = roadwork.expand(text, project, led)   # 〔業務内容の条〕 は業務台帳の業務内容に当たる条の項目の表になる
+    from . import plantables
+    text = plantables.expand(text, project, led)   # 〔業務概要〕〔連絡体制〕 なども業務台帳から作る表になる
     rows = check(text, led, project)
     pending = _PENDING.findall(text)
     notes = [f"[要確認] が {len(pending)}件 残っています（例：{pending[0][:40]}）"] if pending else []

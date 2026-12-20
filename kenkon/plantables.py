@@ -14,6 +14,8 @@ from pathlib import Path
 ITEMS = "〔業務項目〕"
 LOANS = "〔貸与資料〕"
 EQUIPMENT = "〔使用する主な機器〕"
+OVERVIEW = "〔業務概要〕"
+CONTACT = "〔連絡体制〕"
 
 
 def _cell(v) -> str:
@@ -90,9 +92,63 @@ def equipment_markdown(project: Path, led=None) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _wareki_day(iso) -> str:
+    from datetime import date
+    from .forms import wareki
+    try:
+        return wareki(date.fromisoformat(str(iso)))
+    except (TypeError, ValueError):
+        return ""
+
+
+def _real(v) -> str:
+    """台帳の値（[要確認…] のままなら空）。"""
+    t = str(v or "").strip()
+    return "" if not t or t.startswith("[") else t
+
+
+def overview_markdown(project: Path, led=None) -> str:
+    from . import ledger
+    from .docx_writer import company_info
+    led = led if led is not None else ledger.load(Path(project))
+    period = led.get("履行期間") or {}
+    a, b = _wareki_day(period.get("着手")), _wareki_day(period.get("完了"))
+    work = "、".join(f"{_cell(x.get('項目'))}" + (f" {_qty(x.get('数量'))}{_cell(x.get('単位'))}" if _qty(x.get("数量")) else "")
+                    for x in led.get("業務内容") or [] if isinstance(x, dict) and _cell(x.get("項目")))
+    rows = [("業務名", _real(led.get("業務名")) or "[要確認：業務名]"),
+            ("業務番号", _real(led.get("業務番号")) or "[要確認：業務番号]"),
+            ("業務箇所", _real(led.get("業務箇所")) or "[要確認：業務箇所]"),
+            ("履行期間", f"{a} から {b} まで" if a and b else "[要確認：契約書の履行期間]"),
+            ("業務内容", work or "[要確認：業務内容]"),
+            ("発注者", _real(led.get("発注者")) or "[要確認：発注者]"),
+            ("受注者", _real(company_info().get("会社名")) or "[要確認：会社名]")]
+    return "\n".join(["| 項目 | 内容 |", "|---|---|"] + [f"| {x} | {_cell(y)} |" for x, y in rows] + ["", "（業務台帳から）"]) + "\n"
+
+
+def contact_markdown(project: Path, led=None) -> str:
+    from . import ledger
+    from .docx_writer import company_info
+    led = led if led is not None else ledger.load(Path(project))
+    info = company_info()
+    sup = led.get("監督職員") or {}
+    team = led.get("体制") or {}
+    rows = [("発注者", _real(led.get("発注者")) or "[要確認：発注者]", "監督職員 " + (_real(sup.get("氏名")) or "[要確認：氏名]"),
+             _real(sup.get("電話")) or "[要確認]"),
+            ("受注者", _real(info.get("会社名")) or "[要確認：会社名]", "主任技術者 " + (_real(team.get("主任技術者")) or "[要確認：主任技術者]"),
+             _real(info.get("電話")) or "[要確認]")]
+    if _real(team.get("照査技術者")):
+        rows.append(("受注者", _real(info.get("会社名")) or "[要確認：会社名]", "照査技術者 " + _real(team.get("照査技術者")), _real(info.get("電話")) or "[要確認]"))
+    lines = ["| 区分 | 連絡先 | 担当 | 電話 |", "|---|---|---|---|"] + [f"| {' | '.join(_cell(c) for c in r)} |" for r in rows]
+    return "\n".join(lines + ["", "（業務台帳の発注者・監督職員・体制と会社情報から）"]) + "\n"
+
+
 def expand(text: str, project: Path, led=None) -> str:
     if ITEMS in text:
         text = text.replace(ITEMS, items_markdown(Path(project), led).rstrip("\n"))
+    if OVERVIEW in text:
+        text = text.replace(OVERVIEW, overview_markdown(Path(project), led).rstrip("\n"))
+    if CONTACT in text:
+        text = text.replace(CONTACT, contact_markdown(Path(project), led).rstrip("\n"))
     if EQUIPMENT in text:
         text = text.replace(EQUIPMENT, equipment_markdown(Path(project), led).rstrip("\n"))
     if LOANS in text:

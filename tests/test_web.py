@@ -688,8 +688,9 @@ def test_ledger_form_keeps_team_and_supervisor(web):
     assert data["体制"]["情報管理責任者"] == "情報 一郎" and data["体制"]["その他の役"] == "残す"   # 画面の保存で消さない
     assert data["監督職員"] == {"氏名": "監督 次郎", "電話": "000-000-0000"}
     from kenkon import ledger, outline
-    contact = "\n".join(outline.prefill("連絡体制", p, ledger.load(p)))
-    assert "| 監督職員 監督 次郎 | 000-000-0000 |" in contact
+    assert outline.prefill("連絡体制", p, ledger.load(p))[0] == "〔連絡体制〕"
+    from kenkon import review_plan
+    assert "| 監督職員 監督 次郎 | 000-000-0000 |" in review_plan.expand_all("〔連絡体制〕", p)
 
 
 def test_standards_page_lists_table_tokens(web):
