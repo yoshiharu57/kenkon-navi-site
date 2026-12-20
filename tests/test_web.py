@@ -578,3 +578,26 @@ def test_project_page_reference_choice(web):
     assert "参考報告書 設計/参考_樋管/報告書.pdf の章・節の見出しから" in r.text
     r = taro.post(f"/p/{folder}/run/outline", data={"csrf": csrf, "path": ""}, follow_redirects=True)
     assert "参考報告書 設計/参考_道路/報告書.pdf" in r.text
+
+
+def test_hikari_fill_auto_attach_hint_pages(web):
+    """ひな形を埋める指示文で資料を選ばなければ、ひな形の「今回の資料の手がかり」のページを資料として入れる。"""
+    import html
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-010", "name": "仮名沢砂防計画", "kind": "設計"})
+    folder = "R8-010_仮名沢砂防計画"
+    p = store.projects_dir() / folder
+    (p / "input" / "_text").mkdir(parents=True, exist_ok=True)
+    (p / "input" / "_text" / "特記仕様書.txt").write_text(
+        "===== 特記仕様書.pdf p.1 =====\n第１条 適用\n===== 特記仕様書.pdf p.2 =====\n１ 崩壊地調査\n崩壊の状況と土砂生産に関する諸元を調査する。\n",
+        encoding="utf-8")
+    tpl = ("# 第4章 渓流調査\n\n## 4.1 崩壊地調査\n\n[要確認：この節の本文を今回の業務台帳と資料から書く。書き方・表の形は参考報告書 参考A「報告書.pdf」p.9 を参考にし、数値・名称・結論は写さない]\n\n"
+           "[要確認：今回の資料の手がかり：特記仕様書 p.2「１崩壊地調査崩壊の状況と…」（書いたらこの行を消す）]\n")
+    (p / "drafts").mkdir(exist_ok=True)
+    (p / "drafts" / "報告書_第4章_渓流調査.md").write_text(tpl, encoding="utf-8")
+    r = taro.get(f"/p/{folder}/hikari", params={"doc": "fill"})
+    prompt = html.unescape(re.search(r'<textarea id="prompt"[^>]*>(.*?)</textarea>', r.text, re.S).group(1))
+    assert "## 資料：手がかりのページ（特記仕様書 p.2）" in prompt and "崩壊の状況と土砂生産に関する諸元を調査する。" in prompt
+    assert "第１条 適用" not in prompt          # 手がかりのページだけ

@@ -304,6 +304,32 @@ def templates(project: str | Path) -> list[str]:
     return out
 
 
+_HINT = re.compile(r"\[要確認：今回の資料の手がかり：(?P<body>[^\]]*)\]")
+_HINT_REF = re.compile(r"(?P<stem>[^／「」\s]+) p\.(?P<page>\d+)「")
+
+
+def hint_pages(project: str | Path, template_text: str, limit: int = 12_000) -> tuple[str, str]:
+    """ひな形の「今回の資料の手がかり」に書かれた input/_text のページの文字（資料名, 文字）。なければ ("", "")。"""
+    from .references import pages
+    want: dict[str, list[int]] = {}
+    for m in _HINT.finditer(template_text):
+        for r in _HINT_REF.finditer(m.group("body")):
+            lst = want.setdefault(r.group("stem"), [])
+            if int(r.group("page")) not in lst:
+                lst.append(int(r.group("page")))
+    parts = []
+    for stem, pgs in want.items():
+        f = Path(project) / "input" / "_text" / f"{stem}.txt"
+        if not f.exists():
+            continue
+        for page, lines in pages(f.read_text(encoding="utf-8")):
+            if page in pgs:
+                parts.append(f"＜{stem} p.{page}＞\n" + "\n".join(lines).strip())
+    text = "\n\n".join(parts)[:limit]
+    return ("手がかりのページ（" + "・".join(f"{s} p.{','.join(map(str, sorted(p)))}" for s, p in want.items()) + "）"
+            if text else "", text)
+
+
 def build_prompt(data: dict, doc: str, masked: bool = True, request: str = "",
                  attach_name: str = "", attach_text: str = "",
                  template_name: str = "", template_text: str = "") -> tuple[str, list[str]]:

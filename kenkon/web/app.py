@@ -865,15 +865,18 @@ def hikari_page(request: Request, folder: str, doc: str = "plan", attach: str = 
         if tpl not in tpls:
             raise NotAllowed("選べないひな形です（kenkon outline で作った drafts/ のひな形を選んでください）")
         tpl_text = _safe_path(p, tpl).read_text(encoding="utf-8-sig", errors="replace")
-    attach_text = ""
+    attach_text, auto_name = "", ""
     if attach:
         if attach not in _attachments(p):
             raise NotAllowed("添付できない資料です")
         attach_text = _safe_path(p, attach).read_text(encoding="utf-8-sig", errors="replace")
+    elif tpl_text:
+        # 資料を選ばなければ、ひな形の「今回の資料の手がかり」のページ（特記仕様書 p.1 など）を入れる
+        auto_name, attach_text = hikari.hint_pages(p, tpl_text)
     masked = mask != "0"
     try:
         prompt, notes = hikari.build_prompt(led.data, doc, masked=masked, request=ask,
-                                            attach_name=Path(attach).name if attach else "", attach_text=attach_text,
+                                            attach_name=Path(attach).name if attach else auto_name, attach_text=attach_text,
                                             template_name=tpl if tpl_text else "", template_text=tpl_text)
     except ValueError as e:
         raise NotAllowed(str(e))
