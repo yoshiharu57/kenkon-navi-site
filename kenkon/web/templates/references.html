@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}参考報告書 - 建コンナビ{% endblock %}
+{% block body %}
+<h1>参考報告書</h1>
+{% if job and job.running %}<p class="msg warn" id="ref-job">読み込み中です（{{ job.started }} に開始）。数百ページの報告書は数分かかります。このページは30秒ごとに開き直します。</p>
+<script>setTimeout(function () { location.reload(); }, 30000);</script>
+{% elif job and job.msg %}<div class="msg {{ job.level }}" id="ref-job"><p>前回の読み込み（{{ job.done }}）：{{ job.msg }}</p>{% if job.notes %}<ul class="issues">{% for n in job.notes[:20] %}<li class="warn">{{ n }}</li>{% endfor %}{% if job.notes | length > 20 %}<li>ほか {{ job.notes | length - 20 }}件</li>{% endif %}</ul>{% endif %}</div>{% endif %}
+<p class="note">過去の業務の報告書・業務計画書（PDF・Word（.docx）・Excel（.xlsx））を、業務の種類ごとに入れておくと（いろいろな設計種別があってよい。ひな形を作るときは今回の業務に近いものを選ぶ）、AI 担当（業務計画書・報告書・点検調書の下書き）が章立て・書き方・検討の流れ・表の形を参考にする。数値・業務名・地名・発注者・氏名・設計条件・診断は写さず、今回の業務台帳と資料から書く。下書きに参考報告書の「写さない言葉」（表紙の業務名・橋梁名・河川名・地名・氏名など）が残っていると、整合チェックが知らせる。発注者の成果品なので、インターネット上のサービスに送らない。{% if not is_admin %}追加・アップロード・読み込みは管理者が行う。{% endif %}</p>
+
+{% if is_admin %}
+<h2>参考報告書を追加する</h2>
+<form method="post" action="/references/new" class="grid">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>業務の種類<select name="kind">{% for k in kinds %}<option>{{ k }}</option>{% endfor %}</select></label>
+  <label>参考業務の名前（例：令和5年度 道路詳細設計（参考A））<input name="name" required></label>
+  <button class="span">追加</button>
+</form>
+<h2>読み込む</h2>
+<p class="note">ファイルを入れたら押す。文字を取り出し、章ごとに分けて目次と写さない言葉（候補）を作る。写さない言葉は、あれば技術者の編集を残す。</p>
+<form method="post" action="/references/run" style="display:flex;gap:16px;align-items:center;margin:8px 0 16px">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button>読み込む</button>
+  <label class="check"><input type="checkbox" name="force" value="1"> 取り出し直す（ファイルを差し替えたときは自動）</label>
+</form>
+{% endif %}
+
+{% for k in kinds %}
+<h2>{{ k }}</h2>
+{% set items = refs | selectattr('kind', 'equalto', k) | list %}
+{% for r in items %}
+<details {% if r.stale or not r.pdfs %}open{% endif %}>
+  <summary>{{ r.name }}（ファイル {{ r.pdfs | length }}件、写さない言葉 {{ r.words }}）{% if r.pdfs and r.stale %} <span class="msg warn">まだ読み込んでいません</span>{% endif %}</summary>
+  <ul>
+  {% for f in r.pdfs %}
+    <li>{{ f }}{% if is_admin %}
+      <form method="post" action="/references/delete" class="inline" onsubmit='return confirm({{ (f ~ " を削除しますか") | tojson }})'>
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="{{ r.kind }}"><input type="hidden" name="name" value="{{ r.name }}"><input type="hidden" name="file" value="{{ f }}">
+        <button class="small">削除</button>
+      </form>{% endif %}</li>
+  {% else %}
+    <li>ファイルがありません（PDF・Word・Excel）。</li>
+  {% endfor %}
+  </ul>
+  {% if is_admin %}
+  <form method="post" action="/references/upload" enctype="multipart/form-data" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="{{ r.kind }}"><input type="hidden" name="name" value="{{ r.name }}">
+    <input type="file" name="files" accept=".pdf,.docx,.xlsx" multiple required>
+    <button>アップロード（PDF・Word・Excel）</button>
+    <span class="note">1ファイル600MBまで。大きい PDF は「報告書_1.pdf」「報告書_2.pdf」…と分けて入れると、読み込むときに順につなぐ。</span>
+  </form>
+  <p>{% if r.has_words %}<a href="/references/words?kind={{ r.kind | urlencode }}&name={{ r.name | urlencode }}">写さない言葉を見直す</a>{% endif %}
+    <form method="post" action="/references/delete" class="inline" onsubmit='return confirm({{ ("参考報告書 " ~ r.name ~ " を削除しますか（ファイルと取り出した文字も消えます）") | tojson }})'>
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="{{ r.kind }}"><input type="hidden" name="name" value="{{ r.name }}">
+      <button class="small">この参考報告書を削除</button>
+    </form></p>
+  {% endif %}
+  {% if r.index %}<pre class="code">{{ r.index }}</pre>{% endif %}
+</details>
+{% else %}
+<p>まだありません。</p>
+{% endfor %}
+{% endfor %}
+{% endblock %}

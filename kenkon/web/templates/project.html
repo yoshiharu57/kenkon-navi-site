@@ -1,0 +1,208 @@
+{% extends "base.html" %}
+{% block title %}{{ led.get('業務名') }} - 建コンナビ{% endblock %}
+{% block body %}
+<p><a href="/">← 業務一覧</a></p>
+<h1>{{ led.get('業務名') or folder }}</h1>
+<p class="meta">{{ led.get('業務番号') }}　｜　{{ led.get('業務区分') }}　｜　{{ led.get('発注者') }}　｜　履行期間 {{ (led.get('履行期間') or {}).get('着手', '') }} 〜 {{ (led.get('履行期間') or {}).get('完了', '') }}</p>
+
+<section class="card">
+  <h2>進み具合</h2>
+  {% if deadlines %}<table class="list small deadlines"><tr><th>期限</th><th>日付</th><th>残り</th><th>備考</th></tr>
+  {% for d in deadlines %}<tr><td>{{ d.label }}</td><td class="nowrap">{{ d.day.isoformat() }}</td><td class="nowrap"><span class="tag {{ d.level or 'todo' }}">{{ d.text }}</span></td><td>{{ d.note }}</td></tr>
+  {% endfor %}</table>{% endif %}
+  {% set active = progress | rejectattr('status', 'equalto', '対象外') | list %}
+  {% set na = progress | selectattr('status', 'equalto', '対象外') | list %}
+  <p class="summary">{% for k, cls in [('済', 'ok'), ('要確認', 'warn'), ('未', 'todo')] %}<span class="tag {{ cls }}">{{ k }} {{ active | selectattr('status', 'equalto', k) | list | length }}</span> {% endfor %}</p>
+  <table class="list small progress">
+  {% for s in active %}<tr><td class="nowrap"><span class="tag {{ {'済': 'ok', '要確認': 'warn', '未': 'todo'}[s.status] }}">{{ s.status }}</span></td><td class="nowrap">{{ s.label }}</td><td>{{ s.detail }}{% if s.status in ('要確認', '未') and s.button %}<br><span class="next">→ <a href="#act-{{ s.action }}">「{{ s.button }}」</a></span>{% endif %}</td></tr>
+  {% endfor %}</table>
+  {% if na %}<details class="na"><summary>この業務では今は対象外の手順（{{ na | length }}件）。起きたときや必要になったときに使う</summary>
+  <table class="list small progress">
+  {% for s in na %}<tr><td class="nowrap"><span class="tag na">対象外</span></td><td class="nowrap">{{ s.label }}</td><td>{{ s.detail }}{% if s.button %}<br><span class="next">→ <a href="#act-{{ s.action }}">「{{ s.button }}」</a></span>{% endif %}</td></tr>
+  {% endfor %}</table></details>{% endif %}
+  <p class="note">ファイルの有無と更新日時から機械的に調べた目安である。内容の良し悪しは判断しない（照査は照査技術者が行う）。「要確認」は、元のデータが成果より新しい・照査技術者の記入待ち・提出前の指摘が残っている、などの状態。</p>
+</section>
+
+<div class="cols">
+<section class="card">
+  <h2>① 業務台帳</h2>
+  {% set errs = issues | selectattr('level', 'equalto', 'エラー') | list %}
+  <p>エラー {{ errs | length }}件 ／ 警告 {{ (issues | length) - (errs | length) }}件　<a class="button" href="/p/{{ folder | urlencode }}/ledger">台帳を開く</a></p>
+  {% if issues %}<ul class="issues">{% for i in issues[:8] %}<li class="{{ 'err' if i.level == 'エラー' else 'warn' }}">{{ i.item }}：{{ i.message }}</li>{% endfor %}{% if issues | length > 8 %}<li>ほか {{ (issues | length) - 8 }}件</li>{% endif %}</ul>{% endif %}
+  <p class="note">業務名・業務番号・発注者・履行期間・数量は、書類にはこの台帳からそのまま引用する。</p>
+</section>
+
+<section class="card">
+  <h2>② 計算・様式・チェック</h2>
+  {% set all3 = ['設計','橋梁点検','環境調査'] %}
+  {% set final_plain = ('schedule', 'quantity', 'photos', 'meetings', 'loans', 'changes', 'extension', 'sitework', 'submittals', 'completion', 'repairs', 'subcontract', 'liaison', 'incidents', 'privacy', 'basis', 'planchange', 'envplan', 'inquiries', 'thirdparty', 'sensitive', 'bridgestatus', 'conditions', 'infosec', 'eco', 'results', 'deliverables', 'roadwork') %}
+  {% for group, acts in [
+      ('書類をつくる', [
+        ('extract', '発注者資料（PDF・Word・Excel）から文字を取り出す', all3),
+        ('schedule', '業務工程表を作る（Excel）', all3),
+        ('outline_plan', '参考の業務計画書の章立てから業務計画書のひな形を作る（第1112条の記載事項を補う）', all3),
+        ('plancheck', '業務計画書の記載事項を確かめる（第1112条）', all3),
+        ('quantity', '数量計算書を作る（Excel）', all3),
+        ('bridge', '点検調書と国交省の点検記録様式1〜3を作る（Excel）', ['橋梁点検']),
+        ('bridgestatus', '橋ごとの点検の進み具合を作る（予定日・区分の確定・前回から5年）', ['橋梁点検']),
+        ('thirdparty', '第三者被害・応急措置の記録を作る（報告の要否を確かめる橋）', ['橋梁点検']),
+        ('envplan', '調査計画と実施状況を作る（Excel。確認記録と突き合わせ）', ['環境調査']),
+        ('env', '確認種リスト・重要種照合を作る（Excel）', ['環境調査']),
+        ('sensitive', '重要種の位置の確認（公開版に確認地点・座標が出ていないか）', ['環境調査']),
+        ('outline', '参考報告書の章立てから報告書の下書きのひな形を作る（見出しと [要確認] だけ。Word の参考報告書なら書式の見本も作る）', all3),
+        ('tables', '表の差し込みを確かめる（〔設計条件〕〔業務工程表〕などが Word でどんな表になるか）', all3),
+        ('report', '報告書をまとめる（章の下書きを順に、目次つきWord）', all3),
+        ('photos', '写真台帳を作る（Excel、A4に3枚）', all3)]),
+      ('業務の管理（期限・打合せ・報告・現地作業・資料）', [
+        ('submittals', '提出書類の管理簿を作る（期限と提出日）', all3),
+        ('basis', '使用する技術基準の一覧を作る（監督職員の承諾。第1201条）', all3),
+        ('conditions', '設計条件の一覧を作る（監督職員の承諾。第1209条）', ['設計']),
+        ('eco', '環境配慮・維持管理の検討一覧を作る（第1212条・第1213条）', ['設計']),
+        ('conditions', '調査条件の一覧を作る（監督職員の承諾。第1207条）', ['環境調査', '橋梁点検']),
+        ('meetings', '打合せの協議・指示事項の処理一覧を作る（Excel）', all3),
+        ('inquiries', '質疑応答の記録を作る（質問・問合せと回答までの日数）', all3),
+        ('monthly', '履行状況報告書を作る（Excel、月ごと）', all3),
+        ('sitework', '現地作業の管理表を作る（休日・夜間の届出、身分証明書）', all3),
+        ('loans', '貸与資料の管理簿を作る（Excel）', all3),
+        ('privacy', '個人情報の管理台帳を作る（複製・返却等、従事者への周知）', all3),
+        ('infosec', '行政情報の流出防止対策の記録を作る（パソコン・媒体、移送、周知。第1136条）', all3)]),
+      ('起きたときに記録する（変更・協議・再委託・事故）', [
+        ('planchange', '業務計画書の変更を確かめる（変更業務計画書。第1112条第3項）', all3),
+        ('changes', '業務内容の変更対比表を作る（Excel、変更契約の協議用）', all3),
+        ('extension', '履行期間の変更を整理する（延長理由書・変更工程表）', all3),
+        ('liaison', '関係者との協議記録を作る（関係官公庁・地元関係者）', all3),
+        ('subcontract', '再委託の管理表を作る（区分・承諾・書面の契約）', all3),
+        ('incidents', '事故・一時中止等の記録を作る（安全確認表つき）', all3)]),
+      ('照査・成果品の提出・検査', [
+        ('roadwork', '業務内容を確かめる（設計：道路編・橋梁設計・河川構造物設計の設計種別と貸与資料、環境調査：環境影響評価・河川水辺環境調査の調査種別）', ['設計', '環境調査']),
+        ('deliverables', '設計種別の成果品一覧表と照らし合わせる（道路編 第6433条・第6517条・第6611条・第6716条・第6811条、河川編 第2323条）', ['設計']),
+        ('results', '調査業務の成果を確かめる（調査項目・写真・文献・成果品。第1210条）', ['環境調査', '橋梁点検']),
+        ('check', '整合チェック・照査チェックリストを作る', all3),
+        ('review', '照査報告書を作る（Word）', all3),
+        ('delivery', '成果品をまとめる（提出前の確認とZIP）', all3),
+        ('edelivery', '電子納品の事前確認（栃木県ガイドライン第11版。図面のレイヤ名・禁則文字も）', all3),
+        ('completion', '完了検査の準備表を作る（成果品と管理状況の記録）', all3),
+        ('repairs', '修補の管理表を作る（検査での修補の指示と完了の確認）', all3)])] %}
+  <h3>{{ group }}</h3>
+  <div class="actions">
+  {% for act, label, kinds in acts %}
+    {% if led.get('業務区分') in kinds %}
+    <form id="act-{{ act }}" method="post" action="/p/{{ folder | urlencode }}/run/{{ act }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ label }}</button>{% if act in final_plain %}<label class="check"><input type="checkbox" name="final" value="1"> 技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'report' %}<input name="title" placeholder="書名（空欄は台帳の成果品から）" size="22"><label class="check"><input type="checkbox" name="final" value="1"> 技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'monthly' %}<input name="stage" placeholder="報告月（例: 2026-11。空欄は今月）" size="26"><label class="check"><input type="checkbox" name="final" value="1"> 技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'review' %}<input name="stage" placeholder="段階（例: 2。空欄は全段階）" size="22"><label class="check"><input type="checkbox" name="final" value="1"> 照査技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act in ('outline', 'outline_plan') and refs %}<label>参考報告書<select name="path"><option value="">（今回の業務に近いものを自動で選ぶ）</option>{% for rid, fname, pt, why in refs %}<option value="{{ rid }}" title="{{ why }}">{{ rid }}「{{ fname }}」（近さ {{ '%.1f' | format(pt) }}）</option>{% endfor %}</select></label>{% endif %}{% if act == 'bridge' %}<label class="check"><input type="checkbox" name="final" value="1"> 技術者が診断を確定した（国交省様式の「下書き」表示を外す）</label>{% endif %}</form>
+    {% endif %}
+  {% endfor %}
+  </div>
+  {% endfor %}
+  <p class="note">記録の表（drafts/*.csv・*.yaml）は、初めて押すと業務台帳からできる。「④ 資料・データ」の「編集」で技術者が記録を書いてから、もう一度押す。記入済みの行は書き換えない。</p>
+  <details><summary>ボタンごとの説明</summary>
+  {% if led.get('業務区分') == '橋梁点検' %}<p class="note">国交省の点検記録様式（道路橋データベース登録用）には、健全性の診断の区分と技術的な評価（A/B/C）は「診断（技術者記入）」の値だけを差し込む。写真は「写真」に入れた画像を自動で貼る（全景写真は点検データの「全景写真」で指定）。貼れなかった写真は点検調書の「国交省様式への差し込み」シートに「未貼付」と出る。複数の橋は「橋梁点検データ」の橋梁一覧.csv（Excel で開ける）に橋を書いてボタンを押すと、1橋1つの点検データ（例 01_○○橋.yaml）ができる（記入済みのものは上書きしない）。1橋1ファイルにすると、橋ごとの調書・様式と、全橋の点検結果総括表（区分は確定したものだけ。未確定の橋は「未確定」。前回点検の区分と並べる）ができる。</p>{% endif %}
+  <p class="note">成果品をまとめるときは、初めて押すと業務台帳の「成果品」から成果品の構成（delivery/成果品.yaml）ができる。ファイルを確かめて直し、もう一度押す。「下書き」の表示や [要確認] が残っているファイル、ファイルのない成果品があると ZIP は作らず、成果品一覧.xlsx に理由を出す。図面のPDF・CADなど建コンナビで作らないものは「成果品の構成」にアップロードして構成に書く。</p>
+  <p class="note">完了検査の準備表は、成果品の構成・照査報告書・電子納品の事前確認（成果品の検査）と、提出書類管理簿・打合せ記録簿・協議事項・履行状況報告・技術基準の承諾・現地作業・貸与資料・写真台帳など（管理状況の検査）の記録を集め、足りないものを「要対応」として一覧にする（共通仕様書 第1117条・第1119条）。ファイルと記録の有無だけを見るので、検査を受けられるかどうかは主任技術者が判断する。</p>
+  <p class="note">関係者との協議記録は、関係官公庁から交渉を受けたとき、地元関係者から説明を求められたとき、指示により説明・交渉したとき、発注者の地元協議に立ち会ったときに使う（共通仕様書 第1114条・第1115条）。初めて押すと記録の表（drafts/関係者との協議.csv）ができるので、「編集」で日付・相手・種類・内容・監督職員への報告日（説明を求められたときは事前の承諾日）・指示・成果への影響を書く。報告までの日数はプログラムが数える。</p>
+  <p class="note">事故・一時中止等の記録は、屋外の作業中の事故、災害防止のための臨機の措置、発注者による一時中止、暴力団員等による不当介入を記録する（共通仕様書 第1132条第8項・第1133条・第1124条・第1137条）。初めて押すと記録の表（drafts/事故・中止等の記録.csv）ができる。事故は直ちに監督職員に報告し、指示された様式で事故報告書を提出する。不当介入は断固として拒否し、受けた時点で速やかに警察に通報して、その内容を発注者に報告する（種類に「不当介入」と書き、「警察への通報日」と「監督職員への報告日」を書く）。報告までの日数と一時中止の日数はプログラムが数える。できる Excel には、屋外で作業する前に確かめる「安全確認表」（第1132条）のシートもつく。</p>
+  <p class="note">個人情報の管理台帳は、地権者の名簿など個人情報を含む資料を扱う業務で使う（共通仕様書 第1131条）。初めて押すと、資料の記録の表（drafts/個人情報管理台帳.csv）と、業務台帳の体制から作る従事者への周知の表（drafts/個人情報_周知.csv）ができる。管理の責任者は業務台帳の「個人情報の管理の責任者」に書く（業務計画書に記載する）。複製・再委託先での取扱いには発注者の承諾が要り、資料は契約の終了後速やかに返却等をする。</p>
+  <p class="note">再委託の管理表は、業務の一部を協力者に再委託するときに使う（共通仕様書 第1128条）。初めて押すと記録の表（drafts/再委託.csv）ができるので、「編集」で協力者・再委託の内容・区分（軽微／承諾）・金額・承諾日・書面の契約日などを書く。主たる部分（総合的企画、業務遂行管理、手法の決定及び技術的判断等）は再委託できない。内容の言葉から区分の目安を示すが、当たるかどうかは技術者が判断する。承諾が必要な再委託の業務委託料に対する割合はプログラムが計算する。</p>
+  <p class="note">業務計画書の記載事項は、業務計画書の下書き（drafts/ のファイル名に「計画書」を含む .md）に、第1112条の11項目の見出しと、あわせて書く内容（個人情報の取扱い・安全等の確保・行政情報流出防止対策、照査技術者と照査計画、個人情報の管理の責任者、緊急時の連絡体制、立ち入りがある業務の地元対応）、業務台帳と同じ氏名・打合せ回数・業務名があるかを調べる。内容が足りているかは判断しない。</p>
+  <p class="note">修補の管理表は、検査職員から修補を指示されたときに使う（共通仕様書 第1120条）。初めて押すと記録の表（drafts/修補の記録.csv）ができるので、「編集」で指示日・指示の内容・修補期限を書き、直したら修補の内容・完了日、検査職員の確認を受けたら確認日を書く。期限を過ぎた未完了の修補は進み具合の期限と期限の一覧に出る。</p>
+  <p class="note">照査チェックリストは、照査技術者が記入したものを「照査」にアップロードする。整合チェックを作り直しても、記入した照査結果・指摘事項・対応・所見は引き継がれる（項目がなくなった記入は「前回の記入」シートに残る）。照査報告書はその記入を集計して作る。段階を入れると節目ごとの照査報告書になる。</p>
+  <p class="note">業務工程表は工程データ（schedule/工程表.yaml）から作る。初めて押すと業務台帳の業務内容・打合せからひな形ができるので、「編集」で作業の開始・終了と打合せの日を入れて、もう一度押す。業務計画書の下書きに 〔業務工程表〕 と書くと、Wordにするときに月単位の工程表が入る。照査技術者がいる業務では、ひな形に照査の段階ごとの予定日の欄（照査）もでき、〔照査計画〕 と書くと照査計画の表（段階・時期・主な照査項目）が入る。</p>
+  <p class="note">報告書は、章ごとの下書き（drafts/報告書_第1章.md、報告書_第2章_現地踏査.md のような名前）を章の番号順につなぎ、表紙・目次・ページ番号をつけて Word にする。本文は下書きのまま使う。各章の下書きは「# 」の見出し（章の題名）から書き始める。目次は Word で開いて更新すると表示される。章の抜け（drafts/報告書_章立て.md と比べる）や [要確認] の残りは確認事項に出る。[要確認] が残っていると下書き表示は外せない。</p>
+  {% if led.get('業務区分') == '環境調査' %}<p class="note">調査計画と実施状況は、調査計画（drafts/調査計画.csv。分類群・調査時期・開始・終了・地点・手法・調査努力量・実施日）と確認記録（env/observations.csv）を突き合わせる。初めて押すと、確認記録の分類群×調査時期か、業務台帳の業務内容の季節からひな形ができる。予定期間を過ぎても実施日も記録もない調査、計画の地点のうち記録がない地点、計画にない調査時期・分類群の記録を知らせ、次の調査の開始日を期限に出す。調査時期・手法・地点は特記仕様書に従い技術者が決める。</p>{% endif %}
+  <p class="note">質疑応答の記録は、受注者からの質問と発注者からの問合せを1件ずつ drafts/質疑応答.csv に書く（日付・区分（受注者から質問／発注者から問合せ）・相手・内容・回答期限・回答日・回答の内容・打合せ記録簿）。回答までの日数を休日等を除いて数える。発注者からの問合せは1日あるいは適切な期限までに対応し、1日で対応できないときはいつまでに対応するかを連絡して回答期限に書く（ワンデーレスポンス。共通仕様書 第1111条第5項）。回答期限は進み具合の期限に出る。</p>
+  <p class="note">提出書類の管理簿で、テクリスの登録内容（技術者・履行期間・契約金額など）が変わったときは、「テクリス登録（変更時）」で始まる行を足し（例：テクリス登録（変更時）：照査技術者の変更）、起算日に変更があった日を書く。15日（休日等を除く）以内の期限を計算し、業務完了まで15日に満たなければ「省略できる」と出す（共通仕様書 第1110条第3項）。</p>
+  <p class="note">業務計画書の変更の確認は、提出書類管理簿に業務計画書の提出日を書いてから使う。提出した時点の業務台帳の内容（体制・履行期間・業務内容・打合せ・適用基準など）を記録し、いまの台帳と比べて変わった項目を一覧にする。重要な内容の変更なら、理由を明確にして変更業務計画書を提出する（共通仕様書 第1112条第3項）。提出したとき・変更業務計画書は不要と判断したときは、drafts/変更業務計画書.csv に日付・区分（提出／不要と判断）・変更の内容・理由・判断した人を書く。その日の台帳が新しい基準になる。重要な変更かは技術者が判断する。</p>
+  <p class="note">使用する技術基準の一覧は、業務台帳の適用基準から一覧（drafts/使用する技術基準.csv）を作る。発行者・使う作業と、監督職員に承諾を申請した日・承諾日・承諾の記録（打合せ記録簿の回など）を「編集」で書く（共通仕様書 第1201条：使用にあたっては事前に監督職員の承諾を得る）。版の書き漏れと、業務計画書の下書きに基準の名前があるかも確かめる。どの基準・版を使うかは技術者が決める。</p>
+  <p class="note">貸与資料の管理簿は、業務台帳の貸与資料から一覧（drafts/貸与資料管理簿.csv）を作る。受領日・形態（紙／電子）・保管場所と、業務完了時の返却等の日・方法（返却／消去／破棄）・確認者を「編集」で書く（日付は YYYY-MM-DD。管理簿では和暦で表示）。守秘義務が求められる資料は「守秘義務」に ○ を書き、複写したら「複写」に書く（守秘義務の資料は複写しない）。損傷したら「損傷・修復」に修復の内容を書く。必要がなくなった資料は直ちに返却する。業務着手から7日を過ぎて受領した資料は、貸与時期を協議したか（備考に「協議」）を確かめる。返却・消去の記録がない資料は、進み具合と期限（履行期限まで）に出る（共通仕様書 第1113条・第1130条）。</p>
+  <p class="note">協議・指示事項の処理一覧は、打合せ記録簿の下書き（drafts/ のファイル名に「打合せ」を含む .md）の「## 内容」の表から事項を拾い、一覧（drafts/協議事項一覧.csv）に足していく。対応状況（未／対応中／済／対象外）と対応内容・反映先は、一覧の「編集」で技術者が書く。未・対応中が残っていると、進み具合と照査チェックリストに出る。</p>
+  <p class="note">写真台帳は「写真」の画像を写真一覧（photos/写真台帳.csv）の順に並べる。一覧がなければ作り、新しい写真は末尾に足す。撮影日は写真の撮影情報から読む。説明・撮影場所は一覧の「編集」で書いてから、もう一度作る。</p>
+  <p class="note">数量計算データ（quantities/*.yaml）では、式の代わりに<a href="/parts">数量計算の部品</a>（平均断面法・台形柱・長方形面積など）が使える。</p>
+  </details>
+  <h3>下書き（Markdown）をWordにする</h3>
+  {% if drafts %}
+  <form method="post" action="/p/{{ folder | urlencode }}/run/docx" class="grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>下書き<select name="path">{% for f in drafts %}<option value="{{ f.rel }}">{{ f.name }}</option>{% endfor %}</select></label>
+    <label>表紙の書類名（空欄ならファイル名）<input name="title" placeholder="例：業務計画書"></label>
+    <label class="check span"><input type="checkbox" name="final" value="1"> 技術者が内容を確認した（「下書き」表示を外す）</label>
+    <button class="span">Wordを作る</button>
+  </form>
+  {% else %}<p class="note">drafts/ に Markdown（.md）の下書きをアップロードすると選べます。下書きは「光AIで下書きを作る」か各自の Claude Code で作成します。</p>{% endif %}
+  <h3>発注者の様式（Excel）に差し込む</h3>
+  {% if form_defs %}
+  <form method="post" action="/p/{{ folder | urlencode }}/run/form" class="grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>様式<select name="form">{% for key, d, err in form_defs %}<option value="{{ key }}" {% if not d %}disabled{% endif %}>{{ d.name if d else key ~ '（読み込めません：' ~ err ~ '）' }}{% if key.startswith('業務:') %}（この業務）{% endif %}</option>{% endfor %}</select></label>
+    <label>差し込む下書き（任意。打合せ簿など）<select name="path"><option value="">（使わない）</option>{% for f in drafts %}<option value="{{ f.rel }}">{{ f.name }}</option>{% endfor %}</select></label>
+    <label class="check span"><input type="checkbox" name="final" value="1"> 技術者が内容を確認した（「下書き」表示と差し込みの記録シートを外す）</label>
+    <button class="span">様式に差し込む</button>
+  </form>
+  {% endif %}
+  <p class="note">業務台帳・会社情報・数量・点検データ・下書きの値を、発注者の様式のセルに書き込む（様式の罫線・書式はそのまま）。この業務だけの様式は、様式（.xlsx）と差し込み定義（YAML）を「発注者の様式」にアップロードするか、「新規作成」でひな形から作る。</p>
+</section>
+</div>
+
+<section class="card">
+  <h2>光AIで下書きを作る</h2>
+  <p class="note">書類ごとの指示文（業務台帳の値・書き方のルール・添付資料）を作る。光AIに貼り付け、回答を drafts/ に貼り戻すと、Word化と整合チェックができる。このサーバーは光AIに接続しない。</p>
+  <form method="get" action="/p/{{ folder | urlencode }}/hikari" class="grid">
+    <label>書類<select name="doc">{% for k, t in hikari_docs %}<option value="{{ k }}">{{ t }}</option>{% endfor %}</select></label>
+    <label>添付する資料（任意）<select name="attach"><option value="">（添付しない）</option>{% for a in attachments %}<option>{{ a }}</option>{% endfor %}</select></label>
+    <input type="hidden" name="mask" value="1">
+    <button class="span">光AI用の指示文を作る</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>③ 成果（output）</h2>
+  {% if outputs %}
+  <ul class="files">{% for f in outputs %}<li><a href="/p/{{ folder | urlencode }}/file?path={{ f.rel | urlencode }}">{{ f.name }}</a> <small>{{ (f.size / 1024) | round(1) }} KB</small>{% if f.name.endswith('.md') %} <a href="/p/{{ folder | urlencode }}/view?path={{ f.rel | urlencode }}">画面で見る</a>{% endif %}</li>{% endfor %}</ul>
+  {% else %}<p class="note">まだありません。</p>{% endif %}
+  <p><a class="button secondary" href="/p/{{ folder | urlencode }}/zip">業務フォルダをまとめてダウンロード（ZIP）</a></p>
+  <p class="note">ZIPは各自の Claude Code で下書きを作るときに使う。社外のサービスにアップロードしない（共通仕様書 第1130条 守秘義務）。</p>
+</section>
+
+<section class="card">
+  <h2>④ 資料・データ</h2>
+  <form method="post" action="/p/{{ folder | urlencode }}/upload" enctype="multipart/form-data" class="grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>アップロード先<select name="area">{% for a in areas %}<option value="{{ a.key }}">{{ a.label }}</option>{% endfor %}</select></label>
+    <label>ファイル（複数可）<input type="file" name="files" multiple required></label>
+    <button class="span">アップロード</button>
+  </form>
+  {% for a in areas %}
+  <details {% if a.files %}open{% endif %}>
+    <summary>{{ a.label }}（{{ a.key }}/）{{ a.files | length }}件</summary>
+    <table class="list small">
+    {% for f in a.files %}
+    <tr>
+      <td><a href="/p/{{ folder | urlencode }}/file?path={{ f.rel | urlencode }}">{{ f.name }}</a></td>
+      <td>{{ (f.size / 1024) | round(1) }} KB</td>
+      <td>{% if f.name.endswith('.md') %}<a href="/p/{{ folder | urlencode }}/view?path={{ f.rel | urlencode }}">見る</a> {% endif %}{% if f.editable %}<a href="/p/{{ folder | urlencode }}/edit?path={{ f.rel | urlencode }}">編集</a>{% endif %}</td>
+      <td><form method="post" action="/p/{{ folder | urlencode }}/delete" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="path" value="{{ f.rel }}"><button class="link danger">削除</button></form></td>
+    </tr>
+    {% endfor %}
+    </table>
+    {% if a.key in ['drafts', 'delivery', 'schedule', 'quantities', 'bridge', 'env', 'forms'] %}
+    <form method="post" action="/p/{{ folder | urlencode }}/newfile" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="area" value="{{ a.key }}">
+      <input name="name" placeholder="新しいファイル名" required> <button class="secondary">新規作成</button>
+    </form>
+    {% endif %}
+  </details>
+  {% endfor %}
+</section>
+
+<section class="card">
+  <h2>⑤ 担当者と操作記録</h2>
+  <p>担当者：{{ members | join('、') or '（未登録）' }}</p>
+  {% if is_admin %}
+  <form method="post" action="/p/{{ folder | urlencode }}/members">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% for u, name in all_users %}<label class="check"><input type="checkbox" name="members" value="{{ u }}" {% if u in members %}checked{% endif %}> {{ name }}（{{ u }}）</label>{% endfor %}
+    <button class="secondary">担当者を変更</button>
+  </form>
+  {% endif %}
+  <table class="list small">
+  {% for r in history %}<tr><td>{{ r['日時'] }}</td><td>{{ r['利用者'] }}</td><td>{{ r['操作'] }}</td><td>{{ r['内容'] }}</td></tr>{% endfor %}
+  </table>
+</section>
+{% endblock %}

@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block body %}
+<p><a href="/p/{{ folder | urlencode }}">← 業務に戻る</a></p>
+<h1>{{ path }}</h1>
+<form method="post" action="/p/{{ folder | urlencode }}/edit" class="stack">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="path" value="{{ path }}">
+  <textarea name="text" rows="32" class="code" spellcheck="false">{{ text }}</textarea>
+  <button>保存</button>
+</form>
+<p class="note">数量は式と値を書き、計算は「数量計算書を作る」ボタンで行う（文章中で暗算しない）。わからない値は [要確認：○○] と書く。</p>
+{% endblock %}

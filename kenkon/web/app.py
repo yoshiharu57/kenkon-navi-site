@@ -1,0 +1,1247 @@
+"""社内サーバー用のブラウザ画面（FastAPI）。
+
+起動：python -m kenkon serve --host 0.0.0.0 --port 8080
+AIは使わない。業務フォルダの管理、資料のアップロード、数量計算書・点検調書・確認種リストの作成、
+整合チェック、Word変換、成果のダウンロードを行う。文章の下書きは各自の Claude Code で作成し、
+drafts/ にアップロードする。
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import re
+import secrets
+import threading
+import shutil
+import tempfile
+import zipfile
+from pathlib import Path
+from urllib.parse import quote
+
+from fastapi import FastAPI, File, Form, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+
+from .. import __version__, outline, tables, agenda, articles, kinds, deliverables, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from ..docx_writer import markdown_to_docx
+from . import store
+
+HERE = Path(__file__).resolve().parent
+COOKIE = "kenkon_session"
+UPLOAD_AREAS = {
+    "input": "発注者資料（特記仕様書・設計書・図面など）",
+    "photos": "写真",
+    "drafts": "下書き（Markdown・メモ）",
+    "schedule": "工程データ（YAML）",
+    "quantities": "数量計算データ（YAML）",
+    "bridge": "橋梁点検データ（1橋1つの YAML）と橋梁一覧（CSV）",
+    "env": "環境調査データ（CSV）",
+    "forms": "発注者の様式（Excel .xlsx）と差し込み定義（YAML）",
+    "review": "照査（照査技術者が記入した照査チェックリスト .xlsx）",
+    "delivery": "成果品の構成（YAML）と、建コンナビで作らない成果品（図面のPDF・CADなど）",
+}
+EDITABLE_AREAS = ("drafts", "delivery", "schedule", "quantities", "bridge", "env", "forms", "photos")
+EDITABLE_SUFFIX = (".md", ".yaml", ".yml", ".csv", ".txt")
+MAX_UPLOAD = 200 * 1024 * 1024
+MAX_REF_UPLOAD = 600 * 1024 * 1024   # 参考報告書（過去の報告書は数百ページ・数百MBになる）
+_BAD_NAME = re.compile(r"[\\/:*?\"<>|\x00-\x1f]")
+
+app = FastAPI(title="建コンナビ", docs_url=None, redoc_url=None, openapi_url=None)
+app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+templates = Jinja2Templates(directory=HERE / "templates")
+
+
+class NotAllowed(Exception):
+    pass
+
+
+# ---- 共通 ----
+
+def _secure_cookie() -> bool:
+    return os.environ.get("KENKON_HTTPS") == "1"
+
+
+def _ip(request: Request) -> str:
+    return request.client.host if request.client else ""
+
+
+def _user(request: Request) -> str | None:
+    return store.read_session(request.cookies.get(COOKIE))
+
+
+def _ctx(request: Request, **kw) -> dict:
+    username = _user(request)
+    users = store.load_users()
+    me = users.get(username or "", {})
+    token = request.cookies.get(COOKIE) or ""
+    return {"request": request, "username": username, "me": me, "is_admin": bool(me.get("管理者")),
+            "csrf": store.csrf_token(token) if token else "", "version": __version__,
+            "msg": request.query_params.get("msg", ""), "level": request.query_params.get("level", "ok"), **kw}
+
+
+def _redirect(url: str, msg: str = "", level: str = "ok") -> RedirectResponse:
+    if msg:
+        url += ("&" if "?" in url else "?") + f"msg={quote(msg)}&level={level}"
+    return RedirectResponse(url, status_code=303)
+
+
+def _check_csrf(request: Request, token: str) -> None:
+    import hmac
+    if not hmac.compare_digest(token or "", store.csrf_token(request.cookies.get(COOKIE) or "")):
+        raise NotAllowed("画面の有効期限が切れました。もう一度操作してください")
+
+
+def _project(request: Request, folder: str) -> Path:
+    username = _user(request)
+    if not username:
+        raise NotAllowed("ログインしてください")
+    if not folder or "/" in folder or "\\" in folder or folder.startswith(".") or ".." in folder:
+        raise NotAllowed("業務フォルダの指定が正しくありません")
+    p = store.projects_dir() / folder
+    if not (p / ledger.LEDGER_FILE).exists():
+        raise NotAllowed("業務フォルダが見つかりません")
+    if not store.can_access(username, p):
+        store.audit(username, "閲覧拒否", folder, ip=_ip(request))
+        raise NotAllowed("この業務を開く権限がありません（業務の担当者に登録されていません）")
+    return p
+
+
+def _safe_path(project_dir: Path, rel: str) -> Path:
+    target = (project_dir / rel).resolve()
+    base = project_dir.resolve()
+    if not target.is_relative_to(base) or any(part.startswith(".") for part in target.relative_to(base).parts):
+        raise NotAllowed("このファイルは扱えません")
+    return target
+
+
+def _safe_name(name: str) -> str:
+    name = os.path.basename((name or "").replace("\\", "/")).strip()
+    if not name or name.startswith(".") or _BAD_NAME.search(name):
+        raise NotAllowed(f"ファイル名が使えません: {name or '(空)'}")
+    return name
+
+
+def _files(project_dir: Path, area: str) -> list[dict]:
+    d = project_dir / area
+    if not d.exists():
+        return []
+    out = []
+    for f in sorted(d.rglob("*")):
+        rel = f.relative_to(project_dir)
+        if f.is_file() and not any(part.startswith(".") for part in rel.parts):
+            out.append({"rel": rel.as_posix(), "name": f.relative_to(d).as_posix(), "size": f.stat().st_size,
+                        "editable": area in EDITABLE_AREAS and f.suffix.lower() in EDITABLE_SUFFIX})
+    return out
+
+
+@app.exception_handler(NotAllowed)
+async def _not_allowed(request: Request, exc: NotAllowed):
+    if not _user(request):
+        return _redirect("/login", str(exc), "err")
+    return templates.TemplateResponse(request, "error.html", _ctx(request, error=str(exc)), status_code=403)
+
+
+MAX_REQUEST = 1024 * 1024 * 1024  # 1回の送信は1GBまで（一時フォルダがいっぱいになるのを防ぐ）
+
+
+@app.middleware("http")
+async def _security_headers(request: Request, call_next):
+    length = request.headers.get("content-length", "")
+    if request.method == "POST" and (not length.isdigit() and "multipart" in request.headers.get("content-type", "")
+                                     or length.isdigit() and int(length) > MAX_REQUEST):
+        resp = Response("1回に送れるのは合計1GBまでです。ファイルを分けて送ってください。", status_code=413,
+                        media_type="text/plain; charset=utf-8")
+    else:
+        resp = await call_next(request)
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Referrer-Policy"] = "same-origin"
+    resp.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self'; img-src 'self' data:; form-action 'self'"
+    return resp
+
+
+# ---- ログイン ----
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page(request: Request):
+    return templates.TemplateResponse(request, "login.html", _ctx(request, no_users=not store.load_users()))
+
+
+@app.post("/login")
+def login(request: Request, username: str = Form(...), password: str = Form(...)):
+    name, ip = username.strip(), _ip(request)
+    if store.login_locked(name, ip):
+        store.audit(name, "ログイン拒否（連続失敗）", ip=ip)
+        return _redirect("/login", f"続けて間違えたため、{store.LOCK_MINUTES}分間ログインできません。"
+                                   "パスワードを忘れた場合は管理者に再設定を依頼してください", "err")
+    user = store.authenticate(name, password)
+    if not user:
+        store.login_failed(name, ip)
+        store.audit(name, "ログイン失敗", ip=ip)
+        return _redirect("/login", "ログイン名またはパスワードが違います", "err")
+    store.login_succeeded(name, ip)
+    store.audit(name, "ログイン", ip=ip)
+    resp = _redirect("/")
+    resp.set_cookie(COOKIE, store.make_session(username.strip()), httponly=True, samesite="strict",
+                    secure=_secure_cookie(), max_age=store.SESSION_HOURS * 3600)
+    return resp
+
+
+@app.post("/logout")
+def logout(request: Request, csrf: str = Form("")):
+    _check_csrf(request, csrf)
+    store.audit(_user(request) or "", "ログアウト", ip=_ip(request))
+    resp = _redirect("/login", "ログアウトしました")
+    resp.delete_cookie(COOKIE)
+    return resp
+
+
+@app.get("/account", response_class=HTMLResponse)
+def account(request: Request):
+    if not _user(request):
+        return _redirect("/login")
+    return templates.TemplateResponse(request, "account.html", _ctx(request))
+
+
+@app.post("/account")
+def account_save(request: Request, csrf: str = Form(""), current: str = Form(...), new: str = Form(...), new2: str = Form(...)):
+    _check_csrf(request, csrf)
+    username = _user(request)
+    if not username:
+        return _redirect("/login")
+    if not store.authenticate(username, current):
+        return _redirect("/account", "現在のパスワードが違います", "err")
+    if new != new2:
+        return _redirect("/account", "新しいパスワードが一致しません", "err")
+    try:
+        store.set_password(username, new)
+    except ValueError as e:
+        return _redirect("/account", str(e), "err")
+    store.audit(username, "パスワード変更", ip=_ip(request))
+    # 他の端末のログインは無効になる。この端末は新しいログインに切り替える
+    resp = _redirect("/", "パスワードを変更しました（他の端末ではもう一度ログインが必要です）")
+    resp.set_cookie(COOKIE, store.make_session(username), httponly=True, samesite="strict",
+                    secure=_secure_cookie(), max_age=store.SESSION_HOURS * 3600)
+    return resp
+
+
+# ---- 業務一覧 ----
+
+@app.get("/", response_class=HTMLResponse)
+def index(request: Request):
+    username = _user(request)
+    if not username:
+        return _redirect("/login")
+    rows = []
+    for p in sorted(store.projects_dir().iterdir()):
+        if (p / ledger.LEDGER_FILE).exists() and store.can_access(username, p):
+            try:
+                led = ledger.load(p)
+                data, errors = led.data, sum(1 for i in led.issues if i.level == "エラー")
+                steps = progress.steps(p, led)
+                nxt = progress.next_deadline(progress.deadlines(p, led))
+            except (ValueError, json.JSONDecodeError, OSError):
+                data, errors, steps, nxt = {}, 1, [], None
+            rows.append({"folder": p.name, "number": data.get("業務番号", ""), "name": data.get("業務名", p.name),
+                         "kind": data.get("業務区分", ""), "end": (data.get("履行期間") or {}).get("完了", ""),
+                         "errors": errors, "members": store.members(p), "summary": progress.summary(steps),
+                         "total": sum(1 for s in steps if s.status != progress.NA), "next": nxt})
+    users = store.load_users()
+    return templates.TemplateResponse(request, "index.html", _ctx(
+        request, projects=rows, kinds=ledger.BUSINESS_TYPES, soon=progress.SOON_DAYS,
+        all_users=[(u, v.get("表示名", u)) for u, v in users.items() if v.get("有効", True)]))
+
+
+# ---- 期限の一覧（業務をまたいで） ----
+
+def _agenda(request: Request, days: int) -> agenda.Result | None:
+    username = _user(request)
+    if not username:
+        return None
+    dirs = [p for p in agenda.project_dirs(store.projects_dir()) if store.can_access(username, p)]
+    return agenda.collect(dirs, days=max(0, min(days, 366)))
+
+
+@app.get("/deadlines", response_class=HTMLResponse)
+def deadlines_page(request: Request, days: int = agenda.DAYS):
+    res = _agenda(request, days)
+    if res is None:
+        return _redirect("/login")
+    return templates.TemplateResponse(request, "deadlines.html", _ctx(request, res=res, choices=(7, 14, 30, 60, 90)))
+
+
+@app.get("/deadlines.xlsx")
+def deadlines_xlsx(request: Request, days: int = agenda.DAYS):
+    res = _agenda(request, days)
+    if res is None:
+        return _redirect("/login")
+    with tempfile.TemporaryDirectory() as tmp:
+        data = agenda.write_excel(res, Path(tmp) / agenda.XLSX_NAME).read_bytes()
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(agenda.XLSX_NAME)}"})
+
+
+@app.get("/deadlines.ics")
+def deadlines_ics(request: Request, days: int = agenda.DAYS):
+    res = _agenda(request, days)
+    if res is None:
+        return _redirect("/login")
+    return Response(agenda.ics_text(res).encode("utf-8"), media_type="text/calendar; charset=utf-8",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(agenda.ICS_NAME)}"})
+
+
+def _staff(request: Request, days: int) -> staff.Result | None:
+    username = _user(request)
+    if not username:
+        return None
+    dirs = [p for p in agenda.project_dirs(store.projects_dir()) if store.can_access(username, p)]
+    return staff.collect(dirs, staff.roster_path(store.projects_dir()), days=max(0, min(days, 366)))
+
+
+@app.get("/staff", response_class=HTMLResponse)
+def staff_page(request: Request, days: int = staff.DAYS):
+    res = _staff(request, days)
+    if res is None:
+        return _redirect("/login")
+    return templates.TemplateResponse(request, "staff.html", _ctx(request, res=res, choices=(30, 60, 90, 180, 365)))
+
+
+@app.get("/staff.xlsx")
+def staff_xlsx(request: Request, days: int = staff.DAYS):
+    res = _staff(request, days)
+    if res is None:
+        return _redirect("/login")
+    with tempfile.TemporaryDirectory() as tmp:
+        data = staff.write_excel(res, Path(tmp) / staff.OUT_NAME).read_bytes()
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(staff.OUT_NAME)}"})
+
+
+@app.get("/staff/roster", response_class=HTMLResponse)
+def roster_page(request: Request):
+    _admin(request)
+    path = staff.roster_path(store.projects_dir())
+    staff.ensure_roster(store.projects_dir())
+    return templates.TemplateResponse(request, "roster.html", _ctx(request, text=path.read_text(encoding="utf-8-sig"),
+                                                                   columns=staff.COLUMNS))
+
+
+@app.post("/staff/roster")
+def roster_save(request: Request, csrf: str = Form(""), text: str = Form("")):
+    _check_csrf(request, csrf)
+    me = _admin(request)
+    path = staff.roster_path(store.projects_dir())
+    body = text.replace("\r\n", "\n").strip("\n") + "\n"
+    if not body.lstrip("\ufeff").startswith(staff.COLUMNS[0]):
+        return _redirect("/staff/roster", "1行目は見出し（" + ",".join(staff.COLUMNS) + "）にしてください", "err")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body, encoding="utf-8-sig")
+    store.audit(me, "技術者名簿の編集", detail=staff.ROSTER_NAME, ip=_ip(request))
+    return _redirect("/staff", "技術者名簿を保存しました")
+
+
+@app.post("/projects")
+def create_project(request: Request, csrf: str = Form(""), number: str = Form(...), name: str = Form(...),
+                   kind: str = Form(...), members: list[str] = Form([])):
+    _check_csrf(request, csrf)
+    username = _user(request)
+    if not username:
+        return _redirect("/login")
+    try:
+        p = project.create(number.strip(), name.strip(), kind, base=store.projects_dir())
+        store.set_members(p, [username, *members])
+    except (ValueError, FileExistsError) as e:
+        return _redirect("/", str(e), "err")
+    store.audit(username, "業務登録", p.name, f"担当者: {', '.join(store.members(p))}", _ip(request))
+    return _redirect(f"/p/{quote(p.name)}", "業務フォルダを作成しました。発注者資料をアップロードし、業務台帳を入力してください")
+
+
+# ---- 業務フォルダ ----
+
+@app.get("/p/{folder}", response_class=HTMLResponse)
+def project_page(request: Request, folder: str):
+    p = _project(request, folder)
+    led = ledger.load(p)
+    areas = [{"key": k, "label": v, "files": _files(p, k)} for k, v in UPLOAD_AREAS.items()]
+    users = store.load_users()
+    return templates.TemplateResponse(request, "project.html", _ctx(
+        request, folder=folder, led=led.data, issues=led.issues, areas=areas, outputs=_files(p, "output"),
+        drafts=[f for f in _files(p, "drafts") if f["rel"].endswith(".md")],
+        hikari_docs=hikari.docs_for(led.data.get("業務区分", "")), attachments=_attachments(p),
+        members=store.members(p), all_users=[(u, v.get("表示名", u)) for u, v in users.items() if v.get("有効", True)],
+        form_defs=forms.available(p, str(led.data.get("業務区分", ""))),
+        progress=progress.steps(p, led), deadlines=progress.deadlines(p, led), history=store.read_audit(30, folder),
+        refs=_ranking(p)))
+
+
+def _ranking(p: Path) -> list:
+    """参考報告書の選択肢（今回の業務に近い順）。読めないときは空（自動で選ぶ）。"""
+    try:
+        return outline.ranking(p)
+    except Exception:  # noqa: BLE001
+        return []
+
+
+@app.post("/p/{folder}/upload")
+async def upload(request: Request, folder: str, csrf: str = Form(""), area: str = Form(...),
+                 files: list[UploadFile] = File(...)):
+    _check_csrf(request, csrf)
+    p = _project(request, folder)
+    if area not in UPLOAD_AREAS:
+        raise NotAllowed("アップロード先が正しくありません")
+    saved = []
+    for up in files:
+        if not up.filename:
+            continue
+        name = _safe_name(up.filename)
+        dest = _safe_path(p, f"{area}/{name}")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_name(f".upload-{secrets.token_hex(6)}")  # 失敗しても元のファイルを残す
+        size = 0
+        try:
+            with tmp.open("wb") as f:
+                while chunk := await up.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > MAX_UPLOAD:
+                        raise NotAllowed(f"{name}: 1ファイル200MBまでです")
+                    f.write(chunk)
+            os.replace(tmp, dest)
+        finally:
+            tmp.unlink(missing_ok=True)
+        saved.append(name)
+    store.audit(_user(request), "アップロード", folder, f"{area}: {', '.join(saved)}", _ip(request))
+    return _redirect(f"/p/{quote(folder)}", f"{len(saved)}件をアップロードしました")
+
+
+@app.get("/p/{folder}/file")
+def download(request: Request, folder: str, path: str):
+    p = _project(request, folder)
+    target = _safe_path(p, path)
+    if not target.is_file():
+        raise NotAllowed("ファイルが見つかりません")
+    store.audit(_user(request), "ダウンロード", folder, path, _ip(request))
+    return FileResponse(target, filename=target.name)
+
+
+@app.get("/p/{folder}/view", response_class=HTMLResponse)
+def view_page(request: Request, folder: str, path: str):
+    """Markdown のファイルを読むための表示（表の差し込みの確認・照査チェック結果・下書きなど）。"""
+    from .mdview import render
+    p = _project(request, folder)
+    target = _safe_path(p, path)
+    if not target.is_file() or target.suffix.lower() != ".md":
+        raise NotAllowed("Markdown（.md）のファイルだけを表示できます")
+    rel = target.relative_to(p.resolve()).as_posix()
+    try:
+        _editable(p, rel)
+        editable = True
+    except NotAllowed:
+        editable = False
+    body = render(target.read_text(encoding="utf-8-sig", errors="replace"))
+    return templates.TemplateResponse(request, "view.html", _ctx(request, folder=folder, path=rel, body=body, editable=editable))
+
+
+@app.post("/p/{folder}/delete")
+def delete(request: Request, folder: str, csrf: str = Form(""), path: str = Form(...)):
+    _check_csrf(request, csrf)
+    p = _project(request, folder)
+    target = _safe_path(p, path)
+    if target.parent == p.resolve() or not target.is_file():
+        raise NotAllowed("このファイルは削除できません")
+    target.unlink()
+    store.audit(_user(request), "削除", folder, path, _ip(request))
+    return _redirect(f"/p/{quote(folder)}", f"{path} を削除しました")
+
+
+@app.get("/p/{folder}/zip")
+def download_zip(request: Request, folder: str):
+    p = _project(request, folder)
+    buf = tempfile.SpooledTemporaryFile(max_size=50 * 1024 * 1024)  # 大きい業務はメモリではなく一時ファイルに作る
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(p.rglob("*")):
+            rel = f.relative_to(p)
+            if f.is_file() and not any(part.startswith(".") for part in rel.parts):
+                z.write(f, Path(folder) / rel)
+    buf.seek(0)
+    store.audit(_user(request), "一括ダウンロード", folder, ip=_ip(request))
+
+    def chunks():
+        try:
+            while data := buf.read(1024 * 1024):
+                yield data
+        finally:
+            buf.close()
+
+    return StreamingResponse(chunks(), media_type="application/zip",
+                             headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(folder)}.zip"})
+
+
+@app.get("/p/{folder}/edit", response_class=HTMLResponse)
+def edit_page(request: Request, folder: str, path: str):
+    p = _project(request, folder)
+    target = _editable(p, path)
+    text = target.read_text(encoding="utf-8-sig") if target.exists() else ""
+    return templates.TemplateResponse(request, "edit.html", _ctx(request, folder=folder, path=path, text=text))
+
+
+def _editable(p: Path, path: str) -> Path:
+    target = _safe_path(p, path)
+    rel = target.relative_to(p.resolve())
+    if rel.parts[0] not in EDITABLE_AREAS or target.suffix.lower() not in EDITABLE_SUFFIX:
+        raise NotAllowed("このファイルは画面で編集できません（発注者資料は書き換えません）")
+    return target
+
+
+@app.post("/p/{folder}/edit")
+def edit_save(request: Request, folder: str, csrf: str = Form(""), path: str = Form(...), text: str = Form("")):
+    _check_csrf(request, csrf)
+    p = _project(request, folder)
+    target = _editable(p, path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text.replace("\r\n", "\n"), encoding="utf-8")
+    store.audit(_user(request), "編集", folder, path, _ip(request))
+    return _redirect(f"/p/{quote(folder)}/edit?path={quote(path)}", "保存しました")
+
+
+@app.post("/p/{folder}/newfile")
+def new_file(request: Request, folder: str, csrf: str = Form(""), area: str = Form(...), name: str = Form(...)):
+    _check_csrf(request, csrf)
+    p = _project(request, folder)
+    name = _safe_name(name)
+    if area not in EDITABLE_AREAS:
+        raise NotAllowed("作成先が正しくありません")
+    if not name.lower().endswith(EDITABLE_SUFFIX):
+        name += ".md" if area == "drafts" else ".yaml"
+    target = _editable(p, f"{area}/{name}")
+    if target.exists():
+        raise NotAllowed("同じ名前のファイルがあります")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    template = {"quantities": "quantity_sample.yaml", "forms": "form_sample.yaml"}.get(area)
+    target.write_text((project.TEMPLATE_DIR / template).read_text(encoding="utf-8") if template else "", encoding="utf-8")
+    store.audit(_user(request), "新規作成", folder, f"{area}/{name}", _ip(request))
+    return _redirect(f"/p/{quote(folder)}/edit?path={quote(area + '/' + name)}")
+
+
+# ---- 業務台帳 ----
+
+def _lines(text: str) -> list[str]:
+    return [s.strip() for s in (text or "").splitlines() if s.strip()]
+
+
+def _num(v: str):
+    v = v.strip().replace(",", "")
+    try:
+        f = float(v)
+        return int(f) if f.is_integer() else f
+    except ValueError:
+        return v or None
+
+
+@app.get("/p/{folder}/ledger", response_class=HTMLResponse)
+def ledger_page(request: Request, folder: str):
+    p = _project(request, folder)
+    led = ledger.load(p)
+    d = led.data
+    work = "\n".join(", ".join(str(r.get(k) if r.get(k) is not None else "") for k in ("項目", "数量", "単位", "備考"))
+                     for r in d.get("業務内容") or [] if any(r.values()))
+    sources = "\n".join(f"{k}: {v}" for k, v in (d.get("出典") or {}).items())
+    return templates.TemplateResponse(request, "ledger.html", _ctx(
+        request, folder=folder, d=d, issues=led.issues, kinds=ledger.BUSINESS_TYPES, work=work, sources=sources))
+
+
+@app.post("/p/{folder}/ledger")
+async def ledger_save(request: Request, folder: str):
+    form = await request.form()
+    _check_csrf(request, str(form.get("csrf", "")))
+    p = _project(request, folder)
+    led = ledger.load(p)
+    d = dict(led.data)
+    f = {k: str(v) for k, v in form.items()}
+    for k in ("業務番号", "業務名", "発注者", "業務区分", "業務箇所"):
+        d[k] = f.get(k, "").strip()
+    d["履行期間"] = {"着手": f.get("着手", "").strip(), "完了": f.get("完了", "").strip()}
+    if "契約日" in f:
+        d["契約日"] = f["契約日"].strip()
+    if "契約金額" in f:
+        raw = f["契約金額"].replace(",", "").replace("円", "").strip()
+        d["契約金額"] = _num(raw) if raw else None
+    work = []
+    for line in _lines(f.get("業務内容", "")):
+        cols = [c.strip() for c in re.split(r"[,，、\t]", line, maxsplit=3)] + ["", "", ""]
+        work.append({"項目": cols[0], "数量": _num(cols[1]), "単位": cols[2], "備考": cols[3]})
+    d["業務内容"] = work
+    d["適用基準"] = _lines(f.get("適用基準", ""))
+    d["打合せ"] = {"回数": _num(f.get("打合せ回数", "")), "時期": [s.strip() for s in re.split(r"[,，、]", f.get("打合せ時期", "")) if s.strip()]}
+    team = dict(d.get("体制") or {})   # 画面にない体制の項目は残す
+    team.update({"主任技術者": f.get("主任技術者", "").strip(), "照査技術者": f.get("照査技術者", "").strip(),
+                 "担当技術者": [s.strip() for s in re.split(r"[,，、]", f.get("担当技術者", "")) if s.strip()],
+                 "個人情報管理責任者": f.get("個人情報管理責任者", "").strip()})
+    if "情報管理責任者" in f:
+        team["情報管理責任者"] = f["情報管理責任者"].strip()
+    d["体制"] = team
+    if "監督職員" in f or "監督職員の電話" in f:
+        sup = dict(d.get("監督職員") or {})
+        sup.update({"氏名": f.get("監督職員", "").strip(), "電話": f.get("監督職員の電話", "").strip()})
+        d["監督職員"] = {k: v for k, v in sup.items() if v}
+    for k in ("貸与資料", "成果品", "特記事項"):
+        d[k] = _lines(f.get(k, ""))
+    sources = {}
+    for line in _lines(f.get("出典", "")):
+        if ":" in line or "：" in line:
+            k, v = re.split(r"[:：]", line, maxsplit=1)
+            sources[k.strip()] = v.strip()
+    d["出典"] = sources
+    (p / ledger.LEDGER_FILE).write_text(json.dumps(d, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    issues = ledger.validate(d)
+    store.audit(_user(request), "業務台帳の保存", folder, ip=_ip(request))
+    errors = sum(1 for i in issues if i.level == "エラー")
+    return _redirect(f"/p/{quote(folder)}/ledger", f"保存しました（エラー {errors}件、警告 {len(issues) - errors}件）",
+                     "ok" if not errors else "err")
+
+
+# ---- ツールの実行 ----
+
+@app.post("/p/{folder}/run/{action}")
+def run_action(request: Request, folder: str, action: str, csrf: str = Form(""), path: str = Form(""), stage: str = Form(""),
+               title: str = Form(""), final: str = Form(""), form: str = Form("")):
+    _check_csrf(request, csrf)
+    p = _project(request, folder)
+    try:
+        msg = _run(p, action, path, title, final == "1", form, stage.strip())
+        level = "ok"
+    except (ValueError, FileNotFoundError, KeyError, OSError) as e:
+        msg, level = f"エラー：{e}", "err"
+    except Exception as e:  # YAMLの書式誤りなど
+        msg, level = f"エラー：{type(e).__name__}: {e}", "err"
+    store.audit(_user(request), f"実行:{action}", folder, msg[:300], _ip(request))
+    return _redirect(f"/p/{quote(folder)}", msg, level)
+
+
+def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "", stage: str = "") -> str:
+    if action == "form":
+        draft = None
+        if path:
+            draft = _safe_path(p, path)
+            if draft.suffix != ".md" or draft.parent.name != "drafts" or not draft.is_file():
+                raise ValueError("差し込む下書き（drafts/*.md）を選んでください")
+        res = forms.fill(p, forms.resolve(p, form), draft, final=final)
+        warn = f"。確認事項 {len(res.warnings)}件：" + "／".join(res.warnings[:3]) + ("…（「差し込みの記録」シート）" if len(res.warnings) > 3 else "") if res.warnings else ""
+        return f"{res.out.name} を作成しました（{len(res.records)}箇所に差し込み）{warn}"
+    if action == "extract":
+        res = pdftext.extract_dir(p / "input", p / "input" / "_text")
+        olds = [o.name for o in pdftext.old_formats(p / "input")]
+        old = f"。読めない古い形式：{'、'.join(olds)}（.docx・.xlsx か PDF で保存し直す）" if olds else ""
+        if not res:
+            return "発注者資料に PDF・Word（.docx）・Excel（.xlsx）がありません" + old
+        empty = [f"{d.stem}（p.{','.join(map(str, e))}）" for d, e in res if e and d.stem == d.stem.removesuffix("_docx").removesuffix("_xlsx")]
+        return f"{len(res)}件のファイル（PDF・Word・Excel）から文字を取り出しました" + (f"。文字が取れないページ：{'、'.join(empty)}（スキャン画像の可能性）" if empty else "") + old
+    if action == "quantity":
+        outs = quantity.run(p, draft=not final)
+        return (f"数量計算書を{len(outs) - 1}件と{quantity.SUMMARY_NAME}を作成しました" if outs
+                else "数量計算データ（quantities/*.yaml）がありません")
+    if action == "bridge":
+        res = bridge.run_all(p, final=final)
+        warn = sum(len(i.warnings) for _, i in res.results)
+        mwarn = sum(len(i.mlit.warnings) for _, i in res.results)
+        if len(res.results) == 1:
+            out, insp = res.results[0]
+            head = f"{out.name} と {insp.mlit.path.name}（国交省様式1〜3{'' if insp.mlit.final else '・下書き'}）"
+        else:
+            head = f"{len(res.results)}橋の点検調書と国交省様式1〜3{'' if final else '（下書き）'}"
+        made = f"橋梁一覧から点検データを {len(res.created)}件 作りました（bridge/）。" if res.created else ""
+        return (f"{made}{head}、{res.summary.name} を作成しました（確認事項 {warn}件、様式の確認 {mwarn}件"
+                + (f"、{'／'.join(res.notes)}" if res.notes else "") + "。"
+                "点検調書の「確認事項」「国交省様式への差し込み」シートを確認してください）")
+    if action == "env":
+        out, n, imp, has_rl = env.run(p)
+        return f"{out.name} を作成しました（{n}種、重要種 {imp}種）" + ("" if has_rl else "。重要種リストが未登録のため照合していません")
+    if action == "edelivery":
+        res = edelivery.run(p)
+        made = f"電子納品の準備のひな形（{edelivery.FILE.as_posix()}）を作りました。契約書を見て業務管理項目とファイルを書いてから、もう一度押してください。" if res.created else ""
+        return f"{made}{res.path.name} を作成しました（要修正 {len(res.errors)}件）"
+    if action == "delivery":
+        res = delivery.run(p)
+        made = f"成果品の構成のひな形（{delivery.FILE.as_posix()}）を業務台帳から作りました。ファイルを確かめてから、もう一度押してください。" if res.created else ""
+        if res.zip_path:
+            return f"{made}{res.zip_path.name} と {res.list_path.name} を作成しました"
+        return (f"{made}{res.list_path.name} を作成しました。指摘が {len(res.problems)}件あるため ZIP は作っていません"
+                f"（{'／'.join(res.problems[:3])}{' ほか' if len(res.problems) > 3 else ''}）")
+    if action == "review":
+        res = review_report.run(p, stage=stage or None, final=final)
+        c = res.counts
+        return (f"{res.path.name} を作成しました（{res.source.name} から。○{c['○']} ×{c['×']} －{c['－']} 未記入{c['未記入']}、"
+                f"対応が未記入の指摘 {len(res.open_items)}件）" + ("" if final else "（下書き表示つき）"))
+    if action == "schedule":
+        res = schedule.run(p, draft=not final)
+        made = f"工程データのひな形（{schedule.FILE.as_posix()}）を業務台帳から作りました。日付を入れてから、もう一度作ってください。" if res.created else ""
+        return (f"{made}{res.xlsx.name} と {res.md.name} を作成しました（確認事項 {len(res.notes)}件）。"
+                f"下書きに {schedule.TOKEN} と書くと、Wordにするときこの表が入ります")
+    if action in ("outline", "outline_plan"):
+        # path：選んだ参考報告書（「種類/参考業務」。空なら今回の業務に近いものを自動で選ぶ）
+        res = outline.run(p, ref=path.strip(), doc_kind="業務計画書" if action == "outline_plan" else "報告書")
+        if action == "outline_plan":
+            notes = "。確認事項：" + "／".join(res.notes[:4]) if res.notes else ""
+            return (f"参考の業務計画書 {res.ref} の章・節の見出しから、業務計画書の下書きのひな形を"
+                    f"{'作りました（drafts/業務計画書.md。見出しと [要確認] だけ）' if res.written else '作りませんでした'}{notes}")
+        notes = "。確認事項：" + "／".join(res.notes[:4]) if res.notes else ""
+        return (f"参考報告書 {res.ref} の章・節の見出しから、報告書の章立てと章の下書きのひな形を {len(res.written)}ファイル作りました"
+                f"（見出しと [要確認] だけ。本文は今回の業務台帳と資料から書く）{notes}")
+    if action == "report":
+        res = report.run(p, title=_safe_name(title.strip()) if title.strip() else None, final=final)
+        notes = f"。確認事項 {len(res.notes)}件：" + "／".join(res.notes[:3]) + ("…" if len(res.notes) > 3 else "") if res.notes else ""
+        return (f"{res.path.name} を作成しました（{len(res.chapters)}章、目次・ページ番号つき）"
+                + ("（下書き表示なし：技術者確認済み）" if final else "（下書き表示つき）") + notes)
+    if action == "changes":
+        res = changes.run(p, draft=not final)
+        added = f"一覧（drafts/{changes.LIST_NAME}）に業務台帳の業務内容 {res.added}件を追加しました。" if res.added else ""
+        return (f"{res.path.name} を作成しました（{len(res.lines)}項目、変更 {len(res.changed)}項目、確認事項 {len(res.notes)}件）"
+                + ("" if final else "（下書き表示つき）") + f"。{added}"
+                "変更数量・変更理由・根拠（打合せ簿）は一覧を開いて技術者が書いてから、もう一度作ってください")
+    if action == "extension":
+        res = extension.run(p, draft=not final)
+        made = f"元データ（{extension.FILE.as_posix()}）を業務台帳・工程データから作りました。" if res.created else ""
+        days = f"{res.days}日" if res.days is not None else "[要確認]"
+        return (f"{made}{res.path.name}{' と ' + res.plan.name if res.plan else ''} を作成しました（延長 {days}、"
+                f"確認事項 {len(res.notes)}件）" + ("" if final else "（下書き表示つき）")
+                + "。延長理由・影響日数・変更後の日付は元データを開いて技術者が書いてから、もう一度作ってください")
+    if action == "sitework":
+        res = sitework.run(p, draft=not final)
+        made = f"記録の表（{'、'.join('drafts/' + n for n in res.created)}）を作りました。" if res.created else ""
+        dues = [f"{c.name} {c.due.isoformat()}" for c in res.cards if c.due and not c.returned]
+        return (f"{made}{res.path.name} を作成しました（{len(res.works)}日、休日等・夜間 {len(res.off_hours)}日、"
+                f"確認事項 {len(res.notes)}件" + (f"、身分証明書の返却期限 {'／'.join(dues)}" if dues else "") + "）"
+                + ("" if final else "（下書き表示つき）") + "。記録は表を開いて技術者が書いてから、もう一度作ってください")
+    if action == "completion":
+        res = completion.run(p, draft=not final)
+        return (f"{res.path.name} を作成しました（{len(res.rows)}項目、要対応 {res.count(completion.ACTION)}件、"
+                f"技術者が確認 {res.count(completion.ENGINEER)}件）" + ("" if final else "（下書き表示つき）")
+                + "。検査を受けられるかどうかは主任技術者が判断してください")
+    if action == "repairs":
+        res = repairs.run(p, draft=not final)
+        made = f"記録の表（drafts/{repairs.LIST_NAME}）を作りました。" if res.created else ""
+        return (f"{made}{res.path.name} を作成しました（{len(res.repairs)}件、未完了・確認待ち {len(res.open)}件、"
+                f"確認事項 {len(res.notes)}件）" + ("" if final else "（下書き表示つき）")
+                + "。修補の指示と完了の記録は表を開いて技術者が書いてください")
+    if action == "subcontract":
+        res = subcontract.run(p, draft=not final)
+        made = f"記録の表（drafts/{subcontract.LIST_NAME}）を作りました。" if res.created else ""
+        return (f"{made}{res.path.name} を作成しました（{len(res.subs)}件、承諾・書面の契約の記録が足りないもの {len(res.open)}件、"
+                f"確認事項 {len(res.notes)}件）" + ("" if final else "（下書き表示つき）")
+                + "。区分（軽微／承諾）と承諾日・契約日は表を開いて技術者が書いてください")
+    if action == "liaison":
+        res = liaison.run(p, draft=not final)
+        made = f"記録の表（drafts/{liaison.LIST_NAME}）を作りました。" if res.created else ""
+        return (f"{made}{res.path.name} を作成しました（{len(res.talks)}件、報告・承諾の記録が足りないもの {len(res.open)}件、"
+                f"確認事項 {len(res.notes)}件）" + ("" if final else "（下書き表示つき）")
+                + "。協議・交渉の記録は表を開いて技術者が書いてください")
+    if action == "incidents":
+        res = incidents.run(p, draft=not final)
+        made = f"記録の表（drafts/{incidents.LIST_NAME}）を作りました。" if res.created else ""
+        return (f"{made}{res.path.name} を作成しました（{len(res.events)}件、記録が足りないもの・中止中 {len(res.open)}件、"
+                f"確認事項 {len(res.notes)}件。安全確認表のシートつき）" + ("" if final else "（下書き表示つき）")
+                + "。記録は表を開いて技術者が書いてください")
+    if action == "infosec":
+        res = infosec.run(p, draft=not final)
+        made = f"記録の表（{'、'.join('drafts/' + n for n in res.created)}）を作りました。" if res.created else ""
+        return (f"{made}{res.path.name} を作成しました（機器・媒体 {len(res.devices)}件、移送 {len(res.moves)}件、周知の対象 {len(res.staff)}人、"
+                f"確認事項 {len(res.notes)}件）" + ("" if final else "（下書き表示つき）") + "。記録は表を開いて技術者が書いてください")
+    if action == "privacy":
+        res = privacy.run(p, draft=not final)
+        made = f"記録の表（{'、'.join('drafts/' + n for n in res.created)}）を作りました。" if res.created else ""
+        return (f"{made}{res.path.name} を作成しました（資料 {len(res.records)}件、返却等・承諾の記録が足りないもの {len(res.open)}件、"
+                f"周知していない従事者 {len(res.untold)}人、確認事項 {len(res.notes)}件）" + ("" if final else "（下書き表示つき）")
+                + "。記録は表を開いて技術者が書いてください")
+    if action == "plancheck":
+        res = plancheck.run(p)
+        return (f"{res.path.name} を作成しました（対象 drafts/{res.plan.name}、見当たらない {res.count(plancheck.MISSING)}件、"
+                f"[要確認] {res.pending}件）。見出しと言葉の有無だけを見ています。内容は主任技術者が確かめてください")
+    if action == "submittals":
+        res = submittals.run(p, draft=not final)
+        added = f"管理簿（drafts/{submittals.LIST_NAME}）に書類 {res.added}件を追加しました。" if res.added else ""
+        left = sum(1 for x in res.items if not x.submitted)
+        return (f"{res.path.name} を作成しました（{len(res.items)}件、未提出 {left}件、確認事項 {len(res.notes)}件）"
+                + ("" if final else "（下書き表示つき）") + f"。{added}提出日は管理簿を開いて技術者が書いてください")
+    if action == "monthly":
+        res = monthly.run(p, month=stage or None, draft=not final)
+        added = f"一覧（drafts/{monthly.LIST_NAME}）に {res.month} の作業 {res.added}件を追加しました。" if res.added else ""
+        pct = lambda v: "[要確認]" if v is None else f"{v}%"
+        return (f"{res.path.name} を作成しました（予定 {pct(res.plan_total)}、実績 {pct(res.actual_total)}、確認事項 {len(res.notes)}件）"
+                + ("" if final else "（下書き表示つき）") + f"。{added}"
+                "実績進捗率・実施内容は一覧を開いて技術者が書いてから、もう一度作ってください")
+    if action == "conditions":
+        res = conditions.run(p, draft=not final)
+        made = f"一覧（drafts/{res.mode.list_name}）を作りました。" if res.created else ""
+        return (f"{res.path.name} を作成しました（{len(res.items)}件、承諾・協議の記録がない {len(res.open_items)}件、確認事項 {len(res.notes)}件）。"
+                f"{made}{res.mode.cond}は一覧を開いて書いてから、もう一度作ってください")
+    if action == "deliverables":
+        res = deliverables.run(p, draft=not final)
+        return (f"{res.path.name} を作成しました（設計種別 {len(res.matches)}件、成果品 {len(res.rows)}件、名前が見当たらない {len(res.missing)}件、"
+                f"確認事項 {len(res.notes)}件）。名前だけを見る目安です。縮尺・記載内容は照査で確かめてください")
+    if action == "roadwork":
+        res = roadwork.run(p, draft=not final)
+        got = f"受領の記録がない標準の貸与資料 {len(res.not_received)}件、" if res.mode.kind == roadwork.DESIGN else ""
+        return (f"{res.path.name} を作成しました（{res.mode.what} {len(res.kinds)}件、見当たらない項目 {len(res.missing)}件、条件つき {len(res.optional)}件、"
+                f"{got}確認事項 {len(res.notes)}件）。"
+                "言葉の有無だけを見る目安です。業務内容は特記仕様書によります")
+    if action == "eco":
+        res = ecodesign.run(p, draft=not final)
+        made = f"一覧（drafts/{ecodesign.LIST_NAME}）を作りました。" if res.created else ""
+        return (f"{res.path.name} を作成しました（{len(res.items)}件、未検討・協議待ち {len(res.open_items)}件、確認事項 {len(res.notes)}件）。"
+                f"{made}検討の内容・設計への反映・対象外の理由・協議日は一覧を開いて技術者が書いてから、もう一度作ってください")
+    if action == "results":
+        res = studyresults.run(p, draft=not final)
+        return (f"{res.path.name} を作成しました（報告書の章 {res.chapters}件、見当たらない {len(res.missing)}件）。"
+                "言葉とファイルの有無だけを見る目安です。内容は照査で確かめてください")
+    if action == "bridgestatus":
+        res = bridgestatus.run(p, draft=not final)
+        counts = "、".join(f"{s} {res.count(s)}橋" for s in bridgestatus.ORDER if res.count(s))
+        return (f"{res.path.name} を作成しました（全{len(res.rows)}橋：{counts}。点検予定日を過ぎた橋 {len(res.late)}橋、"
+                f"確認事項 {len(res.notes)}件）。点検予定日は橋梁一覧（bridge/橋梁一覧.csv）の「点検予定日」に書く")
+    if action == "thirdparty":
+        res = thirdparty.run(p, draft=not final)
+        made = f"記録の表（drafts/{thirdparty.LIST_NAME}）を作りました。" if res.created else ""
+        unrep = sum(1 for x in res.records if not x.done and not x.reported)
+        return (f"{res.path.name} を作成しました（{len(res.records)}件、措置なし・未報告 {unrep}件、報告の要否を確かめる橋 "
+                f"{len(res.watch)}橋、確認事項 {len(res.notes)}件）。{made}第三者被害のおそれのある箇所は記録の表を開いて書いてから、もう一度作ってください")
+    if action == "inquiries":
+        res = inquiries.run(p, draft=not final)
+        made = f"記録の表（drafts/{inquiries.LIST_NAME}）を作りました。" if res.created else ""
+        asked = sum(1 for x in res.open_items if x.kind == inquiries.ASKED)
+        return (f"{res.path.name} を作成しました（{len(res.items)}件、発注者からの問合せで未回答 {asked}件、受注者からの質問で回答待ち "
+                f"{sum(1 for x in res.open_items if x.kind == inquiries.ASK)}件、設計図書の疑義で指示待ち "
+                f"{sum(1 for x in res.open_items if x.kind == inquiries.DOUBT)}件、確認事項 {len(res.notes)}件）。{made}"
+                "質問・問合せ・設計図書の点検（疑義）は記録の表を開いて書いてから、もう一度作ってください")
+    if action == "sensitive":
+        res = sensitive.run(p, draft=not final)
+        return (f"{res.path.name} を作成しました（重要種 {len(res.species)}種、文書 {len(res.files)}件のうち公開版 {len(res.public_files)}件、"
+                f"公開版で要修正 {len(res.public_hits)}箇所、参考 {len(res.hits) - len(res.public_hits)}箇所、確認事項 {len(res.notes)}件）。"
+                "この一覧は重要種の確認位置を含むため社外に出さない。公開版はファイル名に「公開」を入れる")
+    if action == "envplan":
+        res = envplan.run(p, draft=not final)
+        made = f"調査計画のひな形（drafts/{envplan.LIST_NAME}）を作りました。" if res.created else ""
+        done = sum(1 for x in res.plans if x.state == envplan.DONE)
+        return (f"{res.path.name} を作成しました（計画 {len(res.plans)}件、実施済み {done}件、予定期間を過ぎた（記録なし） "
+                f"{len(res.late)}件、確認事項 {len(res.notes)}件）。{made}予定期間・地点・手法は調査計画を開いて書いてから、もう一度作ってください")
+    if action == "planchange":
+        res = planchange.run(p, draft=not final)
+        return (f"{res.path.name} を作成しました（{res.base['区分']}（{res.base['日付']}）から変わった項目 {len(res.diffs)}、"
+                f"確認事項 {len(res.notes)}件）。変更業務計画書を提出したとき・不要と判断したときは "
+                f"drafts/{planchange.LIST_NAME} に書いてから、もう一度押してください")
+    if action == "tables":
+        res = tables.run(p)
+        if not res.uses:
+            return f"{res.path.name} を作成しました。下書きに表の差し込みの印はありません（使える印の一覧を書きました）"
+        bad = f"置き換わらない印 {len(res.unknown)}種類（{'、'.join(list(res.unknown)[:3])}）。" if res.unknown else ""
+        return (f"{res.path.name} を作成しました（印 {len(res.uses)}種類、表から出る [要確認] {res.pending}件）。{bad}"
+                "表の値を直すときは、もとの記録（業務台帳・工程データ・設計条件の一覧など）を直してください")
+    if action == "basis":
+        res = basis.run(p, draft=not final)
+        added = f"一覧（drafts/{basis.LIST_NAME}）に業務台帳の適用基準 {res.added}件を追加しました。" if res.added else ""
+        return (f"{res.path.name} を作成しました（{len(res.items)}件、承諾の記録なし {len(res.open_items)}件、"
+                f"確認事項 {len(res.notes)}件）。{added}承諾の申請日・承諾日・承諾の記録は一覧を開いて書いてから、もう一度作ってください")
+    if action == "loans":
+        res = loans.run(p, draft=not final)
+        added = f"管理簿（drafts/{loans.LIST_NAME}）に業務台帳の貸与資料 {res.added}件を追加しました。" if res.added else ""
+        return (f"{res.path.name} を作成しました（{len(res.loans)}件、返却・消去の記録なし {len(res.open_loans)}件、"
+                f"確認事項 {len(res.notes)}件）。{added}受領・返却の記録は管理簿を開いて書いてから、もう一度作ってください")
+    if action == "meetings":
+        res = meeting_items.run(p, draft=not final)
+        added = f"一覧（drafts/{meeting_items.LIST_NAME}）に{res.added}件を追加しました。" if res.added else ""
+        return (f"{res.path.name} を作成しました（{len(res.items)}件、未処理 {len(res.open_items)}件、確認事項 {len(res.notes)}件）。{added}"
+                "対応状況・対応内容は一覧を開いて技術者が書いてから、もう一度作ってください")
+    if action == "photos":
+        res = photobook.run(p, draft=not final)
+        added = f"写真一覧（photos/{photobook.LIST_NAME}）に{len(res.added)}枚を追加しました。" if res.added else ""
+        return (f"{res.path.name} を作成しました（{res.photos}枚、確認事項 {len(res.notes)}件）。{added}"
+                "説明・撮影場所は写真一覧を開いて直してから、もう一度作ってください")
+    if action == "check":
+        out, issues, findings = check.run(p)
+        return (f"{out.name} と 照査チェックリスト.xlsx を作成しました（台帳 {len(issues)}件、書類 {len(findings)}件）。"
+                "チェックリストの照査結果の欄は照査技術者が記入します")
+    if action == "docx":
+        src = _safe_path(p, path)
+        if src.suffix != ".md" or not src.is_file():
+            raise ValueError("Wordにする下書き（drafts/*.md）を選んでください")
+        name = _safe_name(title.strip() or src.stem)
+        led = ledger.load(p)
+        from .. import wordstyle
+        style = wordstyle.find(p, wordstyle.kind_of(name))
+        raw = src.read_text(encoding="utf-8")
+        body = review_plan.render(raw, p, led)
+        if final:
+            review_plan.final_guard(body, raw)
+        out = markdown_to_docx(body, p / "output" / f"{name}.docx",
+                               ledger=led, title=name, draft=not final, style=style)
+        return (f"{out.name} を作成しました" + ("（下書き表示なし：技術者確認済み）" if final else "（下書き表示つき）")
+                + (f"。書式の見本（{wordstyle.DIR}/{style.name}）の書式で作りました" if style else ""))
+    raise ValueError(f"不明な操作です: {action}")
+
+
+# ---- 光AI用の指示文 ----
+
+def _attachments(p: Path) -> list[str]:
+    """指示文に添付できる資料（文字データ）。"""
+    out = []
+    for pattern in ("drafts/*.md", "drafts/*.txt", "bridge/*.yaml", "bridge/*.yml", "env/*.csv",
+                    "input/_text/*.txt", "output/*.md"):
+        out += [f.relative_to(p).as_posix() for f in sorted(p.glob(pattern)) if f.is_file()]
+    return out
+
+
+@app.get("/p/{folder}/hikari", response_class=HTMLResponse)
+def hikari_page(request: Request, folder: str, doc: str = "plan", attach: str = "", mask: str = "",
+                ask: str = "", tpl: str = ""):
+    p = _project(request, folder)
+    led = ledger.load(p)
+    tpls = hikari.templates(p)
+    if doc == "fill" and not tpl and tpls:
+        tpl = tpls[0]
+    tpl_text = ""
+    if tpl and doc == "fill":
+        if tpl not in tpls:
+            raise NotAllowed("選べないひな形です（kenkon outline で作った drafts/ のひな形を選んでください）")
+        tpl_text = _safe_path(p, tpl).read_text(encoding="utf-8-sig", errors="replace")
+    attach_text, auto_name = "", ""
+    if attach:
+        if attach not in _attachments(p):
+            raise NotAllowed("添付できない資料です")
+        attach_text = _safe_path(p, attach).read_text(encoding="utf-8-sig", errors="replace")
+    elif tpl_text:
+        # 資料を選ばなければ、ひな形の「今回の資料の手がかり」のページ（特記仕様書 p.1 など）を入れる
+        auto_name, attach_text = hikari.hint_pages(p, tpl_text)
+    masked = mask != "0"
+    try:
+        prompt, notes = hikari.build_prompt(led.data, doc, masked=masked, request=ask,
+                                            attach_name=Path(attach).name if attach else auto_name, attach_text=attach_text,
+                                            template_name=tpl if tpl_text else "", template_text=tpl_text,
+                                            tables_text=hikari.table_previews(p, tpl_text) if tpl_text else "")
+    except ValueError as e:
+        raise NotAllowed(str(e))
+    title = hikari.DOCS[doc]["title"]
+    store.audit(_user(request), "光AI指示文の作成", folder,
+                f"{title}／添付: {attach or 'なし'}" + (f"／ひな形: {tpl}" if tpl_text else "")
+                + f"／伏せ字: {'あり' if masked else 'なし'}", _ip(request))
+    return templates.TemplateResponse(request, "hikari.html", _ctx(
+        request, folder=folder, led=led.data, doc=doc, title=title, prompt=prompt, notes=notes, masked=masked,
+        attach=attach, ask=ask, docs=hikari.docs_for(led.data.get("業務区分", "")), attachments=_attachments(p),
+        templates=tpls, tpl=tpl if doc == "fill" else "",
+        save_name=Path(tpl).name if doc == "fill" and tpl_text else
+        (hikari.DOCS[doc].get("save_name") or title.split("（")[0] + ".md")))
+
+
+@app.post("/p/{folder}/hikari/save")
+def hikari_save(request: Request, folder: str, csrf: str = Form(""), name: str = Form(...), text: str = Form(...),
+                overwrite: str = Form("")):
+    _check_csrf(request, csrf)
+    p = _project(request, folder)
+    name = _safe_name(name.strip())
+    if name == "照査項目_追加.yaml":
+        pass  # 業務固有の照査項目（照査チェックリストに追加される）
+    elif not name.lower().endswith(".md"):
+        name += ".md"
+    target = _editable(p, f"drafts/{name}")
+    if target.exists() and overwrite != "1":
+        return _redirect(f"/p/{quote(folder)}", f"drafts/{name} はすでにあります。別の名前にするか「上書きする」にチェックしてください", "err")
+    led = ledger.load(p)
+    body = hikari.fill_tokens(hikari.strip_fence(text), led)
+    lost = hikari.lost_tokens(target.read_text(encoding="utf-8"), body) if target.exists() else []
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(body, encoding="utf-8")
+    store.audit(_user(request), "光AIの回答を保存", folder, f"drafts/{name}", _ip(request))
+    msg = ("保存しました。「整合チェック・照査チェックリストを作る」を押すと、照査チェックリストに業務固有の項目として入ります"
+           if name.endswith(".yaml") else "保存しました（伏せ字は台帳の値に戻しています）。内容を確認し、Wordにしてください")
+    if lost:
+        msg += (f"。前の下書きにあった表の差し込みの印 {'、'.join(lost)} が回答にありません"
+                "（光AIが消した可能性があります。表が要る節に印を書き戻してください）")
+    return _redirect(f"/p/{quote(folder)}/edit?path={quote('drafts/' + name)}", msg, "err" if lost else "ok")
+
+
+@app.get("/standards", response_class=HTMLResponse)
+def standards_page(request: Request):
+    if not _user(request):
+        return _redirect("/login")
+    files = [(rel, label) for rel, label in hikari.STANDARD_FILES if (hikari.ROOT / rel).exists()]
+    return templates.TemplateResponse(request, "standards.html", _ctx(request, files=files))
+
+
+@app.get("/standards/articles", response_class=HTMLResponse)
+def articles_page(request: Request, kind: str = ""):
+    if not _user(request):
+        return _redirect("/login")
+    kind = kind if kind in ledger.BUSINESS_TYPES else ""
+    items = articles.for_kind(articles.load(), kind or None)
+    return templates.TemplateResponse(request, "articles.html", _ctx(request, items=items, kind=kind, kinds=ledger.BUSINESS_TYPES,
+                                                                       spec=articles.SPEC))
+
+
+@app.get("/standards/articles.xlsx")
+def articles_excel(request: Request, kind: str = ""):
+    if not _user(request):
+        return _redirect("/login")
+    kind = kind if kind in ledger.BUSINESS_TYPES else ""
+    buf = io.BytesIO()
+    articles.write_excel(articles.for_kind(articles.load(), kind or None), buf, kind or None)
+    return Response(buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(articles.OUT_NAME)}"})
+
+
+@app.get("/standards/kinds", response_class=HTMLResponse)
+def kinds_page(request: Request, kind: str = ""):
+    if not _user(request):
+        return _redirect("/login")
+    kind = kind if kind in kinds.KINDS else ""
+    items = kinds.load(kind or None)
+    return templates.TemplateResponse(request, "kinds.html", _ctx(request, items=items, kind=kind, kinds=kinds.KINDS))
+
+
+@app.get("/standards/kinds.xlsx")
+def kinds_excel(request: Request, kind: str = ""):
+    if not _user(request):
+        return _redirect("/login")
+    kind = kind if kind in kinds.KINDS else ""
+    buf = io.BytesIO()
+    kinds.write_excel(kinds.load(kind or None), buf, kind or None)
+    return Response(buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(kinds.OUT_NAME)}"})
+
+
+@app.get("/parts", response_class=HTMLResponse)
+def parts_page(request: Request):
+    if not _user(request):
+        return _redirect("/login")
+    return templates.TemplateResponse(request, "parts.html", _ctx(request, parts=list(quantity_parts.PARTS.values())))
+
+
+@app.get("/standards/file")
+def standards_file(request: Request, path: str):
+    if not _user(request):
+        return _redirect("/login")
+    allowed = dict(hikari.STANDARD_FILES)
+    if path not in allowed:
+        raise NotAllowed("このファイルは配布していません")
+    return FileResponse(hikari.ROOT / path, filename=Path(path).name)
+
+
+# ---- 参考報告書（過去の業務の報告書 PDF・Word・Excel。業務の種類ごとに 1〜2 業務） ----
+
+def _ref_dir(kind: str, name: str) -> Path:
+    if kind not in references.KINDS:
+        raise NotAllowed("業務の種類が正しくありません")
+    if "/" in name or "\\" in name:
+        raise NotAllowed(f"名前に / や \\ は使えません: {name}")
+    name = _safe_name(name)
+    if name.startswith("_"):
+        raise NotAllowed(f"名前が使えません: {name}")
+    return references.root(store.projects_dir()) / kind / name
+
+
+@app.get("/references", response_class=HTMLResponse)
+def references_page(request: Request):
+    if not _user(request):
+        return _redirect("/login")
+    references.ensure_root(store.projects_dir())
+    with _REF_LOCK:
+        job = dict(_REF_JOB)
+    return templates.TemplateResponse(request, "references.html", _ctx(
+        request, refs=references.summary(store.projects_dir()), kinds=references.KINDS, job=job))
+
+
+@app.post("/references/new")
+def references_new(request: Request, csrf: str = Form(""), kind: str = Form(...), name: str = Form(...)):
+    _check_csrf(request, csrf)
+    me = _admin(request)
+    d = _ref_dir(kind, name.strip())
+    if d.exists():
+        return _redirect("/references", f"{kind}／{d.name} はもうあります", "err")
+    d.mkdir(parents=True)
+    store.audit(me, "参考報告書の追加", detail=f"{kind}/{d.name}", ip=_ip(request))
+    return _redirect("/references", f"{kind}／{d.name} を作りました。報告書・業務計画書（PDF・Word・Excel）をアップロードしてください")
+
+
+@app.post("/references/upload")
+async def references_upload(request: Request, csrf: str = Form(""), kind: str = Form(...), name: str = Form(...),
+                            files: list[UploadFile] = File(...)):
+    _check_csrf(request, csrf)
+    me = _admin(request)
+    d = _ref_dir(kind, name)
+    if not d.is_dir():
+        raise NotAllowed("参考報告書が見つかりません")
+    saved = []
+    for up in files:
+        if not up.filename:
+            continue
+        fname = _safe_name(up.filename)
+        if not fname.lower().endswith(pdftext.SUFFIXES):
+            raise NotAllowed(f"{fname}: PDF・Word（.docx）・Excel（.xlsx）だけをアップロードできます（.doc・.xls は保存し直す）")
+        dest = d / fname
+        tmp = d / f".upload-{secrets.token_hex(6)}"
+        size = 0
+        try:
+            with tmp.open("wb") as f:
+                while chunk := await up.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > MAX_REF_UPLOAD:
+                        raise NotAllowed(f"{fname}: 1ファイル{MAX_REF_UPLOAD // 1024 // 1024}MBまでです。"
+                                         "「報告書_1.pdf」「報告書_2.pdf」…と分けて入れると、読み込むときに順につなぎます")
+                    f.write(chunk)
+            os.replace(tmp, dest)
+        finally:
+            tmp.unlink(missing_ok=True)
+        saved.append(fname)
+    store.audit(me, "参考報告書のアップロード", detail=f"{kind}/{d.name}: {', '.join(saved)}", ip=_ip(request))
+    return _redirect("/references", f"{len(saved)}件をアップロードしました。「読み込む」を押してください")
+
+
+@app.post("/references/delete")
+def references_delete(request: Request, csrf: str = Form(""), kind: str = Form(...), name: str = Form(...),
+                      file: str = Form("")):
+    _check_csrf(request, csrf)
+    me = _admin(request)
+    d = _ref_dir(kind, name)
+    if not d.is_dir():
+        raise NotAllowed("参考報告書が見つかりません")
+    if file:
+        target = d / _safe_name(file)
+        if not target.is_file() or not target.name.lower().endswith(pdftext.SUFFIXES):
+            raise NotAllowed("ファイルが見つかりません")
+        target.unlink()
+        done = f"{kind}／{d.name} の {target.name} を削除しました"
+    else:
+        shutil.rmtree(d)
+        done = f"参考報告書 {kind}／{d.name} を削除しました"
+    store.audit(me, "参考報告書の削除", detail=f"{kind}/{d.name}" + (f": {file}" if file else ""), ip=_ip(request))
+    return _redirect("/references", done)
+
+
+# 参考報告書の読み込み（数百ページの PDF は数分かかるので裏で動かし、画面には進み具合と結果を出す）
+_REF_JOB: dict = {"running": False}
+_REF_LOCK = threading.Lock()
+
+
+def _ref_job(me: str, ip: str, force: bool) -> None:
+    from datetime import datetime
+    try:
+        res = references.prepare(store.projects_dir(), force=force)
+        made = [f"{r.kind}／{r.name}" for r in res.refs if r.words_created]
+        msg = f"参考報告書 {len(res.refs)}業務を読み込みました（確認事項 {len(res.notes)}件）" + (
+            f"。写さない言葉の候補を作りました（{'、'.join(made)}）。見直してください" if made else "")
+        level, notes = ("warn" if res.notes else "ok"), res.notes
+        store.audit(me, "参考報告書の読み込み", detail=f"{len(res.refs)}業務", ip=ip)
+    except Exception as e:  # noqa: BLE001
+        msg, level, notes = f"読み込みでエラーが起きました：{type(e).__name__}: {e}", "err", []
+    with _REF_LOCK:
+        _REF_JOB.update(running=False, done=datetime.now().strftime("%m/%d %H:%M"), msg=msg, level=level, notes=notes)
+
+
+@app.post("/references/run")
+def references_run(request: Request, csrf: str = Form(""), force: str = Form("")):
+    from datetime import datetime
+    _check_csrf(request, csrf)
+    me = _admin(request)
+    with _REF_LOCK:
+        if _REF_JOB.get("running"):
+            return _redirect("/references", f"読み込み中です（{_REF_JOB.get('started')} に開始）。終わるまでお待ちください", "warn")
+        _REF_JOB.clear()
+        _REF_JOB.update(running=True, started=datetime.now().strftime("%m/%d %H:%M"))
+    threading.Thread(target=_ref_job, args=(me, _ip(request), bool(force)), daemon=True).start()
+    return _redirect("/references", "読み込みを始めました。数百ページの報告書は数分かかります。このページは終わると結果を表示します", "ok")
+
+
+@app.get("/references/words", response_class=HTMLResponse)
+def references_words(request: Request, kind: str, name: str):
+    _admin(request)
+    d = _ref_dir(kind, name)
+    path = d / references.WORDS_NAME
+    if not d.is_dir():
+        raise NotAllowed("参考報告書が見つかりません")
+    text = path.read_text(encoding="utf-8-sig") if path.exists() else ""
+    return templates.TemplateResponse(request, "reference_words.html", _ctx(request, kind=kind, name=d.name, text=text))
+
+
+@app.post("/references/words")
+def references_words_save(request: Request, csrf: str = Form(""), kind: str = Form(...), name: str = Form(...),
+                          text: str = Form("")):
+    _check_csrf(request, csrf)
+    me = _admin(request)
+    d = _ref_dir(kind, name)
+    if not d.is_dir():
+        raise NotAllowed("参考報告書が見つかりません")
+    (d / references.WORDS_NAME).write_text(text.replace("\r\n", "\n").strip("\n") + "\n", encoding="utf-8-sig")
+    store.audit(me, "写さない言葉の編集", detail=f"{kind}/{d.name}", ip=_ip(request))
+    return _redirect("/references", f"{kind}／{d.name} の写さない言葉を保存しました")
+
+
+# ---- 管理者 ----
+
+def _admin(request: Request) -> str:
+    username = _user(request)
+    if not username:
+        raise NotAllowed("ログインしてください")
+    if not store.load_users().get(username, {}).get("管理者"):
+        raise NotAllowed("管理者のみの操作です")
+    return username
+
+
+@app.post("/p/{folder}/members")
+def set_members(request: Request, folder: str, csrf: str = Form(""), members: list[str] = Form([])):
+    _check_csrf(request, csrf)
+    admin = _admin(request)
+    p = _project(request, folder)
+    try:
+        store.set_members(p, members)
+    except ValueError as e:
+        return _redirect(f"/p/{quote(folder)}", str(e), "err")
+    store.audit(admin, "担当者の変更", folder, ", ".join(members), _ip(request))
+    return _redirect(f"/p/{quote(folder)}", "担当者を変更しました")
+
+
+@app.get("/admin/users", response_class=HTMLResponse)
+def users_page(request: Request):
+    _admin(request)
+    users = store.load_users()
+    return templates.TemplateResponse(request, "users.html", _ctx(request, users=users))
+
+
+@app.post("/admin/users")
+def users_add(request: Request, csrf: str = Form(""), username: str = Form(...), display: str = Form(""),
+              password: str = Form(...), admin: str = Form("")):
+    _check_csrf(request, csrf)
+    me = _admin(request)
+    try:
+        store.add_user(username.strip(), display.strip(), password, admin == "1")
+    except ValueError as e:
+        return _redirect("/admin/users", str(e), "err")
+    store.audit(me, "利用者の追加", detail=username, ip=_ip(request))
+    return _redirect("/admin/users", f"{username} を追加しました")
+
+
+@app.post("/admin/users/{username}")
+def users_update(request: Request, username: str, csrf: str = Form(""), password: str = Form(""), active: str = Form("")):
+    _check_csrf(request, csrf)
+    me = _admin(request)
+    try:
+        if password:
+            store.set_password(username, password)
+            store.audit(me, "パスワード再設定", detail=username, ip=_ip(request))
+        if active in ("0", "1"):
+            if username == me and active == "0":
+                raise ValueError("自分自身は無効にできません")
+            store.set_active(username, active == "1")
+            store.audit(me, "利用者の有効・無効", detail=f"{username}: {active}", ip=_ip(request))
+    except ValueError as e:
+        return _redirect("/admin/users", str(e), "err")
+    return _redirect("/admin/users", "変更しました")
+
+
+@app.get("/admin/audit", response_class=HTMLResponse)
+def audit_page(request: Request):
+    _admin(request)
+    return templates.TemplateResponse(request, "audit.html", _ctx(request, rows=store.read_audit(1000)))
+
+
+@app.get("/healthz")
+def healthz():
+    return Response("ok", media_type="text/plain")

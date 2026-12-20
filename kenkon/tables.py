@@ -1,0 +1,143 @@
+"""表の差し込みの確認（python -m kenkon tables、画面の「表の差し込みを確かめる」）。
+
+下書き（drafts/*.md）に書いた 〔業務工程表〕〔設計条件〕〔橋梁点検結果一覧〕 などの印が、Word にするとき
+どんな表になるかを、Word を作る前に output/表の差し込みの確認.md に並べる。
+- 印ごとに、使っている下書き、もとの記録、表から出る [要確認] の件数と、できる表の見本を書く。
+- 使える印の一覧（業務区分に合うもの）もつける。
+表の中身は記録から写すだけ。値を直すときは、もとの記録（業務台帳・工程データ・設計条件の一覧など）を直す。
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+OUT_NAME = "表の差し込みの確認.md"
+
+# 印, 表の中身, もとの記録, 業務区分（空はすべて）
+CATALOG = (
+    ("〔業務概要〕", "業務概要（業務名・業務番号・業務箇所・履行期間・業務内容・発注者・受注者）", "業務台帳と会社情報", ()),
+    ("〔業務項目〕", "業務項目（項目・数量・単位・備考）", "業務台帳の業務内容", ()),
+    ("〔貸与資料〕", "貸与資料（資料名・形態・受領日）", "貸与資料管理簿（なければ業務台帳の貸与資料）", ()),
+    ("〔業務内容の条〕", "設計種別・調査種別ごとの条と業務内容の項目（共通仕様書の各条の第2項）", "業務台帳の業務内容と共通仕様書の写し", ("設計", "環境調査")),
+    ("〔業務工程表〕", "業務工程表（月単位）", "工程データ schedule/工程表.yaml", ()),
+    ("〔業務組織計画〕", "業務組織計画（役割・氏名・資格）", "業務台帳の体制と技術者名簿", ()),
+    ("〔打合せ計画〕", "打合せ計画（回・時期・予定日）", "工程データの打合せ（なければ業務台帳の打合せ）", ()),
+    ("〔照査計画〕", "照査計画（段階・時期・照査項目）", "照査チェックリストと工程データ", ()),
+    ("〔使用する主な機器〕", "使用する主な機器（パソコン・記録媒体と計算プログラム）", "行政情報の流出防止対策の機器の一覧と設計条件・調査条件の一覧の計算プログラム", ()),
+    ("〔連絡体制〕", "連絡体制（発注者・監督職員・主任技術者・照査技術者と電話）", "業務台帳と会社情報", ()),
+    ("〔協議事項〕", "打合せの協議・指示事項と対応（対応状況は技術者が書いたもの）", "協議・指示事項の処理一覧 drafts/協議事項一覧.csv", ()),
+    ("〔関係機関協議〕", "関係官公庁・地元関係者との協議（日付・相手・内容・監督職員への報告）", "関係者との協議の記録 drafts/関係者との協議.csv", ()),
+    ("〔成果品〕", "成果品の内容・部数", "成果品の構成 delivery/成果品.yaml（なければ業務台帳の成果品）", ()),
+    ("〔使用する技術基準〕", "使用する主な図書及び基準", "使用する技術基準の一覧（なければ業務台帳の適用基準）", ()),
+    ("〔数量集計表〕", "数量集計表（工種・種別・規格・単位・区間ごとの数量・合計。プログラムで計算）", "数量計算データ quantities/*.yaml", ("設計",)),
+    ("〔設計条件〕", "設計条件（項目・設定値・根拠・承諾）。〔設計条件：樋管〕のように言葉で絞れる", "設計条件の一覧 drafts/設計条件.csv", ("設計",)),
+    ("〔調査条件〕", "調査条件（項目・設定値・根拠・承諾・確認）", "調査条件の一覧 drafts/調査条件.csv", ("橋梁点検", "環境調査")),
+    ("〔橋梁点検結果一覧〕", "橋ごとの点検結果（健全性の診断の区分は確定したものだけ）", "点検データ bridge/*.yaml", ("橋梁点検",)),
+    ("〔橋梁諸元〕", "橋梁諸元", "点検データ bridge/*.yaml", ("橋梁点検",)),
+    ("〔点検・調査履歴〕", "点検・調査履歴", "点検データの前回点検・履歴", ("橋梁点検",)),
+    ("〔補修・補強履歴〕", "補修・補強履歴", "点検データの履歴", ("橋梁点検",)),
+    ("〔損傷一覧〕", "損傷の一覧（状態の記録 様式2）", "点検データ bridge/*.yaml", ("橋梁点検",)),
+    ("〔調査計画〕", "調査計画（分類群・調査時期・期間・地点・手法・調査努力量・実施日）", "調査計画の一覧 drafts/調査計画.csv", ("環境調査",)),
+    ("〔確認種一覧〕", "確認種の一覧（分類群・和名・学名・確認時期・重要種。地点は出さない）", "確認記録 env/observations.csv", ("環境調査",)),
+    ("〔確認種数〕", "分類群・時期ごとの確認種数", "確認記録 env/observations.csv", ("環境調査",)),
+    ("〔重要種一覧〕", "重要種の一覧（選定基準の区分。確認位置は出さない）", "確認記録と重要種リスト", ("環境調査",)),
+    ("〔第三者被害の記録〕", "第三者被害のおそれと応急措置", "第三者被害の記録 drafts/第三者被害の記録.csv", ("橋梁点検",)),
+)
+_FOUND = re.compile(r"〔(?:" + "|".join(re.escape(t[1:-1]) for t, *_ in CATALOG) + r")(?:[：:][^〕]+)?〕")
+
+
+@dataclass
+class Use:
+    token: str
+    files: list[str] = field(default_factory=list)
+    pending: int = 0
+    table: str = ""
+    what: str = ""
+    source: str = ""
+
+
+@dataclass
+class Result:
+    path: Path
+    uses: list[Use]
+    available: list[tuple[str, str, str]]
+    unknown: dict[str, list[str]] = field(default_factory=dict)
+
+    @property
+    def pending(self) -> int:
+        return sum(u.pending for u in self.uses)
+
+
+def _meta(token: str) -> tuple[str, str]:
+    base = re.sub(r"[：:][^〕]+〕$", "〕", token)
+    return next(((w, s) for t, w, s, _ in CATALOG if t == base), ("", ""))
+
+
+def find(project: Path) -> dict[str, list[str]]:
+    """下書きにある表の差し込みの印 → 使っている下書き（drafts/ からのパス）。"""
+    d = Path(project) / "drafts"
+    out: dict[str, list[str]] = {}
+    for f in sorted(d.rglob("*.md")) if d.is_dir() else []:
+        if f.name.startswith((".", "~$")) or "_前のひな形" in f.parts:
+            continue
+        try:
+            text = f.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for token in dict.fromkeys(_FOUND.findall(text)):
+            out.setdefault(token, []).append(f.relative_to(project).as_posix())
+    return out
+
+
+def run(project_dir: str | Path) -> Result:
+    from . import ledger, review_plan
+    project = Path(project_dir)
+    led = ledger.load(project)
+    kind = str(led.get("業務区分") or "")
+    uses = []
+    for token, files in find(project).items():
+        what, src = _meta(token)
+        try:
+            table = review_plan.expand_all(token, project).strip()
+        except Exception as e:  # 記録の誤りはそのまま示す（各コマンドで直す）
+            table = f"[要確認：表を作れません（{e}）]"
+        uses.append(Use(token, files, review_plan.pending(table), table, what, src))
+    order = {t: i for i, (t, *_) in enumerate(CATALOG)}
+    uses.sort(key=lambda u: (order.get(re.sub(r"[：:][^〕]+〕$", "〕", u.token), 99), u.token))
+    used = {re.sub(r"[：:][^〕]+〕$", "〕", u.token) for u in uses}
+    available = [(t, w, s) for t, w, s, kinds in CATALOG if t not in used and (not kinds or kind in kinds)]
+    lines = ["# 表の差し込みの確認", "",
+             "【下書き】下書きの印が Word にするとき置き換わる表の見本。表の中身はもとの記録から写すだけなので、"
+             "値を直すときはもとの記録を直す。この確認は成果品に入れない。", ""]
+    if not uses:
+        lines += ["下書き（drafts/*.md）に表の差し込みの印はありません。", ""]
+    for u in uses:
+        lines += [f"## {u.token}　{u.what}", "",
+                  f"- 使っている下書き：{'、'.join(u.files)}",
+                  f"- もとの記録：{u.source}",
+                  f"- 表から出る [要確認]：{u.pending}件" + ("（もとの記録を書くと消える）" if u.pending else ""), "",
+                  u.table, ""]
+    if available:
+        lines += ["## 使える印（まだ使っていないもの）", "", "| 印 | 表 | もとの記録 |", "|---|---|---|"]
+        lines += [f"| {t} | {w} | {s} |" for t, w, s in available]
+        lines.append("")
+    unknown: dict[str, list[str]] = {}
+    for f in sorted((project / "drafts").rglob("*.md")) if (project / "drafts").is_dir() else []:
+        if f.name.startswith((".", "~$")) or "_前のひな形" in f.parts:
+            continue
+        try:
+            left = review_plan.leftover(review_plan.render(f.read_text(encoding="utf-8"), project, led))
+        except Exception:
+            continue
+        for t in left:
+            unknown.setdefault(t, []).append(f.relative_to(project).as_posix())
+    if unknown:
+        lines += ["## 置き換わらない印", "", "Word にしてもそのまま残る 〔…〕。印の名前の書き違いか、業務台帳にない値（〔業務名〕など）。", ""]
+        lines += [f"- {t}（{'、'.join(fs)}）" for t, fs in unknown.items()]
+        lines.append("")
+    out = project / "output" / OUT_NAME
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("\n".join(lines), encoding="utf-8")
+    return Result(out, uses, available, unknown)

@@ -1,0 +1,181 @@
+"""照査計画（業務計画書の 〔照査計画〕 を表に置き換える）。
+
+栃木県 業務委託共通仕様書 第1108条：照査技術者の配置の定めがある場合、照査技術者は照査計画を作成し
+業務計画書に記載する。業務の節目ごとに成果を確認し、照査報告書をとりまとめる。
+
+- 段階と照査項目は、照査チェックリスト（standards/company/checklist.yaml と drafts/照査項目_追加.yaml）から取る。
+- 照査の時期は、工程データ（schedule/工程表.yaml）の「照査」に書いた日を使う。なければ [要確認]。
+- 照査の時期・方法を決めるのは照査技術者である。ここでは表に整理するだけ。
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import date
+from pathlib import Path
+
+TOKEN = "〔照査計画〕"
+
+
+def version_label(version: str) -> str:
+    """照査チェックリストの版（「2026年12月 社内整理（第2版：…）」）を書類向けの和暦の短い表記にする。"""
+    from .docx_writer import wareki_month
+    m = re.match(r"\s*(\d{4})年(\d{1,2})月\s*([^（(]*)(?:[（(]([^：:）)]*))?", version or "")
+    if not m:
+        return version
+    label = f"{wareki_month(date(int(m.group(1)), int(m.group(2)), 1))} {m.group(3).strip()}".strip()
+    return f"{label} {m.group(4).strip()}".strip() if m.group(4) else label
+
+
+def markdown(project: Path, led) -> str:
+    from . import checklist, schedule
+    from .forms import wareki
+    project = Path(project)
+    team = led.get("体制") or {}
+    name = str(team.get("照査技術者") or "").strip()
+    if not name:
+        return "[要確認：照査技術者の配置（特記仕様書）。配置の定めがあれば業務台帳の体制に照査技術者を入れる]\n"
+    version, entries = checklist.entries_for(project, led)
+    stages: dict[str, list[str]] = {}
+    for e in sorted(entries, key=lambda e: e.stage):
+        stages.setdefault(e.stage, []).append(e.item)
+    days: dict[str, str] = {}
+    if (project / schedule.FILE).exists():
+        try:
+            sch = schedule.load(project, led.data)
+            for rv in sch.reviews:
+                if rv.day:
+                    days[rv.name] = wareki(rv.day)
+        except (ValueError, OSError):
+            pass
+
+    def when(stage: str) -> str:
+        if stage in days:
+            return days[stage]
+        num = stage.split()[0]
+        hit = next((v for k, v in days.items() if k.split()[0] == num), "")
+        return hit or "[要確認：照査の時期]"
+
+    kind = str(led.get("業務区分") or "")
+    lines = [f"照査技術者：{name}", "",
+             "| 段階 | 照査の時期 | 主な照査項目 |", "|---|---|---|"]
+    for st, items in stages.items():
+        lines.append(f"| {st} | {when(st)} | {'、'.join(items)} |")
+    lines.append("")
+    lines.append(f"照査の方法：段階ごとに照査チェックリスト（社内標準 {version_label(version)}）の各項目を確認し、"
+                 "照査結果・指摘事項・対応を記録する。")
+    if kind == "設計":
+        lines.append("")
+        lines.append("詳細設計では、設計図・設計計算書・数量計算書等について、それぞれ及び相互の整合を確認し、"
+                     "確認マーク等でわかりやすく示す照査（赤黄チェック）を行う（栃木県 業務委託共通仕様書 第1108条）。")
+    lines.append("")
+    lines.append("照査技術者は段階ごとに照査報告書をとりまとめ、業務完了時に全体の照査報告書を作成し、署名のうえ主任技術者に提出する"
+                 "（栃木県 業務委託共通仕様書 第1108条）。主任技術者は照査結果を確認する（同 第1107条）。")
+    return "\n".join(lines) + "\n"
+
+
+def expand(text: str, project: Path) -> str:
+    """下書きの 〔照査計画〕 を照査計画の表に置き換える。"""
+    if TOKEN not in text:
+        return text
+    from . import ledger
+    return text.replace(TOKEN, markdown(project, ledger.load(project)).rstrip("\n"))
+
+
+def expand_all(text: str, project: Path) -> str:
+    """Word にするときの差し込み（〔業務工程表〕〔照査計画〕、橋梁点検の表、〔設計条件〕〔調査条件〕）。"""
+    from . import basis, bridgetables, conditions, delivery, envtables, plantables, quantity, recordtables, roadwork, schedule, staff
+    project = Path(project)
+    text = expand(schedule.expand_meetings(schedule.expand(text, project), project), project)
+    for mod in (bridgetables, envtables, conditions, basis, delivery, staff, plantables, quantity, recordtables, roadwork):
+        text = mod.expand(text, project)
+    return text
+
+
+PENDING = re.compile(r"\[要確認[^\]]*\]")
+
+
+def render(text: str, project: Path, led=None) -> str:
+    """Word にする本文：台帳の値（〔業務名〕など）と表の差し込み（〔業務工程表〕〔設計条件〕など）を入れた下書き。"""
+    from . import hikari, ledger
+    led = led if led is not None else ledger.load(project)
+    return expand_all(hikari.fill_tokens(text, led), Path(project))
+
+
+def pending(text: str) -> int:
+    return len(PENDING.findall(text))
+
+
+LEFTOVER = re.compile(r"〔[^〔〕\n]{1,30}〕")
+
+
+def leftover(text: str) -> list[str]:
+    """Word にする本文に残った 〔…〕（印の名前の書き違い・台帳にない値。置き換わらずにそのまま出る）。"""
+    return list(dict.fromkeys(LEFTOVER.findall(text)))
+
+
+def final_guard(text: str, raw: str) -> None:
+    """下書き表示を外すとき（--final）、[要確認] や置き換わらない印 〔…〕 が残っていれば止める（表の差し込みから出るものも数える）。"""
+    left = leftover(text)
+    if left:
+        raise ValueError(f"置き換わらない印が残っているため、下書き表示を外せません：{'、'.join(left[:5])}"
+                         "（印の名前の書き違いか、業務台帳にない値。「表の差し込みを確かめる」で使える印を確かめる）")
+    n = pending(text)
+    if n:
+        extra = n - pending(raw)
+        raise ValueError(f"[要確認] が {n}件 残っているため、下書き表示を外せません"
+                         + (f"（うち表の差し込み（〔業務工程表〕〔設計条件〕〔橋梁点検結果一覧〕など）から {extra}件。もとの記録を書くと消えます）"
+                            if extra > 0 else ""))
+
+
+# 表の差し込みの印 → 表のもとになる記録（プロジェクトからの glob）
+TABLE_SOURCES = {
+    "〔業務工程表〕": ("schedule/*.yaml",),
+    "〔照査計画〕": ("schedule/*.yaml", "review/*.xlsx", "drafts/照査項目_追加.yaml"),
+    "〔橋梁点検結果一覧〕": ("bridge/*.yaml",),
+    "〔橋梁諸元〕": ("bridge/*.yaml",),
+    "〔点検・調査履歴〕": ("bridge/*.yaml",),
+    "〔補修・補強履歴〕": ("bridge/*.yaml",),
+    "〔損傷一覧〕": ("bridge/*.yaml",),
+    "〔第三者被害の記録〕": ("drafts/第三者被害の記録.csv",),
+    "〔設計条件": ("drafts/設計条件.csv",),
+    "〔調査条件": ("drafts/調査条件.csv",),
+    "〔使用する技術基準〕": ("drafts/使用する技術基準.csv", "ledger.json"),
+    "〔成果品〕": ("delivery/成果品.yaml", "ledger.json"),
+    "〔業務組織計画〕": ("ledger.json", "../技術者名簿.csv"),
+    "〔打合せ計画〕": ("ledger.json", "schedule/*.yaml"),
+    "〔業務項目〕": ("ledger.json",),
+    "〔業務概要〕": ("ledger.json",),
+    "〔連絡体制〕": ("ledger.json",),
+    "〔貸与資料〕": ("ledger.json", "drafts/貸与資料管理簿.csv"),
+    "〔使用する主な機器〕": ("drafts/情報管理_機器.csv", "drafts/設計条件.csv", "drafts/調査条件.csv"),
+    "〔確認種一覧〕": ("env/observations.csv",),
+    "〔確認種数〕": ("env/observations.csv",),
+    "〔重要種一覧〕": ("env/observations.csv",),
+    "〔調査計画〕": ("drafts/調査計画.csv",),
+    "〔数量集計表〕": ("quantities/*.yaml",),
+    "〔協議事項〕": ("drafts/協議事項一覧.csv",),
+    "〔業務内容の条〕": ("ledger.json",),
+    "〔関係機関協議〕": ("drafts/関係者との協議.csv",),
+}
+
+
+def table_sources(project: Path, texts: list[str]) -> list[Path]:
+    """下書きにある表の差し込みの、もとになる記録のファイル（記録が Word より新しければ作り直す目安）。"""
+    project = Path(project)
+    globs = {g for token, gs in TABLE_SOURCES.items() if any(token in t for t in texts) for g in gs}
+    found = set()
+    for g in globs:
+        base, pat = (project.parent, g[3:]) if g.startswith("../") else (project, g)   # 業務フォルダの置き場所の技術者名簿
+        found |= {f for f in base.glob(pat) if f.is_file() and not f.name.startswith(("~$", "."))}
+    return sorted(found)
+
+
+def table_pending(project: Path, text: str, led=None) -> int:
+    """Word にするとき表の差し込み・台帳の値から出る [要確認] の件数（下書きの文にあるものは除く）。"""
+    if "〔" not in text:
+        return 0
+    try:
+        return max(0, pending(render(text, Path(project), led)) - pending(text))
+    except Exception:  # 記録の誤りは各コマンドで知らせる
+        return 0

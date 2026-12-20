@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}技術者の配置 - 建コンナビ{% endblock %}
+{% block body %}
+<h1>技術者の配置</h1>
+<p class="note">自分が担当者に登録されている業務{% if is_admin %}（管理者はすべての業務）{% endif %}の業務台帳の体制と、技術者名簿の資格を突き合わせる（共通仕様書 第1107条〜第1109条）。件数は実施中・これからの業務を数える。主任技術者・照査技術者は、技術士・国土交通省登録技術者資格・RCCM・土木学会認定土木技術者（特別上級・上級・１級）等の業務内容に応じた資格保有者又は同等の能力と経験を有する技術者とする。資格が業務内容に応じたものか、同等の能力と経験があるかは技術者が判断する。</p>
+<form method="get" action="/staff" class="inline">
+  <label>資格の有効期限を何日先まで <select name="days" style="width:auto" onchange="this.form.submit()">{% for d in choices %}<option value="{{ d }}"{% if d == res.days %} selected{% endif %}>{{ d }}日</option>{% endfor %}{% if res.days not in choices %}<option selected>{{ res.days }}日</option>{% endif %}</select></label>
+  <noscript><button>表示</button></noscript>
+</form>
+<p><a href="/staff.xlsx?days={{ res.days }}">Excel でダウンロード</a>{% if is_admin %}　<a href="/staff/roster">技術者名簿を編集する</a>{% endif %}</p>
+
+<h2>技術者ごとの件数</h2>
+<table class="list">
+<thead><tr><th>氏名</th><th>主任技術者</th><th>照査技術者</th><th>担当技術者</th><th>計</th></tr></thead>
+<tbody>
+{% for c in res.counts %}
+<tr><td>{{ c.person }}</td><td>{{ c.chief }}</td><td>{{ c.checker }}</td><td>{{ c.staff }}</td><td>{{ c.total }}</td></tr>
+{% else %}
+<tr><td colspan="5">実施中・これからの業務の体制がありません。</td></tr>
+{% endfor %}
+</tbody>
+</table>
+
+<h2>確認事項</h2>
+{% if res.notes %}<ul>{% for n in res.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% else %}<p>ありません。</p>{% endif %}
+{% for name in res.skipped %}<p class="msg warn">{{ name }} の業務台帳を読めません。</p>{% endfor %}
+
+{% if res.inspectors %}
+<h2>定期点検の体制（橋梁点検）</h2>
+<p class="note">点検データ（bridge/*.yaml）の定期点検者と、技術者名簿の道路橋に関する資格（橋・鋼構造・コンクリートの言葉で見る目安）。道路橋定期点検要領（令和6年3月）3. 定期点検の体制：健全性の診断の区分を適切に行うために必要な知識と技能を有する者による体制で行う。資格がない人は、道路橋に関する相当の実務経験・専門知識があるかを技術者が確かめる。</p>
+<table class="list">
+<thead><tr><th>氏名</th><th>業務</th><th>橋梁</th><th>道路橋に関する資格（名簿）</th><th>状態</th></tr></thead>
+<tbody>
+{% for i in res.inspectors %}
+<tr><td class="nowrap">{{ i.person }}</td><td><a href="/p/{{ i.folder | urlencode }}">{{ i.title }}</a></td><td>{{ i.bridges | join('、') }}</td>
+<td>{% for q in i.quals %}{{ q.qual }}{% if q.field %}（{{ q.field }}）{% endif %}{% if not loop.last %}、{% endif %}{% endfor %}</td><td class="nowrap">{{ i.status }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+
+<h2>配置（業務台帳の体制）</h2>
+<table class="list">
+<thead><tr><th>氏名</th><th>役割</th><th>業務番号</th><th>業務名</th><th>履行期間</th><th>状態</th></tr></thead>
+<tbody>
+{% for a in res.assignments %}
+<tr>
+  <td class="nowrap">{{ a.person }}</td><td class="nowrap">{{ a.role }}</td><td class="nowrap">{{ a.number }}</td>
+  <td><a href="/p/{{ a.folder | urlencode }}">{{ a.title }}</a></td>
+  <td class="nowrap">{{ a.begin.isoformat() if a.begin else '' }}〜{{ a.end.isoformat() if a.end else '' }}</td>
+  <td class="nowrap">{{ a.state }}</td>
+</tr>
+{% else %}
+<tr><td colspan="6">業務台帳に体制がありません。</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endblock %}

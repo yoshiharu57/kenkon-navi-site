@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}期限の一覧 - 建コンナビ{% endblock %}
+{% block body %}
+<h1>期限の一覧</h1>
+<p class="note">自分が担当者に登録されている業務{% if is_admin %}（管理者はすべての業務）{% endif %}の期限のうち、済でないものを日付の順に並べる。過ぎた期限はすべて、これからの期限は {{ res.days }}日先までを載せる。期限は各業務の業務台帳・工程データ・管理簿から計算したもので、提出したかどうかは各業務の記録（提出書類管理簿など）による。</p>
+<form method="get" action="/deadlines" class="inline">
+  <label>何日先まで <select name="days" style="width:auto" onchange="this.form.submit()">{% for d in choices %}<option value="{{ d }}"{% if d == res.days %} selected{% endif %}>{{ d }}日</option>{% endfor %}{% if res.days not in choices %}<option selected>{{ res.days }}日</option>{% endif %}</select></label>
+  <noscript><button>表示</button></noscript>
+</form>
+<p><a href="/deadlines.xlsx?days={{ res.days }}">Excel でダウンロード</a>　<a href="/deadlines.ics?days={{ res.days }}">予定表に取り込む（.ics）</a></p>
+<p class="note">.ics は Outlook や Google カレンダーに取り込める（終日の予定）。同じ期限は取り込み直すと上書きされる。済になった期限は次に取り込むファイルに入らないので、予定表からは手で消す。</p>
+<table class="list">
+<thead><tr><th>期限</th><th>残り</th><th>業務番号</th><th>業務名</th><th>期限の項目</th><th>メモ</th></tr></thead>
+<tbody>
+{% for r in res.rows %}
+<tr>
+  <td class="nowrap">{{ r.deadline.day.isoformat() }}</td>
+  <td class="nowrap"><span class="tag {{ r.deadline.level or 'todo' }}">{{ r.deadline.text }}</span></td>
+  <td class="nowrap">{{ r.number }}</td>
+  <td><a href="/p/{{ r.folder | urlencode }}">{{ r.name }}</a></td>
+  <td>{{ r.deadline.label }}</td>
+  <td>{{ r.deadline.note }}</td>
+</tr>
+{% else %}
+<tr><td colspan="6">該当する期限はありません。</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% for name in res.skipped %}<p class="msg warn">{{ name }} の業務台帳を読めません。</p>{% endfor %}
+{% endblock %}
