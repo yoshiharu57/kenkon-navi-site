@@ -4967,3 +4967,21 @@ def test_outline_repeats_bridge_sections(sample, monkeypatch):
     assert any("橋の数だけ繰り返し" in n for n in res.notes)
     body = review_plan.expand_all(ch1, p)
     assert not review_plan.leftover(body)
+
+
+def test_sitework_table(sample):
+    import csv as _csv
+    from kenkon import outline, recordtables, review_plan, sitework
+    p = sample("design")
+    led = ledger.load(p)
+    assert recordtables.SITEWORK in outline.prefill("安全管理", p, led)
+    assert "現地作業.csv。「現地作業の管理表を作る」で作る" in review_plan.expand_all(recordtables.SITEWORK, p)
+    (p / "drafts").mkdir(exist_ok=True)
+    with (p / "drafts" / sitework.WORK_NAME).open("w", encoding="utf-8-sig", newline="") as f:
+        w = _csv.writer(f)
+        w.writerow(sitework.WORK_COLUMNS)
+        w.writerow(["2026-06-20", "9:00", "16:00", "No.0〜No.10", "現地踏査", "担当 一郎、担当 二郎", "有", "2026-06-15", ""])
+        w.writerow(["2026-06-22", "19:00", "22:00", "交差点部", "交通量の確認", "担当 一郎", "無", "", ""])
+    text = review_plan.expand_all(recordtables.SITEWORK, p)
+    assert "| 令和8年6月20日 | 09:00〜16:00 | No.0〜No.10 | 現地踏査 | 2名 | 有 | 休日等（土曜日） |" in text
+    assert "| 令和8年6月22日 | 19:00〜22:00 | 交差点部 | 交通量の確認 | 1名 | 無 | 夜間 |" in text

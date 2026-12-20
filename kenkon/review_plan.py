@@ -157,6 +157,7 @@ TABLE_SOURCES = {
     "〔協議事項〕": ("drafts/協議事項一覧.csv",),
     "〔業務内容の条〕": ("ledger.json",),
     "〔関係機関協議〕": ("drafts/関係者との協議.csv",),
+    "〔現地作業〕": ("drafts/現地作業.csv",),
 }
 
 

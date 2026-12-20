@@ -3,6 +3,7 @@
 - 〔協議事項〕：打合せの協議・指示事項の処理一覧（drafts/協議事項一覧.csv。「協議・指示事項の処理一覧を作る」で作る）。
   対応状況は技術者が書いたものをそのまま写し、空欄は [要確認]（AI は「済」にしない）。
 - 〔関係機関協議〕：関係官公庁・地元関係者との協議の記録（drafts/関係者との協議.csv。共通仕様書 第1114条・第1115条）。
+- 〔現地作業〕：現地作業の記録（drafts/現地作業.csv）の作業日・時間・場所・作業内容・人数・立入・休日夜間。
 記録がないときは [要確認]。
 """
 
@@ -13,6 +14,7 @@ from pathlib import Path
 
 ITEMS = "〔協議事項〕"
 LIAISON = "〔関係機関協議〕"
+SITEWORK = "〔現地作業〕"
 
 
 def _cell(v) -> str:
@@ -63,9 +65,32 @@ def liaison_markdown(project: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
+def sitework_markdown(project: Path) -> str:
+    from . import sitework
+    path = Path(project) / "drafts" / sitework.WORK_NAME
+    if not path.is_file():
+        return (f"[要確認：現地作業の予定（drafts/{sitework.WORK_NAME}。「現地作業の管理表を作る」で作る）。"
+                "現地作業がなければ「現地作業はない」と書く]")
+    works = sitework.load_works(path, [])
+    if not works:
+        return f"[要確認：drafts/{sitework.WORK_NAME} に現地作業がない。現地作業がなければその旨を書く]"
+    lines = ["| 作業日 | 時間 | 場所 | 作業内容 | 人数 | 第三者の土地への立入 | 休日・夜間 |", "|---|---|---|---|---|---|---|"]
+    for w in works:
+        hours = "〜".join(t.strftime("%H:%M") for t in (w.start, w.end) if t)
+        special = "、".join(x for x in (f"休日等（{w.closed}）" if w.closed else "", "夜間" if w.night else "") if x)
+        lines.append("| " + " | ".join(_cell(v) for v in (_w(w.day) if w.day else "[要確認：作業日]", hours, w.place, w.content,
+                                                         f"{len(w.workers)}名" if w.workers else "", "有" if w.entry else "無",
+                                                         special)) + " |")
+    lines += ["", f"（drafts/{sitework.WORK_NAME} から。休日等・夜間の作業は事前に理由を提出する（共通仕様書 第1135条第2項）。"
+                  "第三者の土地に立ち入るときは身分証明書を携帯する（第1116条））"]
+    return "\n".join(lines) + "\n"
+
+
 def expand(text: str, project: Path, led=None) -> str:
     if ITEMS in text:
         text = text.replace(ITEMS, items_markdown(Path(project)).rstrip("\n"))
+    if SITEWORK in text:
+        text = text.replace(SITEWORK, sitework_markdown(Path(project)).rstrip("\n"))
     if LIAISON in text:
         text = text.replace(LIAISON, liaison_markdown(Path(project)).rstrip("\n"))
     return text
