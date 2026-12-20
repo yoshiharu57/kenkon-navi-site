@@ -505,8 +505,13 @@ def choose(projects: Path, kind: str, ref: str = "", file: str = "", plan: bool 
         raise OutlineError("章（「第1章 …」）が見つかる参考報告書のファイルがありません" + (f"（{file}）" if file else "")
                            + "。目次.md で章が分かれているか確かめてください")
     if plan and not file:
-        cands = [c for c in cands if _is_plan(c[1].pdf.stem)]
-        if not cands:
+        plans = [c for c in cands if _is_plan(c[1].pdf.stem)]
+        if plans:
+            cands = plans
+        elif why is not None:
+            # 業務計画書のファイルがなければ、報告書の中の業務計画書に当たる章（業務概要・実施方針・業務工程…）を使う
+            why.append("参考の業務計画書のファイルがないので、参考報告書の中の業務計画書に当たる章（第1112条の記載事項の見出しが多い章）を使いました")
+        else:
             raise OutlineError("章（「第1章 …」「1. …」）が見つかる参考の業務計画書（名前に「計画書」を含むファイル）がありません")
     # 報告書を先に（業務計画書・数量計算書などは後）。業務計画書のときは業務計画書を先に。同じなら章の多いもの
     scores = {id(d): score(project, r, d) for r, d in cands} if project is not None and not ref else {}
@@ -519,6 +524,35 @@ def choose(projects: Path, kind: str, ref: str = "", file: str = "", plan: bool 
         why.append(f"参考報告書は今回の業務に近いものを選びました（{scores[id(cands[0][1])][1]}）")
     others = [f"{r.kind}/{r.name}/{d.pdf.name}" for r, d in cands[1:]]
     return cands[0][0], cands[0][1], others
+
+
+def plan_part(heads: list[Heading]) -> list[Heading]:
+    """報告書の中の業務計画書に当たる章（第1112条の記載事項の見出しがいちばん多い章。3つ以上）の節・項を、
+    業務計画書の章・節にした見出し。見つからなければ空。"""
+    from . import plancheck
+    groups: list[list[Heading]] = []
+    for h in heads:
+        if h.level == 1:
+            groups.append([h])
+        elif groups:
+            groups[-1].append(h)
+    best, best_n = None, 0
+    for g in groups:
+        titles = [h.title for h in g if h.level == 2]
+        n = sum(1 for _, words, nots in plancheck.ITEMS if plancheck._match(titles, words, nots))
+        if n > best_n:
+            best, best_n = g, n
+    if not best or best_n < 3:
+        return []
+    out, k, j = [], 0, 0
+    for h in best[1:]:
+        if h.level == 2:
+            k, j = k + 1, 0
+            out.append(Heading(1, f"第{k}章", h.title, h.page, h.tables))
+        elif k:
+            j += 1
+            out.append(Heading(2, f"{k}.{j}", h.title, h.page, h.tables))
+    return out
 
 
 def _is_plan(stem: str) -> bool:
@@ -554,6 +588,13 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
     drafts.mkdir(exist_ok=True)
     unit = "シート" if doc.pdf.suffix.lower() == ".xlsx" else "p."
     if plan:
+        if not _is_plan(doc.pdf.stem):
+            heads = plan_part(heads)
+            if not heads:
+                raise OutlineError(f"参考報告書（{name}）に業務計画書に当たる章（業務概要・実施方針・業務工程などの見出しのある章）が見つかりません。"
+                                   "名前に「計画書」を含む業務計画書のファイルを参考報告書に入れてください")
+            res.headings = heads
+            res.notes.append(f"業務計画書の章立ては、参考報告書の「{heads[0].number} {heads[0].title}」から始まる見出しを使いました")
         _plan(project, led, r, doc, name, heads, force, res, unit)
         _finish(drafts, res, name, doc, others, "業務計画書の章立て")
         return res

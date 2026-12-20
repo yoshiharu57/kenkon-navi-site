@@ -4271,3 +4271,25 @@ def test_outline_choose_nearest_reference(sample, monkeypatch):
     assert outline.choose(p.parent, "設計", project=p)[0].name == "参考_共同溝"
     # 指定がなく今回の業務がわからないときは、これまでどおり章の多いもの
     assert outline.choose(p.parent, "設計")[0].name == "参考_樋管"
+
+
+def test_outline_plan_from_report_chapter(sample, monkeypatch):
+    """参考の業務計画書のファイルがなければ、報告書の中の業務計画書に当たる章（第1112条の記載事項の見出しが多い章）から
+    業務計画書のひな形を作る。"""
+    from kenkon import outline, pdftext, references
+    p = sample("design")
+    shutil.rmtree(p / "drafts", ignore_errors=True)
+    d = references.ensure_root(p.parent) / "設計" / "参考P"
+    d.mkdir(parents=True)
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    text = ("===== 報告書.pdf p.1 =====\n表紙\n===== 報告書.pdf p.2 =====\n第１章　設計計画\n１．業務概要\n１－１ 業務の目的\n"
+            "２．実施方針\n２－１ 基本方針\n３．業務工程\n４．業務組織計画\n５．打合せ計画\n"
+            "===== 報告書.pdf p.3 =====\n第２章　護岸設計\n2.1 護岸工法の選定\n2.2 護岸配置計画\n")
+    monkeypatch.setattr(pdftext, "extract", lambda path: (text, []))
+    res = outline.run(p, ref="設計/参考P", doc_kind="業務計画書")
+    plan = (p / "drafts" / "業務計画書.md").read_text(encoding="utf-8")
+    assert "## 1. 業務概要\n" in plan and "### 1.1 業務の目的" in plan and "## 2. 実施方針" in plan and "## 5. 打合せ計画" in plan
+    assert "護岸" not in plan.split("## 6.")[0]
+    assert any("業務計画書に当たる章" in n for n in res.notes) and any("「第1章 業務概要」から" in n for n in res.notes)
+    # 業務計画書に当たる章がない報告書ではエラー
+    assert outline.plan_part([outline.Heading(1, "第1章", "護岸設計", 1), outline.Heading(2, "1.1", "工法", 1)]) == []
