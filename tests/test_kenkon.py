@@ -4852,3 +4852,30 @@ def test_docx_table_header_repeats(tmp_path):
     assert all(r._tr.trPr.find(qn("w:cantSplit")) is not None for r in t.rows)
     assert t.rows[1]._tr.trPr.find(qn("w:tblHeader")) is None
     assert t.cell(0, 0).paragraphs[0].runs[-1].font.size.pt == 8            # 列の多い表は小さめ
+
+
+def test_outline_lists_sibling_reference_headings(sample, monkeypatch):
+    """同じ種別のもう1つの参考報告書にあって、今回の章立てにない章・節を章立ての最後に並べる。"""
+    from kenkon import outline, pdftext, references
+    p = sample("design")
+    shutil.rmtree(p / "drafts", ignore_errors=True)
+    root = references.ensure_root(p.parent)
+    texts = {
+        "道路詳細設計_サンプル1": ("===== 報告書.pdf p.1 =====\n表紙\n===== 報告書.pdf p.2 =====\n第１章　業務概要\n1.1 業務の目的\n"
+                             "===== 報告書.pdf p.3 =====\n第２章　道路設計\n2.1 平面線形\n===== 報告書.pdf p.4 =====\n第３章　打合せ記録簿\n"),
+        "道路詳細設計_サンプル2": ("===== 報告書.pdf p.1 =====\n表紙\n===== 報告書.pdf p.2 =====\n第１章　業務概要\n1.1 業務の目的\n"
+                             "1.2 受託者：株式会社ダイミック\n===== 報告書.pdf p.3 =====\n第２章　道路設計\n2.1 平面線形\n2.2 交差点設計\n"
+                             "===== 報告書.pdf p.4 =====\n第３章　土質調査\n3.1 調査方法\n===== 報告書.pdf p.5 =====\n第４章　打合せ簿\n"),
+        "樋管詳細設計_サンプル1": ("===== 報告書.pdf p.1 =====\n表紙\n===== 報告書.pdf p.2 =====\n第１章　業務概要\n1.1 樋管の諸元\n"),
+    }
+    for name in texts:
+        d = root / "設計" / name
+        d.mkdir(parents=True)
+        (d / "報告書.pdf").write_bytes(name.encode())
+    monkeypatch.setattr(pdftext, "extract", lambda path: (texts[path.parent.name], []))
+    res = outline.run(p, ref="設計/道路詳細設計_サンプル1")
+    text = (p / "drafts" / outline.OUTLINE).read_text(encoding="utf-8")
+    part = text.split("## もう1つの参考報告書（設計/道路詳細設計_サンプル2/報告書.pdf）")[1]
+    assert "- 第2章 道路設計 の 2.2 交差点設計" in part and "- 第3章 土質調査" in part and "第3章 土質調査 の 3.1 調査方法" in part
+    assert "受託者" not in part and "打合せ簿" not in part and "樋管" not in part and "平面線形" not in part
+    assert any("もう1つの参考報告書" in n for n in res.notes)

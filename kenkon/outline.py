@@ -859,16 +859,8 @@ def _is_plan(stem: str) -> bool:
     return "計画書" in stem and not any(w in stem for w in ("変更", "照査"))
 
 
-def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = False, doc_kind: str = "報告書") -> Result:
-    from . import ledger
-    project = Path(project_dir)
-    led = ledger.load(project)
-    kind = str(led.get("業務区分") or "")
-    if doc_kind not in KINDS:
-        raise OutlineError(f"作る書類は {'・'.join(KINDS)} のどれかです：{doc_kind}")
-    plan = doc_kind == "業務計画書"
-    why: list[str] = []
-    r, doc, others = choose(project.parent, kind, ref, file, plan, project=project, why=why)
+def _ref_headings(r, doc) -> list[Heading]:
+    """参考報告書の章・節・項の見出し（写さない言葉は伏せる）。"""
     words = r.words
     heads: list[Heading] = []
     for ch in doc.chapters:
@@ -880,6 +872,63 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
         for h in secs:
             heads.append(Heading(h.level, h.number, _mask(h.title, words), h.page,
                                  [(pg, [_mask(c, words) for c in cells]) for pg, cells in h.tables]))
+    return heads
+
+
+def _flat(title: str) -> str:
+    return re.sub(r"[\s　・、（）()]+", "", re.sub(r"\[要確認[^\]]*\]", "", title))
+
+
+def sibling(project: Path, kind: str, used: str, heads: list[Heading]) -> tuple[str, list[str]]:
+    """同じ種別（業務名の種別が同じ）のもう1つの参考報告書と、その章・節のうち今回の章立てにないもの（言葉だけの目安）。"""
+    try:
+        ranked = ranking(project, kind)
+    except Exception:  # 参考報告書を読めないときは比べない
+        return "", []
+    mine = next((x for x in ranked if f"{x[0]}/{x[1]}" == used), None)
+    if mine is None:
+        return "", []
+    kind_of = lambda rid: Path(rid).name.split("_")[0]   # noqa: E731  参考業務の名前の種別（「道路詳細設計_サンプル1」→「道路詳細設計」）
+    jt = kind_of(mine[0])
+    other = next((x for x in ranked if x[0] != mine[0] and jt and kind_of(x[0]) == jt
+                  and not _is_plan(Path(x[1]).stem)), None)
+    if other is None:
+        return "", []
+    try:
+        r2, doc2, _ = choose(project.parent, kind, other[0], other[1], False, project=project)
+    except Exception:
+        return "", []
+    from .docx_writer import company_info
+    company = str(company_info().get("会社名") or "")
+    have = [_flat(h.title) for h in heads if _flat(h.title)]
+    bound = {binder_of(h.title)[1] for h in heads if h.level == 1 and binder_of(h.title)}   # 今回の章立てにある綴じる章
+    out, chapter, skip = [], "", False
+    for h in _ref_headings(r2, doc2):
+        t = _flat(h.title)
+        if h.level == 1:
+            chapter, skip = f"{h.number} {h.title}", binder(h.title) is not None   # 綴じる章の中の見出しは比べない
+        if h.level > 2 or len(t) < 2 or (skip and h.level > 1):
+            continue
+        if h.level == 1 and skip and binder_of(h.title)[1] in bound:   # 同じものを綴じる章がある（チェックリスト・照査記録簿など）
+            continue
+        if re.search(r"[：:]", h.title) or (company and company in h.title):   # 表紙・奥付の「受託者：…」などは見出しでない
+            continue
+        if not any(_near(t, x) for x in have):
+            out.append(f"{h.number} {h.title}" if h.level == 1 else f"{chapter} の {h.number} {h.title}")
+    return f"{other[0]}/{other[1]}", out
+
+
+def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = False, doc_kind: str = "報告書") -> Result:
+    from . import ledger
+    project = Path(project_dir)
+    led = ledger.load(project)
+    kind = str(led.get("業務区分") or "")
+    if doc_kind not in KINDS:
+        raise OutlineError(f"作る書類は {'・'.join(KINDS)} のどれかです：{doc_kind}")
+    plan = doc_kind == "業務計画書"
+    why: list[str] = []
+    r, doc, others = choose(project.parent, kind, ref, file, plan, project=project, why=why)
+    heads = _ref_headings(r, doc)
     name = f"{r.kind}/{r.name}/{doc.pdf.name}"
     res = Result(name, heads)
     res.notes += why
@@ -929,6 +978,12 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
                          + (f"業務内容の項目にない章：{'、'.join(extra)}。" if extra else "")
                          + (f"見出しにない業務内容の項目：{'、'.join(missing)}。" if missing else "")
                          + "章立て（drafts/" + OUTLINE + "）の最後に書きました。足し引きは技術者が決める")
+    other, more = sibling(project, kind, name, heads)
+    if more:
+        lines += ["", f"## もう1つの参考報告書（{other}）にあって、この章立てにない章・節（目安。見出しの言葉だけを比べた）", "",
+                  "今回の業務に要るかを技術者が確かめ、要る章・節は足す。", ""]
+        lines += [f"- {x}" for x in more]
+        res.notes.append(f"同じ種別のもう1つの参考報告書（{other}）にあって、この章立てにない章・節 {len(more)}個を章立ての最後に書きました")
     _write(drafts / OUTLINE, "\n".join(lines) + "\n", force, res)
 
     # 章ごとのひな形
