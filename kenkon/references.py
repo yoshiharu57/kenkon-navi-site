@@ -57,12 +57,13 @@ README = """参考報告書の置き場所
 
 _MARK = re.compile(r"^===== (?P<name>.+) p\.(?P<page>\d+) =====$")
 _CHAPTER = re.compile(r"^\s*第\s*(?P<no>[0-9０-９一二三四五六七八九十]{1,3})\s*章\s*(?P<title>\S.{0,40}?)?\s*$")
+_HEN = re.compile(r"^\s*第\s*(?P<no>[0-9０-９一二三四五六七八九十]{1,2})\s*編[\s　]*(?P<title>[^\s　0-9０-９第(（｢「].{0,30}?)?\s*$")
 _NUMBERED = re.compile(r"^\s*(?P<no>[0-9０-９]{1,2})\s*[\.．]\s*(?P<title>[^\d\s.．、。].{0,24}?)\s*$")
 _TOC_LINE = re.compile(r"…|‥|\.{3,}|・{3,}|･{3,}|-{3,}|\s\d+\s*[-－]\s*\d+\s*$|\s\d{1,3}\s*$")
 _KANJI = {c: i for i, c in enumerate("〇一二三四五六七八九", 0)}
 
 # ○○橋・○○川などの名前の候補（一般的な言葉は除く）
-_NAME = re.compile(r"[一-龥々ヶ]{1,6}(?:大橋|橋|川|市|町|村|地区|トンネル|交差点|土木事務所|事務所)")
+_NAME = re.compile(r"[一-龥々ヶ]{1,6}(?:大橋|橋(?!梁)|川|市|町|村|地区|トンネル|交差点|土木事務所|事務所)")
 _STOP = {
     "道路橋", "歩道橋", "跨線橋", "跨道橋", "横断歩道橋", "鋼橋", "桁橋", "斜張橋", "吊橋", "床版橋", "単純橋", "連続橋",
     "既設橋", "新設橋", "対象橋", "本橋", "当該橋", "各橋", "全橋", "上部橋", "仮橋", "側道橋", "人道橋", "水路橋", "陸橋",
@@ -74,11 +75,21 @@ _STOP = {
 }
 # 一般的な言葉（○○河川・左岸橋・無名橋・○○橋橋 など。固有の名前ではない）
 _GENERIC = re.compile(r"河川$|^(?:左岸|右岸|左右岸)?(?:上流|下流)?(?:左岸|右岸)?橋$|^無名橋$|橋橋$"
-                      r"|式橋$|溶接橋$|^落橋$|^(?:等|号|県|栃木県|都道府県|市|町)橋$|型川$|^用川$|支川$|^水路トンネル$")
+                      r"|式橋$|溶接橋$|^落橋$|^(?:等|号|県|栃木県|都道府県|市|町)橋$|型川$|^用川$|支川$|^水路トンネル$"
+                      r"|^(?:版|斜|現|既存|既設|架|管内|各種|他|両|床板|床版|溝|考|当|同|新設|旧)橋$|側橋$|実施橋$|管内橋$"
+                      r"|^梁|^土木事務所$")
 _CHISAKI = re.compile(r"[市町村]([一-龥々ヶ]{2,6}?)(?:地先|地内|外(?![一-龥々ヶ]))")
+_GENERIC_PREFIX = ("既設", "新設", "対象", "当該", "上部", "下部", "本", "各", "全", "同", "仮", "旧", "大", "小", "中小", "その他", "鋼", "単純", "連続", "中空", "箱桁", "合成", "鈑桁", "トラス")
+
+
+def _proper(prefix: str) -> bool:
+    """「前原跨線橋」の「前原」のような固有の名前の部分か（一般的な「既設」「対象」などでないか）。"""
+    return len(prefix) >= 2 and prefix not in _GENERIC_PREFIX and not any(prefix.endswith(g) for g in _GENERIC_PREFIX if len(g) >= 2)
+
+
 _PERSON = re.compile(r"(?:管理技術者|主任技術者|照査技術者|担当技術者)[ \t　：:]*(?P<name>[一-龥々]{1,4}[ 　]?[一-龥々]{1,4})(?![一-龥々])")
 _NOT_NAME = ("氏名", "資格", "所属", "技術", "部門", "登録", "番号", "経歴", "配置", "業務", "担当", "照査", "管理")
-_PREFIX = re.compile(r"^[一-龥々]*?(?:河川|県道|市道|町道|村道|国道|地方道|県)(?=[一-龥々]{2})")
+_PREFIX = re.compile(r"^[一-龥々]*?(?:河川|県道|市道|町道|村道|国道|地方道|県|病院|形式)(?=[一-龥々]{2})")
 
 
 @dataclass
@@ -88,6 +99,7 @@ class Chapter:
     first_page: int
     last_page: int
     file: str = ""
+    unit: str = "章"     # 「第n編」で分けたときは「編」
 
 
 @dataclass
@@ -164,11 +176,57 @@ def pages(text: str) -> list[tuple[int, list[str]]]:
     return out
 
 
-def _headings(pg: list[tuple[int, list[str]]], pattern: re.Pattern) -> list[tuple[int, int, int, str]]:
-    """見出しの候補 (通し行番号, ページ, 番号, 題名)。目次のページと、ページ番号つきの目次の行は除く。"""
-    found, k = [], 0
+def _is_toc(lines: list[str]) -> bool:
+    return any("目次" in ln.replace(" ", "").replace("　", "") for ln in lines[:5])
+
+
+def _toc_pages(pg: list[tuple[int, list[str]]]) -> set[int]:
+    """目次のページ（「目次」のあるページと、その次に続く、編・章の見出しの行が2つ以上ある目次の続きのページ）。"""
+    out, prev = set(), False
     for page, lines in pg:
-        toc = any("目次" in ln.replace(" ", "").replace("　", "") for ln in lines[:5])
+        if _is_toc(lines):
+            out.add(page)
+            prev = True
+        elif prev and sum(1 for ln in lines if _HEN.match(ln) or _CHAPTER.match(ln)) >= 2 and len(lines) < 60:
+            out.add(page)
+        else:
+            prev = False
+    return out
+
+
+def _hen(pg: list[tuple[int, list[str]]]) -> list[tuple[int, int, int, str]]:
+    """「第n編」の見出し。本文に「第１編」の見出しがなく目次にだけあるとき（第１編が目次の次から始まる報告書）は補う。"""
+    heads = _headings(pg, _HEN, start=None)
+    if not heads or heads[0][2] == 1:
+        chain = _headings(pg, _HEN)
+        return chain if len(chain) >= 2 else []
+    if heads[0][2] != 2 or len(heads) < 2:
+        return []
+    # 目次の「第１編 …」の題名と、目次の後の最初の本文の行
+    title, k, first = "", 0, None
+    tocs = _toc_pages(pg)
+    for page, lines in pg:
+        toc = page in tocs
+        for ln in lines:
+            k += 1
+            if toc:
+                m = _HEN.match(_TOC_LINE.split(ln)[0].rstrip(" -－‐…・.")) if _TOC_LINE.search(ln) else _HEN.match(ln)
+                if m and _num(m.group("no")) == 1 and not title:
+                    title = (m.group("title") or "").strip()
+            elif first is None and ln.strip() and k < heads[0][0] and tocs and page > min(tocs):
+                first = (k, page)
+    if first is None or not title:
+        return []
+    return [(first[0], first[1], 1, title)] + heads
+
+
+def _headings(pg: list[tuple[int, list[str]]], pattern: re.Pattern, start: int | None = 1) -> list[tuple[int, int, int, str]]:
+    """見出しの候補 (通し行番号, ページ, 番号, 題名)。目次のページと、ページ番号つきの目次の行は除く。
+    start：1, 2, 3 … と順に並ぶものを start から拾う（None なら最初に見つかった番号から）。"""
+    found, k = [], 0
+    tocs = _toc_pages(pg)
+    for page, lines in pg:
+        toc = page in tocs
         for ln in lines:
             k += 1
             if toc or _TOC_LINE.search(ln):
@@ -182,7 +240,7 @@ def _headings(pg: list[tuple[int, list[str]]], pattern: re.Pattern) -> list[tupl
                 if n and "。" not in title and not ("、" in title and len(title) > 15):  # 「成果品の内容、部数」のような短い見出しはよい
                     found.append((k, page, n, title))
     # 1, 2, 3 … と順に並ぶものを前から拾う
-    chain, want = [], 1
+    chain, want = [], (start if start is not None else (found[0][2] if found else 1))
     for h in found:
         if h[2] == want:
             chain.append(h)
@@ -193,7 +251,11 @@ def _headings(pg: list[tuple[int, list[str]]], pattern: re.Pattern) -> list[tupl
 def chapters(text: str) -> tuple[list[Chapter], list[list[str]]]:
     """章の一覧と、章ごとの本文（ページの区切りつき）。「第n章」がなければ「n. 題名」で分ける。"""
     pg = pages(text)
-    heads = _headings(pg, _CHAPTER)
+    unit = "編"
+    heads = _hen(pg)               # 「第１編 …」「第２編 …」（編の中の「第n章」はその編の本文に入る）
+    if len(heads) < 2:
+        unit = "章"
+        heads = _headings(pg, _CHAPTER)
     if len(heads) < 2:
         heads = _headings(pg, _NUMBERED)
     if len(heads) < 2:
@@ -217,7 +279,7 @@ def chapters(text: str) -> tuple[list[Chapter], list[list[str]]]:
             end -= 1
         body = [ln for _, ln in flat[start:end]]
         last = flat[end - 1][0]
-        out.append(Chapter(n, title, page, last))
+        out.append(Chapter(n, title, page, last, unit=unit))
         bodies.append([f"===== p.{page} ====="] + body)
     return out, bodies
 
@@ -234,7 +296,7 @@ def candidates(text: str, first_page: str = "") -> list[str]:
             words.append(s)
     count = Counter(_PREFIX.sub("", m.group(0)) for m in _NAME.finditer(text))
     for w, c in count.most_common():
-        if len(w) < 2 or w in _STOP or _GENERIC.search(w) or (not w.endswith("土木事務所") and any(len(s) >= 3 and w.endswith(s) for s in _STOP)):
+        if len(w) < 2 or w in _STOP or _GENERIC.search(w) or (not w.endswith("土木事務所") and any(len(s) >= 3 and w.endswith(s) and not _proper(w[:-len(s)]) for s in _STOP)):
             continue
         if c >= 2 or w.endswith(("土木事務所", "大橋")):
             words.append(w)
@@ -371,7 +433,7 @@ def _index(ref: Ref) -> str:
             lines += ["", "| 章 | 題名 | ページ | ファイル |", "|---|---|---|---|"]
             for ch in doc.chapters:
                 pg = f"p.{ch.first_page}" + (f"〜{ch.last_page}" if ch.last_page != ch.first_page else "")
-                lines.append(f"| 第{ch.no}章 | {ch.title} | {pg} | {ch.file} |")
+                lines.append(f"| 第{ch.no}{ch.unit} | {ch.title} | {pg} | {ch.file} |")
         else:
             lines.append("- 章が見つかりません（全文を参考にする）")
         lines.append("")

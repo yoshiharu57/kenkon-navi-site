@@ -85,7 +85,7 @@ def table_head(line: str) -> list[str] | None:
 
 def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, list[str]]]]:
     """節・項の見出し（Heading。tables に、その見出しの下にある表の見出しの行）と、章の最初の節より前の表。"""
-    page, found, tables, prev_table = 0, [], [], False
+    page, found, tables, prev_table, singles = 0, [], [], False, []
     for idx, ln in enumerate(body):
         if "｜" in ln:
             if not prev_table:
@@ -109,11 +109,30 @@ def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, 
                 # 表の中の「（１）業務名…」のような行（字間に空白・「＝」を含むもの）は見出しにしない
                 if (_JP.match(title[0]) or title[0] in "「【") and not re.search(r"[、。=＝]|\S[\s　]+\S", title):
                     found.append(([int(unicodedata.normalize("NFKC", mp.group("n")))], title, page, idx))
+                continue
+            mn = references._NUMBERED.match(ln)
+            if mn:   # 「１．業務概要」「1. 橋梁緒元」
+                title = mn.group("title").strip()
+                # 数量計算書の「1. 裏込砕石(RC40) t=20cm」のような材料の行（数字・「=」を含む）は見出しにしない
+                if (_JP.match(title[0]) and "。" not in title and not ("、" in title and len(title) > 15)
+                        and not re.search(r"[0-9=]", unicodedata.normalize("NFKC", title))):
+                    singles.append((references._num(mn.group("no")), title, page, idx))
             continue
         title = m.group("title").strip()
         if not (_JP.match(title[0]) or title[0] in "（(「【") or re.search(r"[、。]", title):
             continue
         found.append((_nums(m.group("nums")), title, page, idx))
+    chain, want = [], 1
+    for item in singles:
+        if item[0] == want:
+            chain.append(item)
+            want += 1
+    first_sec = next((i for n, _, _, i in found if n == [no, 1]), None)
+    if len(chain) >= 2 and (first_sec is None or chain[0][3] < first_sec) and any(
+            n == [chain[1][0], 1] and i > chain[1][3] for n, _, _, i in found):
+        # 節の番号が章の番号でなく「１．業務概要」の番号のとき（「１．業務概要」の下に「１-１ 業務の目的」）：
+        # 「１．」を節、「１-１」を項にする
+        return _numbered(chain, found, tables)
     out, at, sec, sub, paren, lost = [], [], 0, 0, 0, False
     for nums, title, page, idx in found:
         if len(nums) == 2 and nums[0] == no and nums[1] == sec + 1:
@@ -131,13 +150,53 @@ def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, 
             paren = nums[0]
             out.append(Heading(3, f"（{paren}）", title, page))
             at.append(idx)
+    if not out and len(chain) >= 2:
+        return _numbered(chain, found, tables)
+    if out and len(chain) >= 2:
+        # 節の下の「1. 橋梁緒元」「2. 点検・調査履歴」…（項がない節で、1 から順に2つ以上並ぶものだけ）
+        secs = [(i, h) for i, h in zip(at, out) if h.level == 2]
+        for n, (start, h) in enumerate(secs):
+            end = secs[n + 1][0] if n + 1 < len(secs) else 10 ** 9
+            if any(x.level == 3 for x, i in zip(out, at) if start < i < end):
+                continue
+            run, want = [], 1
+            for k, title, page, idx in singles:
+                if start < idx < end and k == want:
+                    run.append((k, title, page, idx))
+                    want += 1
+            if len(run) < 2:
+                continue
+            pos = out.index(h) + 1
+            for k, title, page, idx in reversed(run):
+                out.insert(pos, Heading(3, f"{k}.", title, page))
+                at.insert(pos, idx)
+    return out, _owners(out, at, tables)
+
+
+def _owners(out: list[Heading], at: list[int], tables) -> list:
     first = []
     for idx, page, cells in tables:
         owner = next((h for h, i in zip(reversed(out), reversed(at)) if i < idx), None)
         target = owner.tables if owner else first
         if len(target) < 3 and cells not in [c for _, c in target]:
             target.append((page, cells))
-    return out, first
+    return first
+
+
+def _numbered(chain, found, tables):
+    """「１．業務概要」を節（「1.」）、その下の「１-１ 業務の目的」を項（「1-1」）にする。"""
+    out, at = [], []
+    bounds = [idx for _, _, _, idx in chain] + [10 ** 9]
+    for j, (k, title, page, idx) in enumerate(chain):
+        out.append(Heading(2, f"{k}.", title, page))
+        at.append(idx)
+        sub = 0
+        for nums, t, pg, i in found:
+            if bounds[j] < i < bounds[j + 1] and len(nums) == 2 and nums[0] == k and nums[1] == sub + 1:
+                sub = nums[1]
+                out.append(Heading(3, f"{k}-{sub}", t, pg))
+                at.append(i)
+    return out, _owners(out, at, tables)
 
 
 # ---- 特記仕様書の業務内容との対比（目安） ----
@@ -178,6 +237,14 @@ def work_items(project: Path) -> tuple[list[str], str]:
     return [], ""
 
 
+def _near(a: str, b: str, n: int = 4) -> bool:
+    """どちらかがもう一方を含むか、n 文字以上続けて同じところがあるか（「新技術等の活用の検討」と「新技術の活用の検討」）。"""
+    if a in b or (len(b) >= 3 and b in a):
+        return True
+    short, long_ = (a, b) if len(a) <= len(b) else (b, a)
+    return len(short) >= n and any(short[i:i + n] in long_ for i in range(len(short) - n + 1))
+
+
 def contrast(project: Path, heads: list[Heading]) -> tuple[list[str], list[str], str]:
     """（特記仕様書の業務内容にない章, 章・節・項の見出しにない業務内容の項目, 特記仕様書のファイル名）。言葉だけの目安。"""
     items, name = work_items(project)
@@ -185,10 +252,10 @@ def contrast(project: Path, heads: list[Heading]) -> tuple[list[str], list[str],
         return [], [], ""
     titles = [_flatn(h.title) for h in heads]
     flat_items = [_flatn(i) for i in items]
-    missing = [i for i, fi in zip(items, flat_items) if not any(fi in t or (len(t) >= 3 and t in fi) for t in titles)]
+    missing = [i for i, fi in zip(items, flat_items) if not any(_near(fi, t) for t in titles)]
     extra = []
     for h in heads:
-        if h.level != 1:
+        if h.level != 1 or h.number.endswith("編"):   # 「第n編」は業務内容よりまとまりが大きいので比べない
             continue
         t = _flatn(h.title)
         if any(c in t for c in _COMMON_CHAPTERS) or "要確認" in t:
@@ -293,7 +360,7 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
     words = r.words
     heads: list[Heading] = []
     for ch in doc.chapters:
-        heads.append(Heading(1, f"第{ch.no}章", _mask(ch.title, words), ch.first_page))
+        heads.append(Heading(1, f"第{ch.no}{ch.unit}", _mask(ch.title, words), ch.first_page))
         body_path = r.path / ch.file
         body = body_path.read_text(encoding="utf-8").splitlines() if body_path.exists() else []
         secs, first = scan(ch.no, body)
@@ -339,9 +406,9 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
             current = groups.setdefault(h.number, [])
         current.append(h)
     for ch in doc.chapters:
-        mine = groups.get(f"第{ch.no}章", [])
+        mine = groups.get(f"第{ch.no}{ch.unit}", [])
         title = mine[0].title
-        out = [f"# 第{ch.no}章 {title}", ""]
+        out = [f"# 第{ch.no}{ch.unit} {title}", ""]
         for i, h in enumerate(mine):
             if h.level > 1:
                 out += ["#" * h.level + f" {h.number} {h.title}", ""]
@@ -402,7 +469,7 @@ def _plan(project: Path, led, r, doc, name: str, heads: list[Heading], force: bo
            f"今回の業務台帳・特記仕様書から書く。章・節の構成は技術者が決める。", "",
            f"業務名：{led.get('業務名') or '[要確認：業務名]'}", ""]
     for i, h in enumerate(heads):
-        number = h.number.removeprefix("第").removesuffix("章") + "." if h.level == 1 else h.number
+        number = h.number.removeprefix("第").rstrip("章編") + "." if h.level == 1 else h.number
         out += ["#" * (h.level + 1) + f" {number} {h.title}", ""]
         out += table_md(h, unit)
         nxt = heads[i + 1] if i + 1 < len(heads) else None
@@ -415,7 +482,7 @@ def _plan(project: Path, led, r, doc, name: str, heads: list[Heading], force: bo
         if not plancheck._match(titles, words, nots):
             added.append(item)
     if added:
-        n = max((int(h.number.removeprefix("第").removesuffix("章")) for h in heads if h.level == 1), default=0)
+        n = max((int(h.number.removeprefix("第").rstrip("章編")) for h in heads if h.level == 1), default=0)
         for k, item in enumerate(added, n + 1):
             out += [f"## {k}. {item}", "",
                     f"[要確認：{plancheck.BASIS}の記載事項「{item}」。参考の業務計画書の見出しにないので補った。"

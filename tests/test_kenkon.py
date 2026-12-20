@@ -3914,3 +3914,70 @@ def test_pdf_parallel_pages(tmp_path):
     assert len(empty) == pdftext.PARALLEL_PAGES + 2 and f"===== 大きい.pdf p.{pdftext.PARALLEL_PAGES + 2} =====" in text
     got = pdftext._parallel(f, 3)
     assert got is None or got == ["", "", ""]
+
+
+BRIDGE_TEXT = """===== 報告書.pdf p.1 =====
+一般国道９９９号外 　架空市　仮名橋外
+橋梁定期点検業務委託　９９９号外その１（道路メンテ）
+報　告　書
+===== 報告書.pdf p.2 =====
+目          次
+第１編 橋梁点検概要
+ 1.業務概要                      ------------------------------ 1-  1
+第２編 橋梁点検結果
+2.1 橋梁点検結果一覧       ------------------------------ 2-  1
+===== 報告書.pdf p.3 =====
+第３編 参考資料
+3.1 業務計画書
+第４編 打合せ記録簿
+===== 報告書.pdf p.4 =====
+１．業務概要
+１-１ 業務の目的
+　本業務は、仮名橋外の橋梁定期点検を実施する。仮名橋は架空市にある。仮名跨線橋、仮名跨線橋。中空床版橋、中空床版橋。宇都宮仮名線橋梁、宇都宮仮名線橋梁。
+１-２ 業務概要
+２．実施方針
+２-１　業務方針
+===== 報告書.pdf p.5 =====
+第２編　橋梁点検結果
+2.1　橋梁点検結果一覧
+2.2　橋梁点検結果
+1. 橋梁緒元
+2. 点検・調査履歴
+3. 補修・補強履歴
+===== 報告書.pdf p.6 =====
+第３編　参考資料
+3.1 業務計画書
+1. 裏込砕石(RC40) t=20cm
+2. 均しｺﾝｸﾘｰﾄ (18-8-25)
+===== 報告書.pdf p.7 =====
+第４編　打合せ記録簿
+"""
+
+
+def test_outline_hen_bridge(sample, monkeypatch):
+    """「第n編」で分ける報告書（本文に「第１編」の見出しがなく目次にだけある。目次は2ページ）、
+    「１．業務概要」の下の「１-１」、節の下の「1. 橋梁緒元」…、数字を含む材料の行は見出しにしない。"""
+    from kenkon import outline, pdftext, references
+    p = sample("bridge")
+    shutil.rmtree(p / "drafts", ignore_errors=True)
+    d = references.ensure_root(p.parent) / "橋梁点検" / "参考B"
+    d.mkdir(parents=True)
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    monkeypatch.setattr(pdftext, "extract", lambda path: (BRIDGE_TEXT, []))
+    res = references.prepare(p.parent)
+    (ref,) = [r for r in res.refs if r.name == "参考B"]
+    assert [(c.no, c.title, c.unit, c.first_page) for c in ref.docs[0].chapters] == [
+        (1, "橋梁点検概要", "編", 4), (2, "橋梁点検結果", "編", 5), (3, "参考資料", "編", 6), (4, "打合せ記録簿", "編", 7)]
+    assert "| 第2編 | 橋梁点検結果 |" in (d / references.INDEX_NAME).read_text(encoding="utf-8")
+    res = outline.run(p, ref="橋梁点検/参考B")
+    got = [(h.level, h.number, h.title) for h in res.headings]
+    assert got[:6] == [(1, "第1編", "橋梁点検概要"), (2, "1.", "業務概要"), (3, "1-1", "業務の目的"), (3, "1-2", "業務概要"),
+                       (2, "2.", "実施方針"), (3, "2-1", "業務方針")]
+    assert (3, "1.", "橋梁緒元") in got and (3, "3.", "補修・補強履歴") in got
+    assert not any("裏込" in t or "均し" in t for _, _, t in got)
+    ch1 = (p / "drafts" / "報告書_第1章_橋梁点検概要.md").read_text(encoding="utf-8")
+    assert ch1.startswith("# 第1編 橋梁点検概要\n\n## 1. 業務概要\n\n### 1-1 業務の目的")
+    words = references.read_words(d / references.WORDS_NAME)
+    assert "仮名橋" in words and "仮名跨線橋" in words and "架空市" in words
+    assert "中空床版橋" not in words and "宇都宮仮名線橋" not in words and not any(w.startswith("梁") for w in words)
+    assert outline._near("新技術等の活用の検討", "新技術の活用の検討") and not outline._near("計画準備", "業務計画書")

@@ -84,7 +84,7 @@ def check(project: Path, chs: list[Chapter]) -> list[str]:
             notes.append("章の番号が飛んでいます：" + "、".join(f"第{n}章" for n in missing) + " の下書きがありません")
     outline = Path(project) / "drafts" / OUTLINE
     if outline.exists():
-        planned = sorted({_no(m) for m in re.findall(r"第([0-9０-９]+)章", outline.read_text(encoding="utf-8"))})
+        planned = sorted({_no(m) for m in re.findall(r"第([0-9０-９]+)[章編]", outline.read_text(encoding="utf-8"))})
         lack = [n for n in planned if n not in nos]
         if lack:
             notes.append("章立て（" + OUTLINE + "）にあって下書きがない章：" + "、".join(f"第{n}章" for n in lack))
