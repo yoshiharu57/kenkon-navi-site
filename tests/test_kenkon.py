@@ -4099,3 +4099,16 @@ def test_outline_split_number_and_bullets(sample):
         "===== 特記仕様書.pdf p.1 =====\n第３条 業務内容\n【設計業務】\n（１） 電線共同溝詳細設計\n   図面で明示した範囲の設計を行う。\n"
         "   ・設計計画\n   ・管路部設計\n   ・平面、縦断線形設計\n第４条 打合せ協議\n・業務着手時\n", encoding="utf-8")
     assert outline.work_items(p)[0] == ["電線共同溝詳細設計", "設計計画", "管路部設計"]
+
+
+def test_work_items_plain_numbered_spec(sample):
+    """「第n条」のない特記仕様書（「３ 業務内容」の下に「○歩道詳細設計」「（１）設計計画」…）の業務内容の項目。"""
+    from kenkon import outline
+    p = sample("design")
+    t = p / "input" / "_text"
+    t.mkdir(parents=True, exist_ok=True)
+    (t / "特記仕様書.txt").write_text(
+        "===== 特記仕様書.pdf p.1 =====\n１ 定義\n（１）この仕様書は、設計業務委託に適用する。\n２ 業務目的\n本業務は…\n"
+        "３ 業務内容\n○歩道詳細設計\n（１）設計計画\n（２）平面設計\n○電線共同溝予備設計\n（１）設計計画\n（２）管路部設計\n"
+        "○その他、担当者との打合せによる\n４ 打合せ協議\n（１）業務着手時\n", encoding="utf-8")
+    assert outline.work_items(p)[0] == ["歩道詳細設計", "設計計画", "平面設計", "電線共同溝予備設計", "管路部設計"]

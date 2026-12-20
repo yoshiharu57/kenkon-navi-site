@@ -242,7 +242,20 @@ def work_items(project: Path) -> tuple[list[str], str]:
                     items.append(title)
 
         caption, art = "", ""
+        # 「第n条」のない特記仕様書は「３ 業務内容」「４ 打合せ協議」のような番号つきの行を条とみなす
+        plain = not any(_ARTICLE.match(x) for x in lines)
         for ln in lines:
+            if plain:
+                mp = re.match(r"^\s*[0-9０-９]{1,2}[\s　]+(?P<t>[^\s　、。（(].{1,11})\s*$", ln)
+                if mp:
+                    art = re.sub(r"[\s　]", "", mp.group("t"))
+                    inside = "業務内容" in art
+                    continue
+                mg = re.match(r"^\s*[○◯●■□◆◇]\s*(?P<t>[^\s　].{1,19}?)\s*$", ln)
+                if mg and inside:   # 「○歩道詳細設計」「○電線共同溝予備設計」
+                    if not re.search(r"[、。]", mg.group("t")):
+                        add(mg.group("t"))
+                    continue
             mc = _CH_SPEC.match(ln)
             if mc:
                 in_chapter = "業務内容" in mc.group("title")
