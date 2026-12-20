@@ -3565,6 +3565,8 @@ def test_outline_plan(sample, monkeypatch):
                               "使用する主な機器", "その他"], 7):
         assert f"## {k}. {item}" in md
     assert any("補いました" in n for n in res.notes)
+    # 補った章でも、記録から作れる表の印を入れる
+    assert "## 10. 使用する主な機器\n\n[要確認：" in md and "〔使用する主な機器〕" in md and "〔使用する技術基準〕" in md
     assert not [r for r in plancheck.run(p).rows if r.group.startswith("第1112条") and r.state == plancheck.MISSING]
     assert not any((p / "drafts").glob("報告書_第*章*.md"))
     # 既にあれば書き換えない

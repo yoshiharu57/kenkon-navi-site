@@ -1120,9 +1120,11 @@ def _plan(project: Path, led, r, doc, name: str, heads: list[Heading], force: bo
     if added:
         n = max((int(h.number.removeprefix("第").rstrip("章編")) for h in heads if h.level == 1), default=0)
         for k, item in enumerate(added, n + 1):
+            pf = prefill(item.split("（")[0], project, led)   # 業務台帳・記録から埋められる項目（〔成果品〕〔使用する主な機器〕など）
             out += [f"## {k}. {item}", "",
                     f"[要確認：{plancheck.BASIS}の記載事項「{item}」。参考の業務計画書の見出しにないので補った。"
-                    "今回の業務台帳・特記仕様書から書くか、ほかの章に含めるなら見出しを合わせる]", ""]
+                    + ("下の内容を確かめ、" if pf else "今回の業務台帳・特記仕様書から書くか、")
+                    + "ほかの章に含めるなら見出しを合わせる]", ""] + (pf or [])
         res.notes.append("第1112条の記載事項のうち参考の業務計画書の見出しにないものを章として補いました："
                          + "、".join(added))
     if target.exists() and not force:
