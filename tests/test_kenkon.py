@@ -4437,3 +4437,12 @@ def test_outline_binder_chapters(sample, monkeypatch):
     assert "本文を書かず、照査報告書" in ch4
     assert outline.binder("業務概要") is None
     assert any("3章は、本文を書かずに" in n for n in res.notes) and any("見出し 2個" in n for n in res.notes)
+    # 報告書をまとめるとき、綴じる成果があるかを知らせる
+    from kenkon import report
+    shutil.rmtree(p / "output", ignore_errors=True)
+    (p / "output").mkdir()
+    (p / "output" / "照査報告書.docx").write_bytes(b"x")
+    notes = report.run(p).notes
+    assert any("第2章" in n and "綴じる成果（数量計算書" in n and "まだありません" in n for n in notes)
+    assert any("第3章" in n and "綴じる成果（打合せ記録簿" in n and "まだありません" in n for n in notes)
+    assert any("第4章" in n and "綴じる成果があります（照査報告書.docx）" in n for n in notes)

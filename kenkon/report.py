@@ -90,6 +90,15 @@ def check(project: Path, chs: list[Chapter]) -> list[str]:
             notes.append("章立て（" + OUTLINE + "）にあって下書きがない章：" + "、".join(f"第{n}章" for n in lack))
     else:
         notes.append(f"章立て（drafts/{OUTLINE}）がありません。章の過不足は確かめていません")
+    from .outline import binder_of
+    for c in chs:
+        b = binder_of(c.title.split(" ", 1)[-1]) if "本文を書かず" in c.path.read_text(encoding="utf-8") else None
+        if b and b[2]:
+            found = [f for g in b[2] for f in sorted(Path(project).glob(g))]
+            if found:
+                notes.append(f"{c.path.name}: 綴じる成果があります（{'、'.join(f.name for f in found[:3])}）。Word の報告書には入らないので、印刷・電子納品で綴じる")
+            else:
+                notes.append(f"{c.path.name}: 綴じる成果（{b[1]}）がまだありません")
     for c in chs:
         first = next((l for l in c.path.read_text(encoding="utf-8").splitlines() if l.strip()), "")
         if not re.match(r"^#\s", first.strip()):
