@@ -78,7 +78,7 @@ def check_text(name: str, text: str, led: ledger_mod.Ledger, terms) -> list[Find
             # 「業務名：…」や表の「| 業務名 | … |」のように、項目名として書かれた行だけを見る
             m = re.match(rf"^[\s\-*・|（(\d.)）]*{label}\s*[:：|]\s*(.+)$", line)
             expected = str(led.get(key) or "")
-            if m and expected:
+            if m and expected and not expected.startswith("[要確認"):   # 台帳も確認待ちなら比べない
                 value = m.group(1).split("|")[0].strip()
                 if value and expected not in value and value not in expected:
                     findings.append(Finding(name, no, "台帳との不一致", f"{label}が業務台帳と異なります（書類: {value} ／ 台帳: {expected}）"))

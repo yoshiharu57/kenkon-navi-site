@@ -31,6 +31,7 @@ PLAN_NAME = "業務計画書.md"
 KINDS = ("報告書", "業務計画書")
 _PAGE = re.compile(r"^===== p\.(\d+) =====$")
 _SECTION = re.compile(r"^\s*(?P<nums>[0-9０-９]{1,2}(?:\s*[.．\-－]\s*[0-9０-９]{1,2}){1,2})[.．]?[\s　]*(?P<title>[^\s0-9０-９.．].{0,34}?)\s*$")
+_NUM_ONLY = re.compile(r"^\s*[0-9０-９]{1,2}\s*[.．\-－]\s*[0-9０-９]{1,2}\s*$")
 _PAREN = re.compile(r"^\s*[（(](?P<n>[0-9０-９]{1,2})[）)][\s　]*(?P<title>[^\s0-9０-９].{0,29}?)\s*$")
 _JP = re.compile(r"[ぁ-んァ-ヶ一-龥々]")
 _ROUTE = re.compile(r"(?:一般)?(?:国道|県道|主要地方道|市道|町道|村道)\s*[0-9]+\s*号(?:線)?")
@@ -103,6 +104,11 @@ def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, 
         if references._TOC_LINE.search(ln):
             continue
         m = _SECTION.match(ln)
+        if not m and _NUM_ONLY.match(ln):
+            # 「２－１」だけの行の次の行が題名（「計画路線の位置づけ」）
+            nxt = next((x for x in body[idx + 1:idx + 3] if x.strip()), "")
+            if nxt and not _PAGE.match(nxt.strip()) and len(nxt.strip()) <= 30 and "。" not in nxt:
+                m = _SECTION.match(ln.rstrip() + " " + nxt.strip())
         if not m:
             mp = _PAREN.match(ln)
             if mp:
@@ -120,7 +126,7 @@ def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, 
                     singles.append((references._num(mn.group("no")), title, page, idx))
             continue
         title = m.group("title").strip()
-        if not (_JP.match(title[0]) or title[0] in "（(「【") or re.search(r"[、。]", title):
+        if not (_JP.match(title[0]) or title[0] in "（(「【") or "。" in title or ("、" in title and len(title) > 15):
             continue
         found.append((_nums(m.group("nums")), title, page, idx))
     chain, want = [], 1
@@ -136,7 +142,9 @@ def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, 
         return _numbered(chain, found, tables)
     out, at, sec, sub, paren, lost = [], [], 0, 0, 0, False
     for nums, title, page, idx in found:
-        if len(nums) == 2 and nums[0] == no and nums[1] == sec + 1:
+        if len(nums) == 2 and nums[0] == no and (nums[1] == sec + 1 or (
+                sec and nums[1] == sec + 2 and not any(n == [no, sec + 1] and i > idx for n, _, _, i in found))):
+            # 本文にない節が1つあっても（目次にだけある「３－６」）、後に出てこなければ次の節から続ける
             sec, sub, paren, lost = nums[1], 0, 0, False
             out.append(Heading(2, f"{no}.{sec}", title, page))
             at.append(idx)
@@ -233,7 +241,7 @@ def work_items(project: Path) -> tuple[list[str], str]:
                 if title not in items and title not in _SKIP_ITEMS:
                     items.append(title)
 
-        caption = ""
+        caption, art = "", ""
         for ln in lines:
             mc = _CH_SPEC.match(ln)
             if mc:
@@ -248,10 +256,15 @@ def work_items(project: Path) -> tuple[list[str], str]:
                 inside = "業務内容" in ln or "業務内容" in caption or in_chapter
                 caption = ""
                 ma = _ART_TITLE.match(ln)
+                art = ma.group("title") if ma else ""
                 if in_chapter and ma:
-                    add(ma.group("title"))
+                    add(art)
                 continue
             if not inside:
+                continue
+            mb = re.match(r"^\s*[・･]\s*(?P<title>[^\s　].{1,19}?)\s*$", ln)
+            if mb and items and art not in _SKIP_ITEMS:   # 「（１）電線共同溝詳細設計」の下の「・設計計画」「・管路部設計」…
+                add(mb.group("title"))
                 continue
             m = _ITEM.match(ln)
             if m:

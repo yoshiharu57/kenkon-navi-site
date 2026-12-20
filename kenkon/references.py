@@ -82,7 +82,8 @@ _GENERIC = re.compile(r"河川$|^(?:左岸|右岸|左右岸)?(?:上流|下流)?(
                       r"|式橋$|溶接橋$|^落橋$|^(?:等|号|県|栃木県|都道府県|市|町)橋$|型川$|^用川$|支川$|^水路トンネル$"
                       r"|^(?:版|斜|現|既存|既設|架|管内|各種|他|両|床板|床版|溝|考|当|同|新設|旧)橋$|側橋$|実施橋$|管内橋$"
                       r"|^梁|^土木事務所$|都市$|^(?:町村|郡市|幹川|支沢|本沢|渓流沢|木橋|徒橋|桟道橋|吊橋)$"
-                      r"|(?:特別|施設|集中|計画|指定|保全|対象|周辺|上流|下流|流域|危険|警戒)地区$|区域|^[ノ]|^号沢$|^草地区$")
+                      r"|(?:特別|施設|集中|計画|指定|保全|対象|周辺|上流|下流|流域|危険|警戒)地区$|区域|^[ノ]|^号沢$|^草地区$"
+                      r"|(?:側|部|工区|^各|^当該|^前後|^主要)交差点$|^(?:発注|管理|担当|所管|関係)(?:土木)?事務所$|業務委託")
 _COVER_PLACE = re.compile(r"^[一-龥々ヶ]{1,4}[市町村][一-龥々ヶノ]{2,6}$")
 _CHISAKI = re.compile(r"[市町村]([一-龥々ヶ]{2,6}?)(?:地先|地内|外(?![一-龥々ヶ]))")
 _GENERIC_PREFIX = ("既設", "新設", "対象", "当該", "上部", "下部", "本", "各", "全", "同", "仮", "旧", "大", "小", "中小", "その他", "鋼", "単純", "連続", "中空", "箱桁", "合成", "鈑桁", "トラス")
@@ -272,20 +273,29 @@ def _headings(pg: list[tuple[int, list[str]]], pattern: re.Pattern, start: int |
 def chapters(text: str) -> tuple[list[Chapter], list[list[str]]]:
     """章の一覧と、章ごとの本文（ページの区切りつき）。「第n章」がなければ「n. 題名」で分ける。"""
     pg = pages(text)
-    unit = "編"
-    heads = _hen(pg)               # 「第１編 …」「第２編 …」（編の中の「第n章」はその編の本文に入る）
-    if len(heads) < 2:
-        unit = "章"
-        heads = _headings(pg, _CHAPTER)
-    if len(heads) < 2:
-        heads = _headings(pg, _SECTION_MARK)   # 「§１．計画準備」（砂防の報告書など）
-    divider = False
-    if len(heads) < 2:
-        # 「１．業務概要」「２．電線共同溝整備計画書」…：章の扉のページ（文字の行が3行以下）の見出しを先に使う
-        heads = _headings(_divider(pg), _NUMBERED)
-        divider = len(heads) >= 2
-    if len(heads) < 2:
-        heads = _headings(pg, _NUMBERED)
+    total = len(pg) or 1
+    early = max(pg[0][0] if pg else 1, 1) + total * 0.3
+    # 分け方の候補（上から順に優先）。報告書の終わりに綴じた概要書などにだけある「第n章」に引っぱられないよう、
+    # 最初の見出しが報告書の前の3割にある分け方を先に使う
+    tries = [("編", False, lambda: _hen(pg)),                                   # 「第１編 …」
+             ("章", False, lambda: _headings(pg, _CHAPTER)),                     # 「第１章 …」
+             ("章", False, lambda: _headings(pg, _SECTION_MARK)),                # 「§１．計画準備」
+             ("章", True, lambda: _headings(_divider(pg), _NUMBERED))]           # 章の扉のページの「１．業務概要」
+    found = []
+    for unit_, div_, fn in tries:
+        h = fn()
+        if len(h) >= 2:
+            found.append((unit_, div_, h))
+    pick = next((f for f in found if f[2][0][1] <= early), found[0] if found else None)
+    if pick is None:
+        unit, divider, heads = "章", False, _headings(pg, _NUMBERED)
+        # 「1.業務概要」が報告書の前の方から始まるなら、それで分ける
+    else:
+        unit, divider, heads = pick
+        if heads[0][1] > early:
+            num = _headings(pg, _NUMBERED)
+            if len(num) >= 2 and num[0][1] <= early:
+                unit, divider, heads = "章", False, num
     if len(heads) < 2:
         return [], []
     flat: list[tuple[int, str]] = []  # (ページ, 行)。ページの区切りも行として残す
@@ -355,6 +365,9 @@ def candidates(text: str, first_page: str = "", allowed: list[str] | None = None
             words.append(re.split(r"その[0-9０-９]+", s)[0] or s)   # 「熊ノ草一号沢その３２…」の「熊ノ草一号沢」
         elif _COVER_PLACE.match(s):
             words.append(s)       # 表紙の業務箇所（「塩谷町上寺島」）
+        mr = re.search(r"(?:国道|県道|地方道|市道|町道|村道)([一-龥々ヶ]{2,10}線)", s)
+        if mr:
+            words.append(mr.group(1))   # 表紙の路線名（「一般県道 佐川野友沼線」の「佐川野友沼線」）
     count = Counter(_PREFIX.sub("", m.group(0)) for m in _NAME.finditer(text))
     for w, c in count.most_common():
         if len(w) < 2 or w in _STOP or _GENERIC.search(w) or (not w.endswith("土木事務所") and any(len(s) >= 3 and w.endswith(s) and not _proper(w[:-len(s)]) for s in _STOP)):
@@ -366,6 +379,8 @@ def candidates(text: str, first_page: str = "", allowed: list[str] | None = None
             words.append(m.group(1))
     for m in _PERSON.finditer(text):
         name = re.sub(r"\s+", " ", m.group("name"))
+        if " " in name and min(len(x) for x in name.split(" ")) < 2 and len(name.replace(" ", "")) < 4:
+            continue   # 「渡 部」のような1文字ずつの切れ端
         if not any(x in name for x in _NOT_NAME):
             words.append(name)
     from .docx_writer import company_info

@@ -4082,3 +4082,20 @@ def test_reference_allowed_words(sample, monkeypatch):
     (p / "drafts" / "報告書_第1章_業務概要.md").write_text("# 第1章 業務概要\n\n照査技術者は架空 一郎とする。架空川大橋。\n", encoding="utf-8")
     hits = [f.message for f in check.run(p)[2] if f.kind == "参考報告書の言葉"]
     assert len(hits) == 1 and "架空川大橋" in hits[0]
+
+
+def test_outline_split_number_and_bullets(sample):
+    """「２－１」だけの行の次の行が題名の節、「、」を含む短い節の題名、本文にない節を1つ飛ばした続きの節、
+    特記仕様書の「（１）電線共同溝詳細設計」の下の「・設計計画」などの業務内容の項目。"""
+    from kenkon import outline
+    body = ["===== p.3 =====", "２．設計区間の現況", "２－１ ", "計画路線の位置づけ  ", "本文。", "２－２ 周辺状況",
+            "２－３ 管路部、特殊部、地上機器部", "２－５ コスト縮減計画"]
+    got = [(h.number, h.title) for h in outline.sections(2, body)]
+    assert got == [("2.1", "計画路線の位置づけ"), ("2.2", "周辺状況"), ("2.3", "管路部、特殊部、地上機器部"), ("2.5", "コスト縮減計画")]
+    p = sample("design")
+    t = p / "input" / "_text"
+    t.mkdir(parents=True, exist_ok=True)
+    (t / "特記仕様書.txt").write_text(
+        "===== 特記仕様書.pdf p.1 =====\n第３条 業務内容\n【設計業務】\n（１） 電線共同溝詳細設計\n   図面で明示した範囲の設計を行う。\n"
+        "   ・設計計画\n   ・管路部設計\n   ・平面、縦断線形設計\n第４条 打合せ協議\n・業務着手時\n", encoding="utf-8")
+    assert outline.work_items(p)[0] == ["電線共同溝詳細設計", "設計計画", "管路部設計"]
