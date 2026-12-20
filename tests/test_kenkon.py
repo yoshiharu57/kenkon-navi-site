@@ -4184,3 +4184,27 @@ def test_reference_copies_slightly_changed_quote(sample, monkeypatch):
     assert references.copies(p, ledger.load(p), [("drafts/a.md", sentence)]) == []
     (t / "特記仕様書.txt").unlink()
     assert len(references.copies(p, ledger.load(p), [("drafts/a.md", sentence)])) == 1
+
+
+def test_reference_words_generic_and_fragments():
+    """写さない言葉の候補から、一般的な言葉（平面交差点・鋼桁橋・風致地区・年度市など）と、
+    長い名前の後ろのかけら（「仮名岡市」の「岡市」）を外す。「水系仮名川」は「仮名川」にする。"""
+    from kenkon import references
+    text = ("仮名岡市と仮名岡市。平面交差点、平面交差点。起点交差点、起点交差点。鋼桁橋、鋼桁橋。風致地区、風致地区。"
+            "令和5年度市、令和5年度市。利根水系仮名川、利根水系仮名川。仮名橋と仮名橋。")
+    words = references.candidates(text)
+    assert "仮名岡市" in words and "仮名川" in words and "仮名橋" in words
+    for w in ("岡市", "平面交差点", "起点交差点", "鋼桁橋", "風致地区", "年度市", "水系仮名川"):
+        assert w not in words, w
+
+
+def test_work_items_circled_numbers(sample):
+    """特記仕様書の「（２）道路詳細設計（Ｂ）」の下の「① 設計計画及び施工計画」のような丸数字の項目。"""
+    from kenkon import outline
+    p = sample("design")
+    t = p / "input" / "_text"
+    t.mkdir(parents=True, exist_ok=True)
+    (t / "特記仕様書.txt").write_text(
+        "===== 特記仕様書.pdf p.1 =====\n第３条 業務内容\n（１）道路詳細設計（Ｂ）\n  ① 設計計画及び施工計画\n   ② 現地踏査\n"
+        "第４条 赤黄チェックの実施\n① 成果品をとりまとめるにあたって、設計図を確認する。\n", encoding="utf-8")
+    assert outline.work_items(p)[0] == ["道路詳細設計（Ｂ）", "設計計画及び施工計画", "現地踏査"]
