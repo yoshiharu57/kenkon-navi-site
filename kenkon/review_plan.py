@@ -83,6 +83,6 @@ def expand(text: str, project: Path) -> str:
 
 
 def expand_all(text: str, project: Path) -> str:
-    """Word にするときの差し込み（〔業務工程表〕〔照査計画〕）。"""
-    from . import schedule
-    return expand(schedule.expand(text, Path(project)), Path(project))
+    """Word にするときの差し込み（〔業務工程表〕〔照査計画〕〔橋梁点検結果一覧〕〔第三者被害の記録〕）。"""
+    from . import bridgetables, schedule
+    return bridgetables.expand(expand(schedule.expand(text, Path(project)), Path(project)), Path(project))

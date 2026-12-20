@@ -4466,3 +4466,34 @@ def test_outline_force_moves_old_chapters(sample, monkeypatch):
     moved = p / "drafts" / outline.OLD_DIR / "報告書_第3章_前の章.md"
     assert moved.exists() and "技術者が書いた本文" in moved.read_text(encoding="utf-8")
     assert [c.no for c in report.chapters(p)] == [1, 2] and any("_前のひな形" in n for n in res.notes)
+
+
+def test_bridge_report_tables(sample):
+    from kenkon import bridgetables, outline, review_plan, thirdparty
+    p = sample("bridge")
+    led = ledger.load(p)
+    # ひな形：橋梁点検の業務では、点検結果の一覧・応急措置・点検調書の節を表の差し込みと綴じる節にする
+    assert outline.prefill("橋梁点検結果一覧", p, led)[0] == bridgetables.RESULTS
+    assert outline.prefill("応急措置", p, led)[0] == bridgetables.THIRDPARTY
+    assert "なし" in outline.prefill("緊急的な対策が必要と判断される損傷", p, led)[0]
+    assert "この節は本文を書かず" in outline.prefill("橋梁点検調査資料", p, led)[0]
+    assert outline.binder_of("点検調書")[2] == ("output/点検調書_*.xlsx", "output/点検記録様式_*.xlsx")
+    assert outline.prefill("応急措置", p, ledger.load(sample("design"))) is None   # 設計業務では差し込まない
+    # 区分が確定していなければ [要確認]（区分（案）III は書かない）
+    text = review_plan.expand_all(f"## 点検結果\n\n{bridgetables.RESULTS}\n\n## 応急措置\n\n{bridgetables.THIRDPARTY}\n", p)
+    row = next(x for x in text.splitlines() if x.startswith("| 1 |"))
+    assert "サンプル橋" in row and "町道サンプル線" in row and "24.5m" in row and "昭和53年度" in row
+    assert "[要確認：健全性の診断の区分" in row and "III" not in row.replace("[要確認", "")
+    assert "区分が確定していない橋：1橋" in text
+    assert "[要確認：第三者被害の記録（drafts/第三者被害の記録.csv）がない" in text
+    # 技術者が確定し、記録を書くと表になる
+    src = (p / "bridge" / "inspection.yaml").read_text(encoding="utf-8")
+    src = src.replace("  健全性の診断の区分: null\n  確定者: \"\"", "  健全性の診断の区分: III\n  確定者: 点検 太郎")
+    (p / "bridge" / "inspection.yaml").write_text(src, encoding="utf-8")
+    thirdparty.write_list(p / "drafts" / thirdparty.LIST_NAME, [
+        thirdparty.Record("サンプル橋", "2026-10-15", "G1桁端部", "腐食片の浮き", "たたき落とし", "2026-10-15", "浮きなし", "", "不要")])
+    text = review_plan.expand_all(f"{bridgetables.RESULTS}\n\n{bridgetables.THIRDPARTY}\n", p)
+    row = next(x for x in text.splitlines() if x.startswith("| 1 | サンプル橋 | 町道"))
+    assert "| III | II | II→III（上がった） |" in row
+    assert "点検した橋：1橋（III 1橋）" in text and "[要確認" not in text
+    assert "| 1 | サンプル橋 | G1桁端部 | 腐食片の浮き | たたき落とし | 令和8年10月15日 | 浮きなし | 不要 |" in text
