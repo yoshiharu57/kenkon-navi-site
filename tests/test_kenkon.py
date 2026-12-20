@@ -4318,8 +4318,19 @@ def test_outline_prefill_from_spec_and_ledger(sample, monkeypatch):
     ch1 = next((p / "drafts").glob("報告書_第1章*.md")).read_text(encoding="utf-8")
     assert "## 1.1 業務の目的\n\n本業務は、仮名川の河道詳細設計を行い、工事に必要な資料を作成することを目的とする。（特記仕様書 第2条）" in ch1
     assert "| 業務名 | 〔業務名〕 |" in ch1 and "| 受注者 | 株式会社ダイミック |" in ch1
-    assert "| 1 | 設計計画 | [要確認] | [要確認] |" in ch1 and "| 2 | 現地踏査 |" in ch1
-    assert "- 令和5年度 測量業務委託 仮名川その1" in ch1
+    # 業務台帳に業務内容があれば 〔業務項目〕（特記仕様書の項目は確かめる行に出す）、貸与資料は 〔貸与資料〕
+    assert "## 1.3 業務項目\n\n〔業務項目〕" in ch1 and "特記仕様書（特記仕様書）の業務内容の項目：設計計画、現地踏査。" in ch1
+    assert "## 1.4 貸与資料\n\n〔貸与資料〕" in ch1
+    from kenkon import loans, review_plan
+    body = review_plan.expand_all(ch1, p)
+    assert "| 1 | 道路詳細設計 | 0.8 | km | 2車線 |" in body and "| 2 | 現地踏査 | 1 | 式 |  |" in body
+    assert "| 1 | 令和5年度 測量業務委託 仮名川その1 |  |  |  |" in body and "業務台帳の貸与資料から" in body
+    loans.write_list(p / "drafts" / loans.LIST_NAME, [loans.Loan("架空の測量成果", "2026-06-03", "電子データ")])
+    assert "| 1 | 架空の測量成果 | 電子データ | 令和8年6月3日 |  |" in review_plan.expand_all("〔貸与資料〕", p)
+    # 業務台帳に業務内容がなければ、これまでどおり特記仕様書の項目の表
+    led2 = ledger.load(p)
+    led2.data["業務内容"] = []
+    assert "| 1 | 設計計画 | [要確認] | [要確認] |" in "\n".join(outline.prefill("業務項目", p, led2))
     assert "## 1.5 位置図\n\n[要確認：この節の本文を" in ch1              # 写せない節はこれまでどおり
     assert res.filled == 4 and any("4節を、特記仕様書と業務台帳から写して埋めました" in n for n in res.notes)
     assert outline.prefill("位置図", p, led) is None

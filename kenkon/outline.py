@@ -427,20 +427,20 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
         return ["| 項目 | 内容 |", "|---|---|"] + [f"| {a} | {b} |" for a, b in rows] + ["", "（業務台帳から写した。〔〕は Word にするとき台帳の値になる）", ""]
     if t in ("業務項目", "業務内容", "実施項目"):
         items, name = work_items(project)
+        if any(isinstance(x, dict) and str(x.get("項目") or "").strip() for x in get("業務内容") or []):
+            out = ["〔業務項目〕", "", "（Word にするとき、業務台帳の業務内容（項目・数量・単位）の表に置き換わる）", ""]
+            if items:
+                out += [f"[要確認：特記仕様書（{Path(name).stem}）の業務内容の項目：{'、'.join(items)}。"
+                        "表にない項目を本文に書くか、業務台帳に足すかは技術者が決める。決めたらこの行を消す]", ""]
+            return out
         if not items:
             return None
         return (["| No. | 業務項目 | 単位 | 数量 |", "|---|---|---|---|"]
                 + [f"| {i} | {x} | [要確認] | [要確認] |" for i, x in enumerate(items, 1)]
                 + ["", f"（業務項目は特記仕様書（{Path(name).stem}）の業務内容の項目。単位・数量は設計書で確かめる）", ""])
-    lists = {
-        ("貸与資料", "借用資料"): ("貸与資料", "業務台帳の貸与資料"),
-    }
-    for names, (key, src) in lists.items():
-        if t in names:
-            vals = [str(v) for v in (get(key) or []) if str(v).strip()]
-            if not vals:
-                return None
-            return [f"- {v}" for v in vals] + ["", f"（{src}から写した）", ""]
+    if t in ("貸与資料", "借用資料", "貸与資料一覧"):
+        return ["〔貸与資料〕", "",
+                "（Word にするとき、貸与資料管理簿（drafts/貸与資料管理簿.csv）、なければ業務台帳の貸与資料の表に置き換わる）", ""]
     if t in ("成果品の内容、部数", "成果品の内容・部数", "成果品", "成果品の内容", "成果品一覧", "提出成果品"):
         return ["〔成果品〕", "",
                 "（Word にするとき、成果品の構成（delivery/成果品.yaml）、なければ業務台帳の成果品の表に置き換わる。部数は特記仕様書による）", ""]
