@@ -290,7 +290,12 @@ def _table(doc: Document, rows: list[list[str]], styled: bool = False) -> None:
     except KeyError:
         _borders(table)
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    size = 9.5 if ncols < 7 else 8   # 列の多い表（点検結果・確認種・協議事項など）は小さめの字
     for i, row in enumerate(rows):
+        trPr = table.rows[i]._tr.get_or_add_trPr()
+        trPr.append(OxmlElement("w:cantSplit"))      # 行の途中でページを分けない
+        if i == 0:
+            trPr.append(OxmlElement("w:tblHeader"))  # 見出しの行を次のページにも繰り返す
         for j in range(ncols):
             cell = table.cell(i, j)
             cell.paragraphs[0].text = ""
@@ -301,9 +306,9 @@ def _table(doc: Document, rows: list[list[str]], styled: bool = False) -> None:
                 else:
                     _add_inline(cell.paragraphs[0], text, None, None)
             elif i == 0:
-                _set_font(cell.paragraphs[0].add_run(text.replace("**", "")), HEAD_FONT, 9.5, bold=True)
+                _set_font(cell.paragraphs[0].add_run(text.replace("**", "")), HEAD_FONT, size, bold=True)
             else:
-                _add_inline(cell.paragraphs[0], text, 9.5)
+                _add_inline(cell.paragraphs[0], text, size)
     doc.add_paragraph()
 
 

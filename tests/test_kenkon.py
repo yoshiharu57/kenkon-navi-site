@@ -4838,3 +4838,17 @@ def test_articles_table(sample):
     (p / "drafts" / "業務計画書.md").write_text(f"# 業務計画書\n\n## 2 実施方針\n\n{roadwork.TOKEN}\n", encoding="utf-8")
     rows = [r for r in plancheck.run(p).rows if r.group == plancheck.KIND_GROUP]
     assert rows and all(r.state == plancheck.FOUND for r in rows)
+
+
+def test_docx_table_header_repeats(tmp_path):
+    from docx import Document
+    from docx.oxml.ns import qn
+    from kenkon.docx_writer import markdown_to_docx
+    md = "# 表\n\n| " + " | ".join(f"列{i}" for i in range(8)) + " |\n|" + "---|" * 8 + "\n" + \
+         "".join("| " + " | ".join(str(r * 10 + c) for c in range(8)) + " |\n" for r in range(60))
+    doc = Document(markdown_to_docx(md, tmp_path / "t.docx", draft=False))
+    t = doc.tables[-1]
+    assert t.rows[0]._tr.trPr.find(qn("w:tblHeader")) is not None          # 見出しの行を繰り返す
+    assert all(r._tr.trPr.find(qn("w:cantSplit")) is not None for r in t.rows)
+    assert t.rows[1]._tr.trPr.find(qn("w:tblHeader")) is None
+    assert t.cell(0, 0).paragraphs[0].runs[-1].font.size.pt == 8            # 列の多い表は小さめ
