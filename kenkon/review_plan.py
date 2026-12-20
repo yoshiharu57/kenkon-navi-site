@@ -18,7 +18,7 @@ TOKEN = "〔照査計画〕"
 
 
 def version_label(version: str) -> str:
-    """照査チェックリストの版（「2026年12月 社内整理（第2版案：…）」）を書類向けの和暦の短い表記にする。"""
+    """照査チェックリストの版（「2026年12月 社内整理（第2版：…）」）を書類向けの和暦の短い表記にする。"""
     from .docx_writer import wareki_month
     m = re.match(r"\s*(\d{4})年(\d{1,2})月\s*([^（(]*)(?:[（(]([^：:）)]*))?", version or "")
     if not m:
