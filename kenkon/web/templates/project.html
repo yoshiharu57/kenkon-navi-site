@@ -154,7 +154,7 @@
 <section class="card">
   <h2>③ 成果（output）</h2>
   {% if outputs %}
-  <ul class="files">{% for f in outputs %}<li><a href="/p/{{ folder | urlencode }}/file?path={{ f.rel | urlencode }}">{{ f.name }}</a> <small>{{ (f.size / 1024) | round(1) }} KB</small></li>{% endfor %}</ul>
+  <ul class="files">{% for f in outputs %}<li><a href="/p/{{ folder | urlencode }}/file?path={{ f.rel | urlencode }}">{{ f.name }}</a> <small>{{ (f.size / 1024) | round(1) }} KB</small>{% if f.name.endswith('.md') %} <a href="/p/{{ folder | urlencode }}/view?path={{ f.rel | urlencode }}">画面で見る</a>{% endif %}</li>{% endfor %}</ul>
   {% else %}<p class="note">まだありません。</p>{% endif %}
   <p><a class="button secondary" href="/p/{{ folder | urlencode }}/zip">業務フォルダをまとめてダウンロード（ZIP）</a></p>
   <p class="note">ZIPは各自の Claude Code で下書きを作るときに使う。社外のサービスにアップロードしない（共通仕様書 第1130条 守秘義務）。</p>
@@ -176,7 +176,7 @@
     <tr>
       <td><a href="/p/{{ folder | urlencode }}/file?path={{ f.rel | urlencode }}">{{ f.name }}</a></td>
       <td>{{ (f.size / 1024) | round(1) }} KB</td>
-      <td>{% if f.editable %}<a href="/p/{{ folder | urlencode }}/edit?path={{ f.rel | urlencode }}">編集</a>{% endif %}</td>
+      <td>{% if f.name.endswith('.md') %}<a href="/p/{{ folder | urlencode }}/view?path={{ f.rel | urlencode }}">見る</a> {% endif %}{% if f.editable %}<a href="/p/{{ folder | urlencode }}/edit?path={{ f.rel | urlencode }}">編集</a>{% endif %}</td>
       <td><form method="post" action="/p/{{ folder | urlencode }}/delete" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="path" value="{{ f.rel }}"><button class="link danger">削除</button></form></td>
     </tr>
     {% endfor %}

@@ -699,3 +699,26 @@ def test_standards_page_lists_table_tokens(web):
     assert "表の差し込みの印" in taro.get("/standards").text
     r = taro.get("/standards/file?path=" + quote("standards/company/表の差し込みの印.md"))
     assert r.status_code == 200 and "〔設計条件〕" in r.content.decode("utf-8")
+
+
+def test_markdown_view(web):
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-012", "name": "見る", "kind": "設計"})
+    folder = "R8-012_見る"
+    p = store.projects_dir() / folder
+    (p / "drafts").mkdir(exist_ok=True)
+    (p / "drafts" / "業務計画書.md").write_text("# 業務計画書\n\n〔業務工程表〕\n", encoding="utf-8")
+    taro.post(f"/p/{folder}/run/tables", data={"csrf": csrf})
+    page = taro.get(f"/p/{folder}").text
+    assert "view?path=output/%E8%A1%A8" in page or "画面で見る" in page
+    r = taro.get(f"/p/{folder}/view", params={"path": "output/表の差し込みの確認.md"})
+    assert r.status_code == 200 and "<table>" in r.text and "<h2>表の差し込みの確認</h2>" in r.text
+    (p / "drafts" / "メモ.md").write_text("# メモ\n\n<script>alert(1)</script> [要確認：値]\n\n| a | b |\n|---|---|\n| <b>x</b> | 1 |\n",
+                                         encoding="utf-8")
+    r = taro.get(f"/p/{folder}/view", params={"path": "drafts/メモ.md"})
+    assert "<script>alert" not in r.text and "&lt;script&gt;" in r.text and "<mark>[要確認：値]</mark>" in r.text
+    assert "&lt;b&gt;x&lt;/b&gt;" in r.text and "編集</a>" in r.text
+    assert taro.get(f"/p/{folder}/view", params={"path": "ledger.json"}).status_code == 403
+    assert taro.get(f"/p/{folder}/view", params={"path": "../../etc/passwd.md"}).status_code in (403, 404)

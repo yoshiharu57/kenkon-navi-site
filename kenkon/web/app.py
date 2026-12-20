@@ -426,6 +426,24 @@ def download(request: Request, folder: str, path: str):
     return FileResponse(target, filename=target.name)
 
 
+@app.get("/p/{folder}/view", response_class=HTMLResponse)
+def view_page(request: Request, folder: str, path: str):
+    """Markdown のファイルを読むための表示（表の差し込みの確認・照査チェック結果・下書きなど）。"""
+    from .mdview import render
+    p = _project(request, folder)
+    target = _safe_path(p, path)
+    if not target.is_file() or target.suffix.lower() != ".md":
+        raise NotAllowed("Markdown（.md）のファイルだけを表示できます")
+    rel = target.relative_to(p.resolve()).as_posix()
+    try:
+        _editable(p, rel)
+        editable = True
+    except NotAllowed:
+        editable = False
+    body = render(target.read_text(encoding="utf-8-sig", errors="replace"))
+    return templates.TemplateResponse(request, "view.html", _ctx(request, folder=folder, path=rel, body=body, editable=editable))
+
+
 @app.post("/p/{folder}/delete")
 def delete(request: Request, folder: str, csrf: str = Form(""), path: str = Form(...)):
     _check_csrf(request, csrf)
