@@ -482,7 +482,8 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
         team = get("体制") or {}
         chief = "〔主任技術者〕" if str(team.get("主任技術者") or "").strip() else "[要確認：主任技術者]"
         return ["| 区分 | 連絡先 | 担当 | 電話 |", "|---|---|---|---|",
-                f"| 発注者 | {'〔発注者〕' if get('発注者') and not str(get('発注者')).startswith('[') else '[要確認：発注者]'} | 監督職員 [要確認：氏名] | [要確認] |",
+                f"| 発注者 | {'〔発注者〕' if get('発注者') and not str(get('発注者')).startswith('[') else '[要確認：発注者]'} "
+                f"| 監督職員 {(get('監督職員') or {}).get('氏名') or '[要確認：氏名]'} | {(get('監督職員') or {}).get('電話') or '[要確認]'} |",
                 f"| 受注者 | {info.get('会社名') or '[要確認：会社名]'} | 主任技術者 {chief} | {tel if tel and not tel.startswith('[') else '[要確認]'} |",
                 "", "[要確認：緊急時（事故・災害）の連絡の順番と夜間・休日の連絡先]", "",
                 "（業務台帳と会社情報から写した）", ""]

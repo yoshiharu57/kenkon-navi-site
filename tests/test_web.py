@@ -663,3 +663,27 @@ def test_hikari_keeps_table_tokens(web):
     r = taro.post(f"/p/{folder}/hikari/save", data={"csrf": csrf, "name": "報告書_第2章_設計条件.md",
                                                     "text": "# 第2章 設計条件\n\n〔設計条件〕\n", "overwrite": "1"}, follow_redirects=False)
     assert "回答にありません" not in unquote(r.headers["location"])
+
+
+def test_ledger_form_keeps_team_and_supervisor(web):
+    import json
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-011", "name": "台帳", "kind": "設計"})
+    folder = "R8-011_台帳"
+    p = store.projects_dir() / folder
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    data["体制"] = {"主任技術者": "建設 太郎", "情報管理責任者": "情報 一郎", "その他の役": "残す"}
+    (p / "ledger.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    assert 'value="情報 一郎"' in taro.get(f"/p/{folder}/ledger").text
+    form = {"csrf": csrf, "業務番号": "R8-011", "業務名": "台帳", "発注者": "架空土木事務所", "業務区分": "設計", "業務箇所": "架空市",
+            "着手": "2026-06-01", "完了": "2027-02-26", "主任技術者": "建設 太郎", "照査技術者": "照査 花子",
+            "情報管理責任者": "情報 一郎", "監督職員": "監督 次郎", "監督職員の電話": "000-000-0000"}
+    taro.post(f"/p/{folder}/ledger", data=form)
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    assert data["体制"]["情報管理責任者"] == "情報 一郎" and data["体制"]["その他の役"] == "残す"   # 画面の保存で消さない
+    assert data["監督職員"] == {"氏名": "監督 次郎", "電話": "000-000-0000"}
+    from kenkon import ledger, outline
+    contact = "\n".join(outline.prefill("連絡体制", p, ledger.load(p)))
+    assert "| 監督職員 監督 次郎 | 000-000-0000 |" in contact

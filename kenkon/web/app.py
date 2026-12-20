@@ -557,9 +557,17 @@ async def ledger_save(request: Request, folder: str):
     d["業務内容"] = work
     d["適用基準"] = _lines(f.get("適用基準", ""))
     d["打合せ"] = {"回数": _num(f.get("打合せ回数", "")), "時期": [s.strip() for s in re.split(r"[,，、]", f.get("打合せ時期", "")) if s.strip()]}
-    d["体制"] = {"主任技術者": f.get("主任技術者", "").strip(), "照査技術者": f.get("照査技術者", "").strip(),
-                "担当技術者": [s.strip() for s in re.split(r"[,，、]", f.get("担当技術者", "")) if s.strip()],
-                "個人情報管理責任者": f.get("個人情報管理責任者", "").strip()}
+    team = dict(d.get("体制") or {})   # 画面にない体制の項目は残す
+    team.update({"主任技術者": f.get("主任技術者", "").strip(), "照査技術者": f.get("照査技術者", "").strip(),
+                 "担当技術者": [s.strip() for s in re.split(r"[,，、]", f.get("担当技術者", "")) if s.strip()],
+                 "個人情報管理責任者": f.get("個人情報管理責任者", "").strip()})
+    if "情報管理責任者" in f:
+        team["情報管理責任者"] = f["情報管理責任者"].strip()
+    d["体制"] = team
+    if "監督職員" in f or "監督職員の電話" in f:
+        sup = dict(d.get("監督職員") or {})
+        sup.update({"氏名": f.get("監督職員", "").strip(), "電話": f.get("監督職員の電話", "").strip()})
+        d["監督職員"] = {k: v for k, v in sup.items() if v}
     for k in ("貸与資料", "成果品", "特記事項"):
         d[k] = _lines(f.get(k, ""))
     sources = {}
