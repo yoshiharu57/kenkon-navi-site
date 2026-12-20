@@ -63,6 +63,7 @@ class Result:
     filled: int = 0                # 特記仕様書・業務台帳から写して埋めた節の数
     hinted: int = 0                # 今回の資料の手がかりをつけた節の数
     bound: int = 0                 # 本文を書かずに綴じる章の数
+    split: int = 0                 # 橋ごとに繰り返した節の数（複数の橋の点検）
 
 
 def _nums(text: str) -> list[int]:
@@ -871,6 +872,65 @@ def _is_plan(stem: str) -> bool:
     return "計画書" in stem and not any(w in stem for w in ("変更", "照査"))
 
 
+_BRIDGE_TOKENS = ("〔橋梁諸元〕", "〔点検・調査履歴〕", "〔補修・補強履歴〕", "〔損傷一覧〕", "〔第三者被害の記録〕", "〔橋梁点検結果一覧〕")
+
+
+def bridge_names(project: Path) -> list[str]:
+    """点検データの橋梁名（なければ橋梁一覧の橋梁名）。記入前のひな形は除く。"""
+    from . import bridge
+    from .bridgetables import _bridges
+    names = [str(i.bridge.get("橋梁名")) for i in _bridges(Path(project))[0]]
+    if not names:
+        listing = Path(project) / "bridge" / bridge.LIST_NAME
+        if listing.is_file():
+            names = [r["橋梁名"] for r in bridge.read_list(listing) if r.get("橋梁名")]
+    return list(dict.fromkeys(n for n in names if n and n != bridge.PLACEHOLDER))
+
+
+def per_bridge(lines: list[str], names: list[str]) -> tuple[list[str], int]:
+    """橋ごとの節（橋梁諸元・点検履歴・損傷などの印が2つ以上ある節の子の節）を橋の数だけ繰り返し、印に橋梁名をつける。"""
+    def level(ln: str) -> int:
+        m = re.match(r"^(#{1,6})\s", ln)
+        return len(m.group(1)) if m else 0
+    out, i, n = [], 0, 0
+    while i < len(lines):
+        lv = level(lines[i])
+        if lv:
+            j = i + 1
+            while j < len(lines) and not (level(lines[j]) and level(lines[j]) <= lv):
+                j += 1
+            block = lines[i + 1:j]
+            kids = [k for k, ln in enumerate(block) if level(ln) == lv + 1]
+
+            def many(part: list[str]) -> bool:
+                text = "\n".join(part)
+                return sum(t in text for t in _BRIDGE_TOKENS) >= 2
+
+            def sub(k: int) -> list[str]:   # 子の節 k の中身（次の同じ深さ以上の見出しまで）
+                e = k + 1
+                while e < len(block) and not (level(block[e]) and level(block[e]) <= level(block[k])):
+                    e += 1
+                return block[k:e]
+            deeper = any(level(ln) > lv and many(sub(k)[1:]) for k, ln in enumerate(block) if level(ln))
+            if kids and lv < 5 and many(block) and not deeper and not any("〔橋梁点検結果一覧〕" in ln for ln in block):
+                head, rest = block[:kids[0]], block[kids[0]:]
+                out += [lines[i]] + head
+                for name in names:
+                    out += ["#" * (lv + 1) + f" {name}", ""]
+                    for ln in rest:
+                        if level(ln):
+                            ln = "#" + ln
+                        for t in _BRIDGE_TOKENS:
+                            ln = ln.replace(t, t[:-1] + f"：{name}〕")
+                        out.append(ln)
+                n += 1
+                i = j
+                continue
+        out.append(lines[i])
+        i += 1
+    return out, n
+
+
 def _ref_headings(r, doc) -> list[Heading]:
     """参考報告書の章・節・項の見出し（写さない言葉は伏せる）。"""
     words = r.words
@@ -999,6 +1059,8 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
     _write(drafts / OUTLINE, "\n".join(lines) + "\n", force, res)
 
     # 章ごとのひな形
+    bridges = bridge_names(project) if str(led.get("業務区分") or "") == "橋梁点検" else []
+    bridges = bridges if len(bridges) > 1 else []
     groups: dict[str, list[Heading]] = {}
     current: list[Heading] = []
     for h in heads:                      # 章の見出しの後に続く節・項（「（１）」の項も）をその章のものにする
@@ -1034,6 +1096,9 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
                 if hs:
                     out += ["[要確認：今回の資料の手がかり：" + "／".join(h_.replace("]", "）") for h_ in hs) + "（書いたらこの行を消す）]", ""]
                     res.hinted += 1
+        if bridges:
+            out, n_split = per_bridge(out, bridges)
+            res.split += n_split
         fname = f"報告書_第{ch.no}章" + (f"_{_safe(title)}" if _safe(title) else "") + ".md"
         existing = sorted(drafts.glob(f"報告書_第{ch.no}章*.md"))
         target = drafts / fname
@@ -1075,6 +1140,8 @@ def _finish(drafts: Path, res: Result, name: str, doc, others: list[str], what: 
                          "特記仕様書と業務台帳から写して埋めました（写しただけ。技術者が確かめる）")
     if res.bound:
         res.notes.append(f"数量計算書・打合せ記録簿・照査記録簿など {res.bound}章は、本文を書かずに建コンナビの成果を綴じる章として示しました")
+    if res.split:
+        res.notes.append(f"橋ごとの節（橋梁諸元・点検履歴・損傷など）を点検データの橋の数だけ繰り返し、印に橋梁名をつけました（{res.split}か所）")
     if res.hinted:
         res.notes.append(f"{res.hinted}節に、見出しの言葉が出てくる今回の資料（input/ の特記仕様書・設計書など）のページを「手がかり」としてつけました")
     n_sec = sum(1 for h in heads if h.level > 1)

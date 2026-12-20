@@ -4936,3 +4936,27 @@ def test_quality_plan_prefill(sample):
     pf = outline.prefill("成果品の品質を確保するための計画", p, led)
     assert "〔照査計画〕" in pf and any("主任技術者が業務の技術上の管理を行い" in x and "第1107条・第1108条" in x for x in pf)
     assert outline.prefill("品質", p, led) is None
+
+
+def test_outline_repeats_bridge_sections(sample, monkeypatch):
+    """複数の橋を点検する業務では、橋ごとの節（諸元・履歴・損傷など）を橋の数だけ繰り返し、印に橋梁名をつける。"""
+    from kenkon import outline, pdftext, references, review_plan
+    p = sample("bridge")
+    src = (p / "bridge" / "inspection.yaml").read_text(encoding="utf-8")
+    (p / "bridge" / "second.yaml").write_text(src.replace("橋梁名: サンプル橋", "橋梁名: 第二サンプル橋"), encoding="utf-8")
+    shutil.rmtree(p / "drafts", ignore_errors=True)
+    d = references.ensure_root(p.parent) / "橋梁点検" / "参考P"
+    d.mkdir(parents=True)
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    text = ("===== 報告書.pdf p.1 =====\n表紙\n===== 報告書.pdf p.2 =====\n第１章　橋梁点検結果\n1.1 橋梁点検結果一覧\n"
+            "===== 報告書.pdf p.3 =====\n1.2 橋梁点検結果\n（１）橋梁諸元\n（２）点検・調査履歴\n（３）応急措置\n1.3 点検調書\n"
+            "===== 報告書.pdf p.4 =====\n第２章　参考資料\n2.1 業務計画書\n")
+    monkeypatch.setattr(pdftext, "extract", lambda path: (text, []))
+    res = outline.run(p, ref="橋梁点検/参考P")
+    ch1 = next((p / "drafts").glob("報告書_第1章*.md")).read_text(encoding="utf-8")
+    assert ch1.count("〔橋梁点検結果一覧〕") == 1                                   # 全橋の一覧は1つ
+    assert "〔橋梁諸元：サンプル橋〕" in ch1 and "〔橋梁諸元：第二サンプル橋〕" in ch1 and "〔橋梁諸元〕" not in ch1
+    assert "〔第三者被害の記録：第二サンプル橋〕" in ch1
+    assert any("橋の数だけ繰り返し" in n for n in res.notes)
+    body = review_plan.expand_all(ch1, p)
+    assert not review_plan.leftover(body)
