@@ -336,6 +336,12 @@ def main() -> int:
                    files=[("files", ("試験.pdf", buf.getvalue(), "application/pdf"))], follow_redirects=True)
         assert "1件をアップロードしました" in r.text, message(r)
         r = c.post("/references/run", data={"csrf": t}, follow_redirects=True)
+        assert "読み込みを始めました" in r.text or "読み込み中です" in r.text, message(r)
+        for _ in range(300):          # 読み込みは裏で動く。終わるまで待つ（実際の参考報告書があると数分かかる）
+            r = c.get("/references")
+            if "読み込み中です" not in r.text:
+                break
+            time.sleep(1)
         assert "業務を読み込みました" in r.text and "_text/試験.txt" in r.text, message(r)
         r = c.post("/references/delete", data={"csrf": t, "kind": "設計", "name": name}, follow_redirects=True)
         assert "を削除しました" in r.text, message(r)

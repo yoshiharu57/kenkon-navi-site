@@ -29,6 +29,17 @@ def _login(app, user, pw):
     return c
 
 
+def _wait_references(c, seconds: float = 20):
+    """参考報告書の読み込み（裏で動く）が終わるまで待って、参考報告書の画面を返す。"""
+    import time
+    end = time.time() + seconds
+    while True:
+        r = c.get("/references")
+        if "読み込み中です" not in r.text or time.time() > end:
+            return r
+        time.sleep(0.2)
+
+
 def _csrf(c, url="/"):
     return re.search(r'name="csrf" value="([0-9a-f]+)"', c.get(url).text).group(1)
 
@@ -453,6 +464,8 @@ def test_references_page(web):
         appmod.MAX_REF_UPLOAD = big
     assert big >= 600 * 1024 * 1024 and not (d / "報告書_2.pdf").exists()
     r = admin.post("/references/run", data={"csrf": csrf}, follow_redirects=True)
+    assert "読み込みを始めました" in r.text            # 読み込みは裏で行う
+    r = _wait_references(admin)
     assert "参考報告書 1業務を読み込みました（確認事項 1件）" in r.text and "まだ読み込んでいません" not in r.text
     assert (d / references.INDEX_NAME).exists() and "_text/報告書.txt" in r.text
     # 写さない言葉の編集（スキャンした PDF なので候補はない。管理者が書く）

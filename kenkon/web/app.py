@@ -13,6 +13,7 @@ import json
 import os
 import re
 import secrets
+import threading
 import shutil
 import tempfile
 import zipfile
@@ -1000,8 +1001,10 @@ def references_page(request: Request):
     if not _user(request):
         return _redirect("/login")
     references.ensure_root(store.projects_dir())
+    with _REF_LOCK:
+        job = dict(_REF_JOB)
     return templates.TemplateResponse(request, "references.html", _ctx(
-        request, refs=references.summary(store.projects_dir()), kinds=references.KINDS))
+        request, refs=references.summary(store.projects_dir()), kinds=references.KINDS, job=job))
 
 
 @app.post("/references/new")
@@ -1071,16 +1074,38 @@ def references_delete(request: Request, csrf: str = Form(""), kind: str = Form(.
     return _redirect("/references", done)
 
 
+# 参考報告書の読み込み（数百ページの PDF は数分かかるので裏で動かし、画面には進み具合と結果を出す）
+_REF_JOB: dict = {"running": False}
+_REF_LOCK = threading.Lock()
+
+
+def _ref_job(me: str, ip: str, force: bool) -> None:
+    from datetime import datetime
+    try:
+        res = references.prepare(store.projects_dir(), force=force)
+        made = [f"{r.kind}／{r.name}" for r in res.refs if r.words_created]
+        msg = f"参考報告書 {len(res.refs)}業務を読み込みました（確認事項 {len(res.notes)}件）" + (
+            f"。写さない言葉の候補を作りました（{'、'.join(made)}）。見直してください" if made else "")
+        level, notes = ("warn" if res.notes else "ok"), res.notes
+        store.audit(me, "参考報告書の読み込み", detail=f"{len(res.refs)}業務", ip=ip)
+    except Exception as e:  # noqa: BLE001
+        msg, level, notes = f"読み込みでエラーが起きました：{type(e).__name__}: {e}", "err", []
+    with _REF_LOCK:
+        _REF_JOB.update(running=False, done=datetime.now().strftime("%m/%d %H:%M"), msg=msg, level=level, notes=notes)
+
+
 @app.post("/references/run")
 def references_run(request: Request, csrf: str = Form(""), force: str = Form("")):
+    from datetime import datetime
     _check_csrf(request, csrf)
     me = _admin(request)
-    res = references.prepare(store.projects_dir(), force=bool(force))
-    store.audit(me, "参考報告書の読み込み", detail=f"{len(res.refs)}業務", ip=_ip(request))
-    made = [f"{r.kind}／{r.name}" for r in res.refs if r.words_created]
-    msg = f"参考報告書 {len(res.refs)}業務を読み込みました（確認事項 {len(res.notes)}件）" + (
-        f"。写さない言葉の候補を作りました（{'、'.join(made)}）。見直してください" if made else "")
-    return _redirect("/references", msg, "warn" if res.notes else "ok")
+    with _REF_LOCK:
+        if _REF_JOB.get("running"):
+            return _redirect("/references", f"読み込み中です（{_REF_JOB.get('started')} に開始）。終わるまでお待ちください", "warn")
+        _REF_JOB.clear()
+        _REF_JOB.update(running=True, started=datetime.now().strftime("%m/%d %H:%M"))
+    threading.Thread(target=_ref_job, args=(me, _ip(request), bool(force)), daemon=True).start()
+    return _redirect("/references", "読み込みを始めました。数百ページの報告書は数分かかります。このページは終わると結果を表示します", "ok")
 
 
 @app.get("/references/words", response_class=HTMLResponse)

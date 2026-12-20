@@ -2,6 +2,9 @@
 {% block title %}参考報告書 - 建コンナビ{% endblock %}
 {% block body %}
 <h1>参考報告書</h1>
+{% if job and job.running %}<p class="msg warn" id="ref-job">読み込み中です（{{ job.started }} に開始）。数百ページの報告書は数分かかります。このページは30秒ごとに開き直します。</p>
+<script>setTimeout(function () { location.reload(); }, 30000);</script>
+{% elif job and job.msg %}<div class="msg {{ job.level }}" id="ref-job"><p>前回の読み込み（{{ job.done }}）：{{ job.msg }}</p>{% if job.notes %}<ul class="issues">{% for n in job.notes[:20] %}<li class="warn">{{ n }}</li>{% endfor %}{% if job.notes | length > 20 %}<li>ほか {{ job.notes | length - 20 }}件</li>{% endif %}</ul>{% endif %}</div>{% endif %}
 <p class="note">過去の業務の報告書・業務計画書（PDF・Word（.docx）・Excel（.xlsx））を、業務の種類ごとに入れておくと（いろいろな設計種別があってよい。ひな形を作るときは今回の業務に近いものを選ぶ）、AI 担当（業務計画書・報告書・点検調書の下書き）が章立て・書き方・検討の流れ・表の形を参考にする。数値・業務名・地名・発注者・氏名・設計条件・診断は写さず、今回の業務台帳と資料から書く。下書きに参考報告書の「写さない言葉」（表紙の業務名・橋梁名・河川名・地名・氏名など）が残っていると、整合チェックが知らせる。発注者の成果品なので、インターネット上のサービスに送らない。{% if not is_admin %}追加・アップロード・読み込みは管理者が行う。{% endif %}</p>
 
 {% if is_admin %}
