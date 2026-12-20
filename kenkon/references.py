@@ -37,6 +37,7 @@ KINDS = ledger_mod.BUSINESS_TYPES
 TEXT_DIR = "_text"
 INDEX_NAME = "目次.md"
 WORDS_NAME = "写さない言葉.txt"
+ALLOWED_NAME = "写してよい言葉.txt"   # _参考報告書/ の直下。社内の技術者の氏名など、どの参考報告書でも写さない言葉の候補にしない
 README_NAME = "はじめに.txt"
 
 README = """参考報告書の置き場所
@@ -51,6 +52,8 @@ README = """参考報告書の置き場所
 文字を取り出して章ごとに分け、目次.md と 写さない言葉.txt ができます。
 写さない言葉.txt は、表紙の業務名や地名・橋梁名・氏名などの候補です。技術者が見直して、
 足りない言葉を足し、写してもよい一般的な言葉は消してください。
+社内の技術者の氏名など、どの参考報告書でも候補にしない言葉は、このフォルダの 写してよい言葉.txt に1行に1つ書いてください
+（技術者名簿（projects/技術者名簿.csv）の氏名も候補にしません）。
 
 発注者の成果品なので、このフォルダをインターネット上のサービスに送らないでください。
 """
@@ -315,7 +318,25 @@ def chapters(text: str) -> tuple[list[Chapter], list[list[str]]]:
     return out, bodies
 
 
-def candidates(text: str, first_page: str = "") -> list[str]:
+def allowed_words(projects: str | Path) -> list[str]:
+    """写さない言葉の候補にしない言葉：_参考報告書/写してよい言葉.txt と、技術者名簿（projects/技術者名簿.csv）の氏名・姓。"""
+    out = list(read_words(Path(projects) / ROOT_NAME / ALLOWED_NAME))
+    roster = Path(projects) / "技術者名簿.csv"
+    if roster.exists():
+        import csv
+        try:
+            with roster.open(encoding="utf-8-sig", newline="") as f:
+                for r in csv.DictReader(f):
+                    name = (r.get("氏名") or "").strip()
+                    if name:
+                        out.append(name)
+                        out.append(re.split(r"[\s　]+", name)[0])
+        except (OSError, UnicodeDecodeError, csv.Error):
+            pass
+    return out
+
+
+def candidates(text: str, first_page: str = "", allowed: list[str] | None = None) -> list[str]:
     """写さない言葉の候補：表紙の業務名、○○橋・○○川などの名前、技術者の氏名。"""
     words: list[str] = []
     cover = []
@@ -351,8 +372,9 @@ def candidates(text: str, first_page: str = "") -> list[str]:
     own = re.sub(r"\s+", "", "".join(str(v) for v in company_info().values()))  # 自社の名前・住所は写してよい
     seen, out = set(), []
     pool = set(words)
+    ok = {re.sub(r"\s+", "", a) for a in (allowed or [])}
     for w in words:
-        if re.sub(r"\s+", "", w) in own:
+        if re.sub(r"\s+", "", w) in own or re.sub(r"\s+", "", w) in ok:
             continue
         if len(w) > 2 and w[0] in "地現各同本当号管" and w[1:] in pool:
             continue      # 「（現）地熊ノ草一号沢」のような前の字がついたかけら
@@ -439,7 +461,7 @@ def prepare(projects: str | Path, force: bool = False) -> Result:
                 firsts.append("\n".join(pg[0][1]))
         words_path = d / WORDS_NAME
         if not words_path.exists() and all_text:
-            _write_words(words_path, d.name, candidates("\n".join(all_text), "\n".join(firsts)))
+            _write_words(words_path, d.name, candidates("\n".join(all_text), "\n".join(firsts), allowed_words(projects)))
             ref.words_created = True
         ref.words = read_words(words_path)
         (d / INDEX_NAME).write_text(_index(ref), encoding="utf-8")
@@ -511,10 +533,11 @@ def leftovers(project: str | Path, led, documents: list[tuple[str, str]] | None 
     if not refs:
         return []
     own_flat = re.sub(r"\s+", "", _own_text(project, led))
+    ok = {re.sub(r"\s+", "", a) for a in allowed_words(project.parent)}
     words: list[tuple[str, str]] = []
     for kind, d in refs:
         for w in read_words(d / WORDS_NAME):
-            if re.sub(r"\s+", "", w) not in own_flat:
+            if re.sub(r"\s+", "", w) not in own_flat and re.sub(r"\s+", "", w) not in ok:
                 words.append((w, f"{kind}/{d.name}"))
     if not words:
         return []

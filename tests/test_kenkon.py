@@ -4058,3 +4058,27 @@ def test_reference_divider_chapters_and_caption_spec(sample, tmp_path):
         "（１） 整備計画書作成\n（２） 敷設計画書作成\n２ 整備計画書の作成については、次の事項を記載するものとする。\n（１）名称\n（２）位置\n"
         "（協議等）\n第３条 協議打合せは…\n（１）業務着手時\n", encoding="utf-8")
     assert outline.work_items(p)[0] == ["整備計画書作成", "敷設計画書作成"]
+
+
+def test_reference_allowed_words(sample, monkeypatch):
+    """_参考報告書/写してよい言葉.txt と技術者名簿の氏名は、写さない言葉の候補にせず、整合チェックでも知らせない。"""
+    from kenkon import check, pdftext, references
+    p = sample("design")
+    projects = p.parent
+    root = references.ensure_root(projects)
+    (root / references.ALLOWED_NAME).write_text("# 社内\n架空 一郎\n", encoding="utf-8")
+    (projects / "技術者名簿.csv").write_text("氏名,資格\n仮名 次郎,技術士\n", encoding="utf-8")
+    d = root / "設計" / "参考A"
+    d.mkdir()
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    text = REF_TEXT + "\n===== 報告書.pdf p.9 =====\n照査技術者　仮名 次郎\n"
+    monkeypatch.setattr(pdftext, "extract", lambda path: (text, []))
+    references.prepare(projects)
+    words = references.read_words(d / references.WORDS_NAME)
+    assert "架空 一郎" not in words and "仮名 次郎" not in words and "架空川大橋" in words
+    # 写さない言葉.txt に残っていても、写してよい言葉なら知らせない
+    (d / references.WORDS_NAME).write_text("架空 一郎\n架空川大橋\n", encoding="utf-8-sig")
+    (p / "drafts").mkdir(exist_ok=True)
+    (p / "drafts" / "報告書_第1章_業務概要.md").write_text("# 第1章 業務概要\n\n照査技術者は架空 一郎とする。架空川大橋。\n", encoding="utf-8")
+    hits = [f.message for f in check.run(p)[2] if f.kind == "参考報告書の言葉"]
+    assert len(hits) == 1 and "架空川大橋" in hits[0]
