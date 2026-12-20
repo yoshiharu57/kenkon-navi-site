@@ -4723,3 +4723,27 @@ def test_quantity_summary_table(sample, tmp_path):
     empty = tmp_path / "空"
     (empty / "quantities").mkdir(parents=True)
     assert "数量計算データ（quantities/*.yaml）がない" in quantity.summary_markdown(empty)
+
+
+def test_record_tables(sample):
+    import csv as _csv
+    from kenkon import liaison, meeting_items, outline, recordtables, review_plan
+    p = sample("design")
+    led = ledger.load(p)
+    assert outline.prefill("協議事項", p, led)[0] == recordtables.ITEMS
+    assert outline.prefill("関係機関との協議", p, led)[0] == recordtables.LIAISON
+    assert outline.prefill("関係機関協議資料", p, led) is None   # 資料は本文の表にしない
+    text = review_plan.expand_all(f"{recordtables.ITEMS}\n\n{recordtables.LIAISON}", p)
+    assert "協議事項一覧.csv）がない" in text and "関係者との協議.csv）がない" in text
+    (p / "drafts").mkdir(exist_ok=True)
+    meeting_items.write_list(p / "drafts" / meeting_items.LIST_NAME, [
+        meeting_items.Item("第1回打合せ", "1", "2026-06-05", "指示", "擁壁の形式を比較する", "比較表を提出する", "済", "第4章に反映", "2026-07-01"),
+        meeting_items.Item("第1回打合せ", "2", "2026-06-05", "協議", "設計速度の確認", "", "", "")])
+    with (p / "drafts" / liaison.LIST_NAME).open("w", encoding="utf-8-sig", newline="") as f:
+        w = _csv.writer(f)
+        w.writerow(liaison.COLUMNS)
+        w.writerow(["2026-07-10", "架空河川事務所", liaison.RECEIVED, "占用の条件", "2026-07-11", "", "条件を設計に反映する", "", ""])
+    text = review_plan.expand_all(f"{recordtables.ITEMS}\n\n{recordtables.LIAISON}", p)
+    assert "| 第1回打合せ | 1 | 令和8年6月5日 | 指示 | 擁壁の形式を比較する | 比較表を提出する | 済 | 第4章に反映 |" in text
+    assert "| 第1回打合せ | 2 | 令和8年6月5日 | 協議 | 設計速度の確認 |  | [要確認：対応状況（技術者が書く）] |  |" in text
+    assert "| 1 | 令和8年7月10日 | 架空河川事務所 | 交渉を受けた | 占用の条件 | 令和8年7月11日 | 条件を設計に反映する |" in text
