@@ -445,7 +445,8 @@ def merge_parts(d: Path) -> list[str]:
     元のファイルは _分割/ に移す。つないだときの説明の一覧。"""
     from .pdftext import PARTS_DIR
     groups: dict[str, list[tuple[int, Path]]] = {}
-    for f in sorted(d.glob("*.pdf")) + sorted(d.glob("*.PDF")):
+    # Windows では「*.pdf」と「*.PDF」が同じファイルに当たるので、拡張子を小文字にして1回だけ見る
+    for f in sorted(x for x in d.iterdir() if x.is_file() and x.suffix.lower() == ".pdf"):
         m = _PART.match(f.stem)
         if m:
             groups.setdefault(m.group("base").rstrip("_-－ 　"), []).append((_num(m.group("n")), f))
