@@ -4446,3 +4446,23 @@ def test_outline_binder_chapters(sample, monkeypatch):
     assert any("第2章" in n and "綴じる成果（数量計算書" in n and "まだありません" in n for n in notes)
     assert any("第3章" in n and "綴じる成果（打合せ記録簿" in n and "まだありません" in n for n in notes)
     assert any("第4章" in n and "綴じる成果があります（照査報告書.docx）" in n for n in notes)
+
+
+def test_outline_force_moves_old_chapters(sample, monkeypatch):
+    """--force で作り直したとき、新しい章立てにない前の章の下書きは drafts/_前のひな形/ に移す（消さない）。"""
+    from kenkon import outline, pdftext, references, report
+    p = sample("design")
+    shutil.rmtree(p / "drafts", ignore_errors=True)
+    (p / "drafts").mkdir()
+    (p / "drafts" / "報告書_第3章_前の章.md").write_text("# 第3章 前の章\n\n技術者が書いた本文\n", encoding="utf-8")
+    d = references.ensure_root(p.parent) / "設計" / "参考O"
+    d.mkdir(parents=True)
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    text = "===== 報告書.pdf p.1 =====\n表紙\n===== 報告書.pdf p.2 =====\n第１章　業務概要\n===== 報告書.pdf p.3 =====\n第２章　設計\n"
+    monkeypatch.setattr(pdftext, "extract", lambda path: (text, []))
+    outline.run(p, ref="設計/参考O")                     # --force なしでは動かさない
+    assert (p / "drafts" / "報告書_第3章_前の章.md").exists()
+    res = outline.run(p, ref="設計/参考O", force=True)
+    moved = p / "drafts" / outline.OLD_DIR / "報告書_第3章_前の章.md"
+    assert moved.exists() and "技術者が書いた本文" in moved.read_text(encoding="utf-8")
+    assert [c.no for c in report.chapters(p)] == [1, 2] and any("_前のひな形" in n for n in res.notes)

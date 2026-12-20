@@ -28,6 +28,7 @@ from .report import OUTLINE
 
 RECORD = "参考にした報告書.md"
 PLAN_NAME = "業務計画書.md"
+OLD_DIR = "_前のひな形"   # 作り直したときに新しい章立てにない前の章の下書きを移すフォルダ
 KINDS = ("報告書", "業務計画書")
 _PAGE = re.compile(r"^===== p\.(\d+) =====$")
 _SECTION = re.compile(r"^\s*(?P<nums>[0-9０-９]{1,2}(?:\s*[.．\-－]\s*[0-9０-９]{1,2}){1,2})[.．]?[\s　]*(?P<title>[^\s0-9０-９.．].{0,34}?)\s*$")
@@ -928,6 +929,18 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
                 e.unlink()
         _write(target, "\n".join(out).rstrip() + "\n", True, res)
 
+    if force:
+        # 作り直したとき、新しい章立てにない古い章の下書き（前の参考報告書の第6章など）は drafts/_前のひな形/ に移す
+        from .report import chapters as _chs
+        now = {ch.no for ch in doc.chapters}
+        old = [c.path for c in _chs(project) if c.no not in now]
+        if old:
+            keep = drafts / OLD_DIR
+            keep.mkdir(exist_ok=True)
+            for f in old:
+                f.replace(keep / f.name)
+            res.notes.append(f"新しい章立てにない前の章の下書き {len(old)}件（{'、'.join(f.name for f in old[:3])}）を "
+                             f"drafts/{OLD_DIR}/ に移しました（消していません。要らなければ技術者が消す）")
     _finish(drafts, res, name, doc, others, "報告書の章立て")
     return res
 
