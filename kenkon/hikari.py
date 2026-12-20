@@ -26,6 +26,7 @@ STANDARD_FILES = (
     ("standards/bridge/road-bridge-inspection.md", "道路橋定期点検要領（令和6年3月）要点"),
     ("standards/environment/environmental-survey.md", "環境調査の要点"),
     ("standards/company/terms.csv", "用語統一表"),
+    ("standards/company/表の差し込みの印.md", "表の差し込みの印（下書きに書くと Word で表になる）"),
 )
 
 COMMON_RULES = """\

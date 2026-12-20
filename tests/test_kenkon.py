@@ -4879,3 +4879,11 @@ def test_outline_lists_sibling_reference_headings(sample, monkeypatch):
     assert "- 第2章 道路設計 の 2.2 交差点設計" in part and "- 第3章 土質調査" in part and "第3章 土質調査 の 3.1 調査方法" in part
     assert "受託者" not in part and "打合せ簿" not in part and "樋管" not in part and "平面線形" not in part
     assert any("もう1つの参考報告書" in n for n in res.notes)
+
+
+def test_table_tokens_document_lists_all():
+    from kenkon import hikari, tables
+    text = (ROOT / "standards" / "company" / "表の差し込みの印.md").read_text(encoding="utf-8")
+    for t, *_ in tables.CATALOG:
+        assert f"| {t} |" in text, f"{t} を standards/company/表の差し込みの印.md に書く"
+    assert "standards/company/表の差し込みの印.md" in dict(hikari.STANDARD_FILES)

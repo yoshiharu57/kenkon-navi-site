@@ -690,3 +690,12 @@ def test_ledger_form_keeps_team_and_supervisor(web):
     from kenkon import ledger, outline
     contact = "\n".join(outline.prefill("連絡体制", p, ledger.load(p)))
     assert "| 監督職員 監督 次郎 | 000-000-0000 |" in contact
+
+
+def test_standards_page_lists_table_tokens(web):
+    from urllib.parse import quote
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    assert "表の差し込みの印" in taro.get("/standards").text
+    r = taro.get("/standards/file?path=" + quote("standards/company/表の差し込みの印.md"))
+    assert r.status_code == 200 and "〔設計条件〕" in r.content.decode("utf-8")
