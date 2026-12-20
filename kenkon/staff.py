@@ -440,6 +440,12 @@ def markdown(project: Path, led=None, today: date | None = None) -> str:
     order = {r: i for i, r in enumerate(ROLES)}
     head, body = lines[:2], lines[2:]
     body.sort(key=lambda l: order.get(l.split(" | ")[0].lstrip("| ").strip(), 9))
+    team_ = led.get("体制") or {}
+    for role, basis in (("情報管理責任者", "行政情報流出防止対策の責任者（第1136条）"),
+                        ("個人情報管理責任者", "個人情報の管理の責任者（第1131条第10項）")):
+        name = str(team_.get(role) or "").strip()
+        if name and not name.startswith("["):
+            body.append(f"| {role} | {name} | {basis} |")
     return "\n".join(head + body + ["", f"（氏名は業務台帳の体制、資格は技術者名簿（{ROSTER_NAME}。有効期限内のもの）から写した。"
                                            "資格が業務内容に応じたものかは技術者が判断する（共通仕様書 第1107条〜第1109条））"]) + "\n"
 

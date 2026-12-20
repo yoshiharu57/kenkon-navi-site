@@ -4364,6 +4364,8 @@ def test_outline_prefill_schedule_team_place(sample):
     assert "| 主任技術者 | 建設 太郎 | 技術士（建設部門） |" in table and "RCCM" not in table
     assert "| 照査技術者 | 照査 花子 | ＲＣＣＭ（道路） |" in table
     assert "| 担当技術者 | 担当 一郎 | [要確認：資格（技術者名簿にない）] |" in table
+    led.data["体制"]["情報管理責任者"] = "建設 太郎"
+    assert "| 情報管理責任者 | 建設 太郎 | 行政情報流出防止対策の責任者（第1136条） |" in staff.markdown(p, led)
     led.data["体制"] = {}
     assert "| 主任技術者 | [要確認：主任技術者（業務台帳の体制）] |" in staff.markdown(p, led)
     # 業務計画書の記載事項の確認では、〔業務組織計画〕 を台帳の氏名の表として見る
