@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+import re
+
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -79,6 +81,23 @@ BUTTONS = {
     "privacy": "個人情報の管理台帳を作る",
     "infosec": "行政情報の流出防止対策の記録を作る",
 }
+
+
+def _pending(paths: list[Path]) -> int:
+    n = 0
+    for f in paths:
+        try:
+            n += len(re.findall(r"\[要確認[^\]]*\]", f.read_text(encoding="utf-8")))
+        except (OSError, UnicodeDecodeError):
+            pass
+    return n
+
+
+def _has_references(p: Path, led) -> bool:
+    """同じ業務区分の参考報告書（projects/_参考報告書/<業務区分>/）があるか。"""
+    from . import references
+    kind = str(led.get("業務区分") or "")
+    return any(k == kind for k, _ in references.ref_dirs(p.parent))
 
 
 def _files(d: Path, pattern: str) -> list[Path]:
@@ -191,11 +210,20 @@ def steps(project: Path, led) -> list[Step]:
 
     plan_md = _files(p / "drafts", "*計画書*.md")
     plan_doc = _files(out, "*計画書*.docx")
+    refs = _has_references(p, led)
     if plan_doc:
-        s.append(_made(plan_doc, plan_md, "業務計画書（Word）", "docx"))
+        st = _made(plan_doc, plan_md, "業務計画書（Word）", "docx")
+        pend = _pending(plan_md)
+        if st.status == DONE and pend:
+            st.status, st.detail = CHECK, f"下書きに [要確認] が {pend}件 残っています"
+        s.append(st)
+    elif plan_md:
+        pend = _pending(plan_md)
+        s.append(Step("業務計画書（Word）", CHECK, f"下書きはあるが Word にしていません（[要確認] {pend}件）" if pend
+                      else "下書きはあるが Word にしていません", "docx"))
     else:
-        s.append(Step("業務計画書（Word）", CHECK if plan_md else TODO,
-                      "下書きはあるが Word にしていません" if plan_md else "契約締結後14日以内に提出（共通仕様書 第1112条）", "docx"))
+        s.append(Step("業務計画書（Word）", TODO, "契約締結後14日以内に提出（共通仕様書 第1112条）"
+                      + ("。参考報告書の章立てからひな形を作れます" if refs else ""), "outline_plan" if refs else "docx"))
 
     if plan_md:
         from .plancheck import OUT_NAME as _PC
@@ -303,11 +331,19 @@ def steps(project: Path, led) -> list[Step]:
     if chs:
         st = _made(_files(out, f"{name}.docx"), [c.path for c in chs], f"{name}（Word）", "report")
         pend = sum(c.pending for c in chs)
-        if st.status == DONE and pend:
-            st.status, st.detail = CHECK, f"章の下書きに [要確認] が {pend}件 残っています"
+        if pend:
+            most = sorted((c for c in chs if c.pending), key=lambda c: -c.pending)[:3]
+            left = "、".join(f"第{c.no}章 {c.pending}件" for c in most)
+            done_ch = sum(1 for c in chs if not c.pending)
+            msg = f"章の下書き {len(chs)}章のうち {done_ch}章は書き終わり、[要確認] が {pend}件 残っています（多い章：{left}）"
+            if st.status == DONE:
+                st.status, st.detail = CHECK, msg
+            elif st.status == TODO:
+                st.detail = msg
         s.append(st)
     else:
-        s.append(Step(f"{name}（Word）", TODO, "章の下書き（drafts/報告書_第1章.md など）がありません", "report"))
+        s.append(Step(f"{name}（Word）", TODO, "章の下書き（drafts/報告書_第1章.md など）がありません"
+                      + ("。参考報告書の章立てからひな形を作れます" if refs else ""), "outline" if refs else "report"))
 
     photos = [f for f in _files(p / "photos", "*") if f.suffix.lower() in (".jpg", ".jpeg", ".png")]
     if photos:

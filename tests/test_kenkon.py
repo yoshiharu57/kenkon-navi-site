@@ -4365,3 +4365,25 @@ def test_outline_hints_from_input(sample):
     hs = outline.hints("崩壊地調査", p)
     assert hs == ["特記仕様書 p.2「１崩壊地調査流域内の崩壊地について調査する。」"]
     assert outline.hints("位置図", p) == [] and outline.hints("（1） 崩壊地調査の結果", p) == hs   # 「の」で分けた「崩壊地調査」で探す
+
+
+def test_progress_report_and_plan_pending(sample):
+    """進み具合：章の下書きの [要確認] の残り（多い章）、下書きがなく参考報告書があればひな形のボタンを次に示す。"""
+    from kenkon import progress, references
+    p = sample("design")
+    shutil.rmtree(p / "drafts", ignore_errors=True)
+    led = ledger.load(p)
+    (references.ensure_root(p.parent) / "設計" / "参考A").mkdir(parents=True)
+    st = {x.label: x for x in progress.steps(p, led)}
+    rep = next(v for k, v in st.items() if k.endswith("（Word）") and "計画書" not in k)
+    assert rep.action == "outline" and "参考報告書の章立てからひな形を作れます" in rep.detail
+    assert st["業務計画書（Word）"].action == "outline_plan"
+    d = p / "drafts"
+    d.mkdir()
+    (d / "報告書_第1章_概要.md").write_text("# 第1章 概要\n\n本文\n", encoding="utf-8")
+    (d / "報告書_第2章_設計.md").write_text("# 第2章 設計\n\n[要確認：a]\n\n[要確認：b]\n", encoding="utf-8")
+    (d / "業務計画書.md").write_text("# 業務計画書\n\n[要確認：c]\n", encoding="utf-8")
+    st = {x.label: x for x in progress.steps(p, led)}
+    rep = next(v for k, v in st.items() if k.endswith("（Word）") and "計画書" not in k)
+    assert "2章のうち 1章は書き終わり、[要確認] が 2件 残っています（多い章：第2章 2件）" in rep.detail
+    assert "[要確認] 1件" in st["業務計画書（Word）"].detail
