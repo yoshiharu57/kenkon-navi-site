@@ -184,7 +184,11 @@ def pages(text: str) -> list[tuple[int, list[str]]]:
 
 
 def _is_toc(lines: list[str]) -> bool:
-    return any("目次" in ln.replace(" ", "").replace("　", "") for ln in lines[:5])
+    flat = [ln.replace(" ", "").replace("　", "") for ln in lines]
+    if any("目次" in ln for ln in flat[:5]):
+        return True
+    # 2段組みの目次で「目　次」がページの途中に出るとき：点線・ページ番号の行が多いページ
+    return any(ln in ("目次", "＜目次＞", "<目次>") for ln in flat) and sum(1 for ln in lines if _TOC_LINE.search(ln)) >= 3
 
 
 def _toc_pages(pg: list[tuple[int, list[str]]]) -> set[int]:
@@ -605,6 +609,17 @@ def _standards_text() -> str:
     return "\n".join(parts)
 
 
+def _quoted(span: str, own: str, slack: int = 10) -> bool:
+    """span が、前後あわせて slack 文字までを除けば今回の資料（台帳・input/・基準の要点）にある文か。
+    （特記仕様書の文を「…を行う。」→「…を行うものである。」のように少し変えて書いたとき）"""
+    n = len(span)
+    for t in range(0, min(slack, n // 4) + 1):
+        for a in range(t + 1):
+            if span[a:n - (t - a)] in own:
+                return True
+    return False
+
+
 def copies(project: str | Path, led, documents: list[tuple[str, str]] | None = None,
            minimum: int = COPY_MIN) -> list[Copy]:
     """下書きの文が参考報告書の文と長く同じところ（空白を除いて minimum 文字以上）。参考報告書がなければ空。
@@ -662,7 +677,7 @@ def copies(project: str | Path, led, documents: list[tuple[str, str]] | None = N
                 while i + right < n and off + right < len(body) and flat[i + right] == body[off + right]:
                     right += 1
                 span = flat[i - left:i + right]
-                if len(span) >= minimum and span not in own:
+                if len(span) >= minimum and not _quoted(span, own):
                     page = max((pg for st, pg in texts[k][3] if st <= off - left), default=1)
                     excerpt = span if len(span) <= 30 else span[:30] + "…"
                     out.append(Copy(name, no, len(span), excerpt, texts[k][0], texts[k][1], page))

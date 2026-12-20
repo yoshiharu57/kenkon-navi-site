@@ -4112,3 +4112,75 @@ def test_work_items_plain_numbered_spec(sample):
         "３ 業務内容\n○歩道詳細設計\n（１）設計計画\n（２）平面設計\n○電線共同溝予備設計\n（１）設計計画\n（２）管路部設計\n"
         "○その他、担当者との打合せによる\n４ 打合せ協議\n（１）業務着手時\n", encoding="utf-8")
     assert outline.work_items(p)[0] == ["歩道詳細設計", "設計計画", "平面設計", "電線共同溝予備設計", "管路部設計"]
+
+
+ROAD_TEXT = """===== 報告書.pdf p.1 =====
+道路概略設計業務委託 仮名線その９(道路調査)
+報 告 書
+===== 報告書.pdf p.2 =====
+§１．設計条件
+§２．ルート案選定
+第２編　道路概略設計
+目　　　　　　次
+----------------------------------------- 1-1
+----------------------------------------- 2-1
+第１編　業務概要
+----------------------------------------- 2-9
+===== 報告書.pdf p.3 =====
+第１編　業務概要
+===== 報告書.pdf p.4 =====
+１．業務概要
+１-１ 業務の目的
+２．実施方針
+２-１ 設計条件
+===== 報告書.pdf p.5 =====
+第２編　道路概略設計
+§１．設計条件
+（１）事業概要
+（２）基本条件
+3.1土地利用に関する主要な都市計画の決定の方針
+§２．ルート案選定
+（１）ルート案の検討
+（２）ルート案の概要
+§３　平面縦断計画
+１．平面計画
+（１）設計条件
+２．縦断設計
+"""
+
+
+def test_outline_hen_with_section_marks(sample, monkeypatch):
+    """2段組みで「目　次」がページの途中にある目次、「第n編」の中の「§１．設計条件」の節と、その下の「（１）」か「１．」の項。"""
+    from kenkon import outline, pdftext, references
+    p = sample("design")
+    shutil.rmtree(p / "drafts", ignore_errors=True)
+    d = references.ensure_root(p.parent) / "設計" / "参考R"
+    d.mkdir(parents=True)
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    monkeypatch.setattr(pdftext, "extract", lambda path: (ROAD_TEXT, []))
+    res = outline.run(p, ref="設計/参考R")
+    got = [(h.level, h.number, h.title) for h in res.headings]
+    assert got[0] == (1, "第1編", "業務概要") and (2, "1.", "業務概要") in got and (3, "2-1", "設計条件") in got
+    i = got.index((1, "第2編", "道路概略設計"))
+    assert got[i + 1:] == [(2, "§1", "設計条件"), (3, "（1）", "事業概要"), (3, "（2）", "基本条件"),
+                           (2, "§2", "ルート案選定"), (3, "（1）", "ルート案の検討"), (3, "（2）", "ルート案の概要"),
+                           (2, "§3", "平面縦断計画"), (3, "1.", "平面計画"), (3, "2.", "縦断設計")]
+    assert outline._tidy("整備計画及 びAB表") == "整備計画及びAB表"
+
+
+def test_reference_copies_slightly_changed_quote(sample, monkeypatch):
+    """特記仕様書の文を少し変えて書いた文（「…を行う。」→「…を行うものである。」）は参考報告書の写しとしない。"""
+    from kenkon import ledger, pdftext, references
+    p = sample("design")
+    d = references.ensure_root(p.parent) / "設計" / "参考Q"
+    d.mkdir(parents=True)
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    sentence = "本業務は、仮名線の仮名町地内において、今後の道路計画策定のため、ルート検討を含む道路概略設計を行うものである。"
+    monkeypatch.setattr(pdftext, "extract", lambda path: (f"===== 報告書.pdf p.1 =====\n第1章 概要\n{sentence}\n===== 報告書.pdf p.2 =====\n第2章 設計\n", []))
+    references.prepare(p.parent)
+    t = p / "input" / "_text"
+    t.mkdir(parents=True, exist_ok=True)
+    (t / "特記仕様書.txt").write_text("本業務は、仮名線の仮名町地内において、今後の道路計画策定のため、ルート検討を含む道路概略設計を行う。", encoding="utf-8")
+    assert references.copies(p, ledger.load(p), [("drafts/a.md", sentence)]) == []
+    (t / "特記仕様書.txt").unlink()
+    assert len(references.copies(p, ledger.load(p), [("drafts/a.md", sentence)])) == 1

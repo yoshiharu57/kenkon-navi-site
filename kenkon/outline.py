@@ -87,7 +87,7 @@ def table_head(line: str) -> list[str] | None:
 
 def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, list[str]]]]:
     """節・項の見出し（Heading。tables に、その見出しの下にある表の見出しの行）と、章の最初の節より前の表。"""
-    page, found, tables, prev_table, singles = 0, [], [], False, []
+    page, found, tables, prev_table, singles, marks = 0, [], [], False, [], []
     for idx, ln in enumerate(body):
         if "｜" in ln:
             if not prev_table:
@@ -102,6 +102,10 @@ def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, 
             page = int(m.group(1))
             continue
         if references._TOC_LINE.search(ln):
+            continue
+        mm = references._SECTION_MARK.match(ln)
+        if mm:   # 編の中の「§１．設計条件」
+            marks.append((references._num(mm.group("no")), mm.group("title").strip(), page, idx))
             continue
         m = _SECTION.match(ln)
         if not m and _NUM_ONLY.match(ln):
@@ -129,6 +133,14 @@ def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, 
         if not (_JP.match(title[0]) or title[0] in "（(「【") or "。" in title or ("、" in title and len(title) > 15):
             continue
         found.append((_nums(m.group("nums")), title, page, idx))
+    mchain, want = [], 1
+    for item in marks:
+        if item[0] == want or (mchain and item[0] == want + 1):   # 本文にない「§４」を1つ飛ばしてもよい
+            mchain.append(item)
+            want = item[0] + 1
+    first_sec = next((i for n, _, _, i in found if len(n) == 2 and n[0] == no), None)
+    if len(mchain) >= 2 and (first_sec is None or mchain[0][3] < first_sec):
+        return _marked(mchain, found, singles, tables)
     chain, want = [], 1
     for item in singles:
         if item[0] == want:
@@ -190,6 +202,34 @@ def _owners(out: list[Heading], at: list[int], tables) -> list:
         if len(target) < 3 and cells not in [c for _, c in target]:
             target.append((page, cells))
     return first
+
+
+def _run(items, lo, hi):
+    """lo〜hi の間で 1, 2, 3 … と順に並ぶものを前から拾う。"""
+    out, want = [], 1
+    for k, title, page, idx in items:
+        if lo < idx < hi and k == want:
+            out.append((k, title, page, idx))
+            want += 1
+    return out
+
+
+def _marked(mchain, found, singles, tables):
+    """「§１．設計条件」を節（「§1」）、その下の「（１）…」か「１．…」（先に出てくる方）を項にする。"""
+    parens = [(n[0], t, pg, i) for n, t, pg, i in found if len(n) == 1]
+    out, at = [], []
+    bounds = [idx for _, _, _, idx in mchain] + [10 ** 9]
+    for j, (k, title, page, idx) in enumerate(mchain):
+        out.append(Heading(2, f"§{k}", title, page))
+        at.append(idx)
+        a, b = _run(parens, bounds[j], bounds[j + 1]), _run(singles, bounds[j], bounds[j + 1])
+        use, fmt = (a, "（{}）") if a and (not b or a[0][3] < b[0][3]) else (b, "{}.")
+        if len(use) < 2:
+            continue
+        for n, t, pg, i in use:
+            out.append(Heading(3, fmt.format(n), t, pg))
+            at.append(i)
+    return out, _owners(out, at, tables)
 
 
 def _numbered(chain, found, tables):
@@ -337,7 +377,8 @@ def _tidy(title: str) -> str:
     parts = [x for x in re.split(r"[\s　]+", title) if x]
     if len(parts) > 1 and all(len(x) <= 2 for x in parts):
         return "".join(parts)
-    return title
+    # PDF の文字の取り出しで入った語の途中の空白（「及 び」「整備 、開発」）
+    return re.sub(r"(?<=[ぁ-んァ-ヶ一-龥々])[ 　](?=[ぁ-んァ-ヶ一-龥々、])", "", title)
 
 
 def _mask(title: str, words: list[str]) -> str:
