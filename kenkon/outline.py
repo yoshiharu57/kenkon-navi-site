@@ -59,6 +59,7 @@ class Result:
     written: list[Path] = field(default_factory=list)
     skipped: list[Path] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    filled: int = 0                # 特記仕様書・業務台帳から写して埋めた節の数
 
 
 def _nums(text: str) -> list[int]:
@@ -359,6 +360,110 @@ def contrast(project: Path, heads: list[Heading]) -> tuple[list[str], list[str],
         if not any(_near(fi, t) for fi in flat_items):
             extra.append(f"{h.number} {h.title}")
     return extra, missing, name
+
+
+# ---- 特記仕様書・業務台帳から写せる節（目的・業務概要・業務項目・貸与資料・成果品・打合せ・基準） ----
+
+def spec_purpose(project: Path) -> tuple[str, str]:
+    """特記仕様書の「目的」の条の文と、出典（「特記仕様書 第2条」）。なければ ("", "")。"""
+    t = Path(project) / "input" / "_text"
+    files = sorted(t.glob("*特記*.txt"), key=lambda f: (0 if "変更" in f.name else 1, f.name)) if t.is_dir() else []
+    head = re.compile(r"^\s*(?:第\s*(?P<no>[0-9０-９]+)\s*条|(?P<n2>[0-9０-９]{1,2}))[\s　]*[（(]?[^。、]{0,6}目的[）)]?\s*$")
+    cap = re.compile(r"^\s*[（(][^）)]{0,6}目的[）)]\s*$")
+    for f in files:
+        lines = f.read_text(encoding="utf-8").splitlines()
+        for i, ln in enumerate(lines):
+            m = head.match(ln)
+            label = ""
+            if m:
+                label = f"第{references._num(m.group('no'))}条" if m.group("no") else f"{references._num(m.group('n2'))} 業務目的"
+                body_from = i + 1
+            elif cap.match(ln) and i + 1 < len(lines) and _ARTICLE.match(lines[i + 1]):
+                label = "第" + str(references._num(re.search(r"[0-9０-９]+", lines[i + 1]).group(0))) + "条"
+                body_from = i + 1
+            else:
+                continue
+            body = []
+            for x in lines[body_from:]:
+                if body and (_ARTICLE.match(x) or cap.match(x) or re.match(r"^\s*[（(][^）)]{2,8}[）)]\s*$", x)
+                             or re.match(r"^\s*[0-9０-９]{1,2}[\s　]+[^\s　、。]{2,12}\s*$", x) or x.startswith("=====")):
+                    break
+                x = re.sub(r"【[0-9\-－]+】", "", x).strip()
+                if x.startswith("====="):
+                    continue
+                x = re.sub(r"^第\s*[0-9０-９]+\s*条[\s　]*", "", x) if not body else x
+                if x:
+                    body.append(x)
+            text = re.sub(r"\s+", "", "".join(body))
+            if text:
+                return text, f"特記仕様書 {label}（{f.stem}）" if "変更" in f.stem else f"特記仕様書 {label}"
+    return "", ""
+
+
+def prefill(title: str, project: Path, led) -> list[str] | None:
+    """見出しの題名が業務の目的・業務概要・業務項目などなら、特記仕様書・業務台帳から写した本文。当たらなければ None。
+    写すだけ（判断しない）。資料にない値は [要確認]。"""
+    t = re.sub(r"[\s　]+", "", title)
+    get = (lambda k: led.get(k)) if led is not None else (lambda k: None)
+    if re.fullmatch(r"(?:業務の?)?目的", t):
+        text, src = spec_purpose(project)
+        if not text:
+            return None
+        return [text + f"（{src}）", "", "[要確認：特記仕様書の文をそのまま写した。業務の目的として足りるか技術者が確かめる]", ""]
+    if t == "業務概要":
+        period = get("履行期間") or {}
+        rows = [("業務名", "〔業務名〕" if get("業務名") else "[要確認：業務名]"),
+                ("業務番号", "〔業務番号〕" if get("業務番号") else "[要確認：業務番号]"),
+                ("業務箇所", "〔業務箇所〕" if get("業務箇所") else "[要確認：業務箇所]"),
+                ("履行期間", (f"{_wareki(period.get('着手'))} から {_wareki(period.get('完了'))} まで"
+                          if period.get("着手") and period.get("完了") else "[要確認：契約書の履行期間]")),
+                ("業務内容", "、".join(_item_text(x) for x in (get("業務内容") or []) if x.get("項目")) or "[要確認：業務内容]"),
+                ("発注者", "〔発注者〕" if get("発注者") and not str(get("発注者")).startswith("[") else "[要確認：発注者]")]
+        from .docx_writer import company_info
+        rows.append(("受注者", company_info().get("会社名", "[要確認：会社名]")))
+        return ["| 項目 | 内容 |", "|---|---|"] + [f"| {a} | {b} |" for a, b in rows] + ["", "（業務台帳から写した。〔〕は Word にするとき台帳の値になる）", ""]
+    if t in ("業務項目", "業務内容", "実施項目"):
+        items, name = work_items(project)
+        if not items:
+            return None
+        return (["| No. | 業務項目 | 単位 | 数量 |", "|---|---|---|---|"]
+                + [f"| {i} | {x} | [要確認] | [要確認] |" for i, x in enumerate(items, 1)]
+                + ["", f"（業務項目は特記仕様書（{Path(name).stem}）の業務内容の項目。単位・数量は設計書で確かめる）", ""])
+    lists = {
+        ("貸与資料", "借用資料"): ("貸与資料", "業務台帳の貸与資料"),
+        ("成果品の内容、部数", "成果品の内容・部数", "成果品"): ("成果品", "業務台帳の成果品"),
+        ("使用する主な図書及び基準", "使用する主な図書および基準", "使用した主な図書及び基準", "使用する主な図書基準"): ("適用基準", "業務台帳の適用基準"),
+    }
+    for names, (key, src) in lists.items():
+        if t in names:
+            vals = [str(v) for v in (get(key) or []) if str(v).strip()]
+            if not vals:
+                return None
+            return [f"- {v}" for v in vals] + ["", f"（{src}から写した）", ""]
+    if t in ("打合せ計画", "打合せ協議"):
+        m = get("打合せ") or {}
+        if not m.get("回数") and not m.get("時期"):
+            return None
+        when = "、".join(str(x) for x in m.get("時期") or [])
+        return [f"打合せ協議は計{m.get('回数') or '[要確認]'}回（{when or '[要確認：時期]'}）とする。", "", "（業務台帳の打合せから写した）", ""]
+    return None
+
+
+def _wareki(iso: str | None) -> str:
+    from datetime import date
+    from .docx_writer import wareki_month
+    try:
+        d = date.fromisoformat(str(iso))
+    except (TypeError, ValueError):
+        return "[要確認：日付]"
+    return wareki_month(d).replace("月", f"月{d.day}日")
+
+
+def _item_text(x: dict) -> str:
+    q, u = x.get("数量"), x.get("単位") or ""
+    if isinstance(q, float) and q.is_integer():
+        q = int(q)
+    return f"{x.get('項目')}" + (f" {q}{u}" if q not in (None, "") else "")
 
 
 def table_md(h: Heading, unit: str) -> list[str]:
@@ -669,6 +774,11 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
             nxt = mine[i + 1] if i + 1 < len(mine) else None
             if nxt is None or nxt.level <= h.level:
                 ref_page = f"p.{h.page}" if unit == "p." else f"{h.page}枚目のシート"
+                pf = prefill(h.title, project, led) if h.level > 1 else None
+                if pf:
+                    out += pf
+                    res.filled += 1
+                    continue
                 out += [f"[要確認：この{'章' if h.level == 1 else '節'}の本文を今回の業務台帳と資料から書く。"
                         f"書き方・表の形は参考報告書 {r.name}「{doc.pdf.name}」{ref_page} を参考にし、数値・名称・結論は写さない]", ""]
         fname = f"報告書_第{ch.no}章" + (f"_{_safe(title)}" if _safe(title) else "") + ".md"
@@ -695,6 +805,9 @@ def _finish(drafts: Path, res: Result, name: str, doc, others: list[str], what: 
     if entry not in text:
         rec.write_text(text.rstrip() + "\n" + entry + "\n", encoding="utf-8")
 
+    if res.filled:
+        res.notes.append(f"業務の目的・業務概要・業務項目・貸与資料・成果品・打合せ・基準などの {res.filled}節を、"
+                         "特記仕様書と業務台帳から写して埋めました（写しただけ。技術者が確かめる）")
     n_sec = sum(1 for h in heads if h.level > 1)
     if not n_sec:
         res.notes.append("節（n.1 …）の見出しが見つかりませんでした。章だけのひな形です")
@@ -727,6 +840,11 @@ def _plan(project: Path, led, r, doc, name: str, heads: list[Heading], force: bo
         out += table_md(h, unit)
         nxt = heads[i + 1] if i + 1 < len(heads) else None
         if nxt is None or nxt.level <= h.level:
+            pf = prefill(h.title, project, led)
+            if pf:
+                out += pf
+                res.filled += 1
+                continue
             out += [f"[要確認：この{'章' if h.level == 1 else '節'}を今回の業務台帳と特記仕様書から書く。"
                     f"書き方・表の形は参考の業務計画書 {r.name}「{doc.pdf.name}」{page(h)} を参考にし、数値・名称・氏名は写さない]", ""]
     titles = [h.title for h in heads]

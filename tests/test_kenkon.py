@@ -4293,3 +4293,33 @@ def test_outline_plan_from_report_chapter(sample, monkeypatch):
     assert any("業務計画書に当たる章" in n for n in res.notes) and any("「第1章 業務概要」から" in n for n in res.notes)
     # 業務計画書に当たる章がない報告書ではエラー
     assert outline.plan_part([outline.Heading(1, "第1章", "護岸設計", 1), outline.Heading(2, "1.1", "工法", 1)]) == []
+
+
+def test_outline_prefill_from_spec_and_ledger(sample, monkeypatch):
+    """ひな形の「業務の目的」「業務概要」「業務項目」「貸与資料」などは、特記仕様書と業務台帳から写して埋める（写すだけ。[要確認] を残す）。"""
+    from kenkon import outline, pdftext, references
+    p = sample("design")
+    shutil.rmtree(p / "drafts", ignore_errors=True)
+    t = p / "input" / "_text"
+    t.mkdir(parents=True, exist_ok=True)
+    (t / "特記仕様書.txt").write_text(
+        "===== 特記仕様書.pdf p.1 =====\n第１条 適用範囲\n本仕様書は本業務に適用する。\n第２条 業務目的\n本業務は、仮名川の河道詳細設計を行い、\n"
+        "工事に必要な資料を作成することを目的とする。\n第３条 業務内容\n（１）設計計画\n（２）現地踏査\n第４条 打合せ協議\n", encoding="utf-8")
+    d = references.ensure_root(p.parent) / "設計" / "参考F"
+    d.mkdir(parents=True)
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    text = ("===== 報告書.pdf p.1 =====\n表紙\n===== 報告書.pdf p.2 =====\n第１章　業務概要\n1.1 業務の目的\n1.2 業務概要\n1.3 業務項目\n"
+            "1.4 貸与資料\n1.5 位置図\n===== 報告書.pdf p.3 =====\n第２章　設計\n2.1 検討\n")
+    monkeypatch.setattr(pdftext, "extract", lambda path: (text, []))
+    led = ledger.load(p)
+    led.data["貸与資料"] = ["令和5年度 測量業務委託 仮名川その1"]
+    (p / "ledger.json").write_text(json.dumps(led.data, ensure_ascii=False), encoding="utf-8")
+    res = outline.run(p, ref="設計/参考F")
+    ch1 = next((p / "drafts").glob("報告書_第1章*.md")).read_text(encoding="utf-8")
+    assert "## 1.1 業務の目的\n\n本業務は、仮名川の河道詳細設計を行い、工事に必要な資料を作成することを目的とする。（特記仕様書 第2条）" in ch1
+    assert "| 業務名 | 〔業務名〕 |" in ch1 and "| 受注者 | 株式会社ダイミック |" in ch1
+    assert "| 1 | 設計計画 | [要確認] | [要確認] |" in ch1 and "| 2 | 現地踏査 |" in ch1
+    assert "- 令和5年度 測量業務委託 仮名川その1" in ch1
+    assert "## 1.5 位置図\n\n[要確認：この節の本文を" in ch1              # 写せない節はこれまでどおり
+    assert res.filled == 4 and any("4節を、特記仕様書と業務台帳から写して埋めました" in n for n in res.notes)
+    assert outline.prefill("位置図", p, led) is None
