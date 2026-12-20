@@ -4927,3 +4927,12 @@ def test_equipment_table(sample):
     text = review_plan.expand_all(EQUIPMENT, p)
     assert "| パソコン・記録媒体 | 業務用ノートPC 1 | パソコン | 暗号化・ウイルス対策 |" in text
     assert "| 計算プログラム | 架空の計算ソフト Ver.1 | 擁壁の安定計算 |" in text and "設計速度" not in text
+
+
+def test_quality_plan_prefill(sample):
+    from kenkon import outline
+    p = sample("design")
+    led = ledger.load(p)
+    pf = outline.prefill("成果品の品質を確保するための計画", p, led)
+    assert "〔照査計画〕" in pf and any("主任技術者が業務の技術上の管理を行い" in x and "第1107条・第1108条" in x for x in pf)
+    assert outline.prefill("品質", p, led) is None
