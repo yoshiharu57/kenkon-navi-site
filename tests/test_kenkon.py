@@ -4887,3 +4887,20 @@ def test_table_tokens_document_lists_all():
     for t, *_ in tables.CATALOG:
         assert f"| {t} |" in text, f"{t} を standards/company/表の差し込みの印.md に書く"
     assert "standards/company/表の差し込みの印.md" in dict(hikari.STANDARD_FILES)
+
+
+def test_bridge_tables_per_bridge(sample):
+    from kenkon import review_plan
+    p = sample("bridge")
+    src = (p / "bridge" / "inspection.yaml").read_text(encoding="utf-8")
+    (p / "bridge" / "second.yaml").write_text(src.replace("橋梁名: サンプル橋", "橋梁名: 第二サンプル橋").replace("橋長: 24.5m", "橋長: 12.0m"),
+                                               encoding="utf-8")
+    both = review_plan.expand_all("〔橋梁諸元〕", p)
+    assert "| サンプル橋 |" in both and "| 第二サンプル橋 |" in both
+    one = review_plan.expand_all("〔橋梁諸元：第二サンプル橋〕", p)
+    assert "| 第二サンプル橋 |" in one and "| サンプル橋 |" not in one and "12.0m" in one
+    assert "| 第二サンプル橋 |" in review_plan.expand_all("〔損傷一覧：第二サンプル橋〕", p)
+    assert "橋梁名「架空橋」の点検データ" in review_plan.expand_all("〔点検・調査履歴：架空橋〕", p)
+    assert "「架空橋」の記録がない" in review_plan.expand_all("〔第三者被害の記録：架空橋〕", p) or \
+        "第三者被害の記録（drafts/第三者被害の記録.csv）がない" in review_plan.expand_all("〔第三者被害の記録：架空橋〕", p)
+    assert not review_plan.leftover(review_plan.expand_all("〔橋梁点検結果一覧：第二サンプル橋〕", p))

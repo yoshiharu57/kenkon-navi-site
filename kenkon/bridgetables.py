@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 RESULTS = "〔橋梁点検結果一覧〕"
@@ -30,22 +31,12 @@ def _cell(v) -> str:
     return str(v if v is not None else "").replace("|", "／").replace("\n", " ").strip()
 
 
-def results_markdown(project: Path) -> str:
+def results_markdown(project: Path, only: str = "") -> str:
     from . import bridge
     from .bridge import _RANK, _try_soundness, _wareki_text, normalize_soundness, wareki_fiscal_year
-    rows, broken = [], []
-    for f in bridge.data_files(project):
-        try:
-            insp = bridge.load(f)
-        except Exception:  # 点検データの誤りは「点検調書」の作成で知らせる
-            broken.append(f.name)
-            continue
-        name = str(insp.bridge.get("橋梁名") or "").strip()
-        if not name or name == bridge.PLACEHOLDER:
-            continue
-        rows.append(insp)
+    rows, broken = _bridges(project, only)
     if not rows:
-        return "[要確認：点検データ（bridge/*.yaml）がない。「点検調書と国交省の点検記録様式1〜3を作る」で作ってから Word にする]"
+        return _none(only)
     lines = ["| No. | 橋梁名 | 路線名 | 橋長 | 架設年度 | 定期点検実施年月日 | 健全性の診断の区分 | 前回の区分 | 前回からの変化 |",
              "|---|---|---|---|---|---|---|---|---|"]
     count = {k: 0 for k in ("I", "II", "III", "IV")}
@@ -77,7 +68,14 @@ def results_markdown(project: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _bridges(project: Path):
+def _none(only: str) -> str:
+    if only:
+        return f"[要確認：橋梁名「{only}」の点検データ（bridge/*.yaml）がない。印の橋梁名を点検データの橋梁名と同じにする]"
+    return _NO_DATA
+
+
+def _bridges(project: Path, only: str = ""):
+    """点検データ（only があればその橋梁名のものだけ）と、読めないファイル。"""
     from . import bridge
     out, broken = [], []
     for f in bridge.data_files(project):
@@ -87,7 +85,7 @@ def _bridges(project: Path):
             broken.append(f.name)
             continue
         name = str(insp.bridge.get("橋梁名") or "").strip()
-        if name and name != bridge.PLACEHOLDER:
+        if name and name != bridge.PLACEHOLDER and (not only or name == only):
             out.append(insp)
     return out, broken
 
@@ -95,11 +93,11 @@ def _bridges(project: Path):
 _NO_DATA = "[要確認：点検データ（bridge/*.yaml）がない。「点検調書と国交省の点検記録様式1〜3を作る」で作ってから Word にする]"
 
 
-def specs_markdown(project: Path) -> str:
+def specs_markdown(project: Path, only: str = "") -> str:
     from .bridge import wareki_fiscal_year
-    items, broken = _bridges(project)
+    items, broken = _bridges(project, only)
     if not items:
-        return _NO_DATA
+        return _none(only)
     lines = ["| " + " | ".join(SPEC_FIELDS) + " |", "|" + "---|" * len(SPEC_FIELDS)]
     for insp in items:
         b = insp.bridge
@@ -111,11 +109,11 @@ def specs_markdown(project: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
-def history_markdown(project: Path, kinds: tuple[str, ...]) -> str:
+def history_markdown(project: Path, kinds: tuple[str, ...], only: str = "") -> str:
     from .bridge import _try_soundness, _wareki_text
-    items, broken = _bridges(project)
+    items, broken = _bridges(project, only)
     if not items:
-        return _NO_DATA
+        return _none(only)
     what = "・".join(kinds)
     lines = ["| 橋梁名 | 区分 | 年度 | 内容 | 資料 |", "|---|---|---|---|---|"]
     for insp in items:
@@ -143,10 +141,10 @@ def history_markdown(project: Path, kinds: tuple[str, ...]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def damages_markdown(project: Path) -> str:
-    items, broken = _bridges(project)
+def damages_markdown(project: Path, only: str = "") -> str:
+    items, broken = _bridges(project, only)
     if not items:
-        return _NO_DATA
+        return _none(only)
     lines = ["| 橋梁名 | 構成要素 | 径間 | 部材番号 | 部材種別 | 変状の種類 | 前回との比較 | 写真 | 備考 |",
              "|---|---|---|---|---|---|---|---|---|"]
     for insp in items:
@@ -163,14 +161,16 @@ def damages_markdown(project: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
-def thirdparty_markdown(project: Path) -> str:
+def thirdparty_markdown(project: Path, only: str = "") -> str:
     from . import thirdparty
     from .bridge import _wareki_text
     path = Path(project) / "drafts" / thirdparty.LIST_NAME
     if not path.is_file():
         return (f"[要確認：第三者被害の記録（drafts/{thirdparty.LIST_NAME}）がない。"
                 "「第三者被害・応急措置の記録を作る」で作り、おそれのある箇所がなければその旨を書く]")
-    records = thirdparty.read_list(path)
+    records = [r for r in thirdparty.read_list(path) if not only or r.bridge == only]
+    if only and not records:
+        return f"[要確認：第三者被害の記録に「{only}」の記録がない。第三者被害のおそれのある箇所がなかったときは、その旨を書いてこの行を消す]"
     if not records:
         return (f"[要確認：第三者被害の記録（drafts/{thirdparty.LIST_NAME}）に記録がない。"
                 "第三者被害のおそれのある箇所がなかったときは、その旨を書いてこの行を消す]")
@@ -184,18 +184,17 @@ def thirdparty_markdown(project: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
-def expand(text: str, project: Path) -> str:
-    """下書きの 〔橋梁点検結果一覧〕〔第三者被害の記録〕〔橋梁諸元〕〔点検・調査履歴〕〔補修・補強履歴〕〔損傷一覧〕 を表に置き換える。"""
-    if RESULTS in text:
-        text = text.replace(RESULTS, results_markdown(Path(project)).rstrip("\n"))
-    if THIRDPARTY in text:
-        text = text.replace(THIRDPARTY, thirdparty_markdown(Path(project)).rstrip("\n"))
-    if SPECS in text:
-        text = text.replace(SPECS, specs_markdown(Path(project)).rstrip("\n"))
-    if INSPECTIONS in text:
-        text = text.replace(INSPECTIONS, history_markdown(Path(project), ("点検", "調査")).rstrip("\n"))
-    if DAMAGES in text:
-        text = text.replace(DAMAGES, damages_markdown(Path(project)).rstrip("\n"))
-    if REPAIRS in text:
-        text = text.replace(REPAIRS, history_markdown(Path(project), ("補修", "補強")).rstrip("\n"))
-    return text
+_TOKEN_RE = re.compile(r"〔(橋梁点検結果一覧|第三者被害の記録|橋梁諸元|点検・調査履歴|補修・補強履歴|損傷一覧)(?:[：:]([^〕]+))?〕")
+
+
+def expand(text: str, project: Path, led=None) -> str:
+    """下書きの 〔橋梁点検結果一覧〕〔第三者被害の記録〕〔橋梁諸元〕〔点検・調査履歴〕〔補修・補強履歴〕〔損傷一覧〕 を表に置き換える。
+    〔橋梁諸元：○○橋〕 のように橋梁名をつけると、その橋だけの表になる（橋ごとの節に使う）。"""
+    if "〔" not in text:
+        return text
+    project = Path(project)
+    fns = {"橋梁点検結果一覧": lambda o: results_markdown(project, o), "第三者被害の記録": lambda o: thirdparty_markdown(project, o),
+           "橋梁諸元": lambda o: specs_markdown(project, o), "損傷一覧": lambda o: damages_markdown(project, o),
+           "点検・調査履歴": lambda o: history_markdown(project, ("点検", "調査"), o),
+           "補修・補強履歴": lambda o: history_markdown(project, ("補修", "補強"), o)}
+    return _TOKEN_RE.sub(lambda m: fns[m.group(1)]((m.group(2) or "").strip()).rstrip("\n"), text)
