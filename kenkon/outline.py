@@ -60,6 +60,7 @@ class Result:
     skipped: list[Path] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     filled: int = 0                # 特記仕様書・業務台帳から写して埋めた節の数
+    hinted: int = 0                # 今回の資料の手がかりをつけた節の数
 
 
 def _nums(text: str) -> list[int]:
@@ -502,6 +503,35 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
     return None
 
 
+_HINT_STOP = ("の", "及び", "および", "等", "・")
+
+
+def hints(title: str, project: Path, limit: int = 2) -> list[str]:
+    """節の見出しの言葉が今回の資料（input/_text の特記仕様書・設計書など）に出てくるところ（「資料名 p.n「…」」）。"""
+    t = re.sub(r"[\s　]+", "", re.sub(r"[（(].*?[）)]|\[要確認[^\]]*\]", "", title))
+    if len(t) < 2:
+        return []
+    keys = [t] + [k for k in re.split("|".join(map(re.escape, _HINT_STOP)), t) if len(k) >= 3 and k != t]
+    d = Path(project) / "input" / "_text"
+    out: list[str] = []
+    for f in sorted(d.glob("*.txt")) if d.is_dir() else []:
+        try:
+            pages_ = references.pages(f.read_text(encoding="utf-8"))
+        except OSError:
+            continue
+        for page, lines in pages_:
+            for i, ln in enumerate(lines):
+                flat = re.sub(r"[\s　]+", "", ln)
+                if any(k in flat for k in keys):
+                    snip = flat + re.sub(r"[\s　]+", "", "".join(lines[i + 1:i + 3]))
+                    snip = snip[:45] + ("…" if len(snip) > 45 else "")
+                    out.append(f"{f.stem} p.{page}「{snip}」")
+                    break
+            if len(out) >= limit:
+                return out
+    return out
+
+
 def _wareki(iso: str | None) -> str:
     from datetime import date
     from .docx_writer import wareki_month
@@ -834,6 +864,10 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
                     continue
                 out += [f"[要確認：この{'章' if h.level == 1 else '節'}の本文を今回の業務台帳と資料から書く。"
                         f"書き方・表の形は参考報告書 {r.name}「{doc.pdf.name}」{ref_page} を参考にし、数値・名称・結論は写さない]", ""]
+                hs = hints(h.title, project)
+                if hs:
+                    out += ["[要確認：今回の資料の手がかり：" + "／".join(h_.replace("]", "）") for h_ in hs) + "（書いたらこの行を消す）]", ""]
+                    res.hinted += 1
         fname = f"報告書_第{ch.no}章" + (f"_{_safe(title)}" if _safe(title) else "") + ".md"
         existing = sorted(drafts.glob(f"報告書_第{ch.no}章*.md"))
         target = drafts / fname
@@ -861,6 +895,8 @@ def _finish(drafts: Path, res: Result, name: str, doc, others: list[str], what: 
     if res.filled:
         res.notes.append(f"業務の目的・業務概要・業務項目・貸与資料・成果品・打合せ・基準・工程・照査計画・体制などの {res.filled}節を、"
                          "特記仕様書と業務台帳から写して埋めました（写しただけ。技術者が確かめる）")
+    if res.hinted:
+        res.notes.append(f"{res.hinted}節に、見出しの言葉が出てくる今回の資料（input/ の特記仕様書・設計書など）のページを「手がかり」としてつけました")
     n_sec = sum(1 for h in heads if h.level > 1)
     if not n_sec:
         res.notes.append("節（n.1 …）の見出しが見つかりませんでした。章だけのひな形です")
@@ -900,6 +936,10 @@ def _plan(project: Path, led, r, doc, name: str, heads: list[Heading], force: bo
                 continue
             out += [f"[要確認：この{'章' if h.level == 1 else '節'}を今回の業務台帳と特記仕様書から書く。"
                     f"書き方・表の形は参考の業務計画書 {r.name}「{doc.pdf.name}」{page(h)} を参考にし、数値・名称・氏名は写さない]", ""]
+            hs = hints(h.title, project)
+            if hs:
+                out += ["[要確認：今回の資料の手がかり：" + "／".join(h_.replace("]", "）") for h_ in hs) + "（書いたらこの行を消す）]", ""]
+                res.hinted += 1
     titles = [h.title for h in heads]
     added = []
     for item, words, nots in plancheck.ITEMS:

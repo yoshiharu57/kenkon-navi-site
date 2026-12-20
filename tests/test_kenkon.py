@@ -4353,3 +4353,15 @@ def test_outline_prefill_safety_contact_other(sample):
     assert "| 受注者 | 株式会社ダイミック |" in contact and "[要確認：緊急時" in contact
     other = "\n".join(outline.prefill("その他", p, led))
     assert "個人情報の取扱い（第1131条）" in other and "行政情報流出防止対策（第1136条）" in other
+
+
+def test_outline_hints_from_input(sample):
+    """ひな形の埋められない節に、見出しの言葉が出てくる今回の資料のページを手がかりとしてつける（[要確認] の中。成果品に残らない）。"""
+    from kenkon import outline
+    p = sample("design")
+    t = p / "input" / "_text"
+    t.mkdir(parents=True, exist_ok=True)
+    (t / "特記仕様書.txt").write_text("===== 特記仕様書.pdf p.2 =====\n第４条（渓流調査）\n１ 崩壊地調査\n流域内の崩壊地について調査する。\n", encoding="utf-8")
+    hs = outline.hints("崩壊地調査", p)
+    assert hs == ["特記仕様書 p.2「１崩壊地調査流域内の崩壊地について調査する。」"]
+    assert outline.hints("位置図", p) == [] and outline.hints("（1） 崩壊地調査の結果", p) == hs   # 「の」で分けた「崩壊地調査」で探す
