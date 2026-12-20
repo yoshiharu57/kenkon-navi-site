@@ -4803,3 +4803,20 @@ def test_check_finds_leftover_tokens(sample):
     _, _, findings = check.run(p)
     hit = [f for f in findings if f.kind == "置き換わらない印"]
     assert len(hit) == 1 and "〔設計条件書〕" in hit[0].message and hit[0].line == 5
+
+
+def test_completion_report_freshness(sample):
+    import os
+    from kenkon import completion, conditions, report
+    p = sample("design")
+    (p / "drafts").mkdir(exist_ok=True)
+    (p / "drafts" / "報告書_第1章_設計条件.md").write_text("# 第1章 設計条件\n\n〔設計条件〕\n", encoding="utf-8")
+    row = lambda: {r.name: r for r in completion.run(p).rows}["報告書（章の下書きと表の記録）"]  # noqa: E731
+    assert row().state == completion.ACTION and "まだありません" in row().detail
+    conditions.write_list(p / "drafts" / conditions.LIST_NAME, [
+        conditions.Condition(conditions.CONDITION, "設計速度", "40km/h", "道路構造令", conditions.SHOWN, "", "2026-06-20")])
+    out = report.run(p).path
+    assert row().state == completion.READY
+    later = out.stat().st_mtime + 10
+    os.utime(p / "drafts" / conditions.LIST_NAME, (later, later))
+    assert row().state == completion.ACTION and "drafts/設計条件.csv" in row().detail

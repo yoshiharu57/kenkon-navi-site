@@ -106,6 +106,21 @@ def _goods(p: Path, led, notes: list[str]) -> list[Row]:
     rows.append(Row(GOODS, "成果品のまとめ（ZIP）", "第1117条第1項", READY if zips else ACTION,
                     zips[-1].name if zips else "まだできていません（成果品の構成の指摘がなくなるとできる）", "delivery"))
 
+    from . import report as report_mod, review_plan
+    chs = report_mod.chapters(p)
+    if chs:
+        word = p / "output" / f"{report_mod.default_title(led)}.docx"
+        srcs = [c.path for c in chs] + review_plan.table_sources(p, [c.path.read_text(encoding="utf-8") for c in chs])
+        if not word.exists():
+            rows.append(Row(GOODS, "報告書（章の下書きと表の記録）", "第1117条第1項", ACTION,
+                            f"報告書の Word（output/{word.name}）がまだありません", "report"))
+        else:
+            newer = [f for f in srcs if f.stat().st_mtime > word.stat().st_mtime + 1]
+            rows.append(Row(GOODS, "報告書（章の下書きと表の記録）", "第1117条第1項", ACTION if newer else READY,
+                            ("報告書の Word より新しい下書き・記録があります（" + "、".join(f.relative_to(p).as_posix() for f in newer[:3])
+                             + (f" ほか{len(newer) - 3}件" if len(newer) > 3 else "") + "）。報告書をまとめ直す") if newer
+                            else f"章の下書き {len(chs)}章と表のもとの記録は、報告書の Word に入っている", "report"))
+
     checker = ((led.get("体制") or {}).get("照査技術者") or "")
     if not checker:
         rows.append(Row(GOODS, "照査報告書", "第1117条第1項・第1108条", NA, "業務台帳に照査技術者がいません", "review"))
