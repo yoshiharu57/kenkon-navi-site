@@ -4036,3 +4036,25 @@ def test_outline_sabo_section_mark(sample, monkeypatch):
     words = references.read_words(d / references.WORDS_NAME)
     assert "砂防全体計画策定業務委託仮名一号沢その９（砂防調査）" in words and "仮名一号沢" in words and "架空町上田島" in words
     assert "人口集中地区" not in words and "指定都市" not in words
+
+
+def test_reference_divider_chapters_and_caption_spec(sample, tmp_path):
+    """章の扉のページ（「１．業 務 概 要」だけのページ）で章に分ける。扉の題名が2行に分かれていればつなぐ。
+    特記仕様書の「（業務内容）」が条の前の行にある形と、項目の後の「２ …については、次の事項を…」の説明を読み分ける。"""
+    from kenkon import outline, references
+    text = ("===== a.pdf p.1 =====\n報告書\n===== a.pdf p.2 =====\n目 次\n§１．業務概要\n§２．整備計画書\n"
+            "===== a.pdf p.3 =====\n１．業  務  概  要\n===== a.pdf p.4 =====\n１．業務概要\n1-1．業務の目的\n本業務は整備計画書を作る。\n"
+            "2． 実施方針\n2-1．業務方針\n===== a.pdf p.5 =====\n２．電線共同溝整備計画書\n===== a.pdf p.6 =====\n２-１．現地踏査\n"
+            "===== a.pdf p.7 =====\n３．一般国道 999 号仮名町電線共同溝\n整備計画について（回答）\n===== a.pdf p.8 =====\n回答の写し\n")
+    chs, _ = references.chapters(text)
+    assert [(c.no, c.title, c.first_page) for c in chs] == [
+        (1, "業務概要", 3), (2, "電線共同溝整備計画書", 5), (3, "一般国道 999 号仮名町電線共同溝整備計画について（回答）", 7)]
+    assert outline._mask("一般国道 999 号仮名町電線共同溝", []).startswith("[要確認：今回の路線]")
+    p = sample("design")
+    t = p / "input" / "_text"
+    t.mkdir(parents=True, exist_ok=True)
+    (t / "特記仕様書.txt").write_text(
+        "===== 特記仕様書.pdf p.1 =====\n（総 則）\n第１条 本業務は…\n（業務内容）\n第２条 本業務は、整備計画書を作成する。\n"
+        "（１） 整備計画書作成\n（２） 敷設計画書作成\n２ 整備計画書の作成については、次の事項を記載するものとする。\n（１）名称\n（２）位置\n"
+        "（協議等）\n第３条 協議打合せは…\n（１）業務着手時\n", encoding="utf-8")
+    assert outline.work_items(p)[0] == ["整備計画書作成", "敷設計画書作成"]

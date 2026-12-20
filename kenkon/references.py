@@ -223,6 +223,21 @@ def _hen(pg: list[tuple[int, list[str]]]) -> list[tuple[int, int, int, str]]:
     return [(first[0], first[1], 1, title)] + heads
 
 
+def _divider(pg: list[tuple[int, list[str]]]) -> list[tuple[int, list[str]]]:
+    """章の扉のページの行だけを残したページの一覧（ほかのページは空にする。行の数え方は変えない）。"""
+    out = []
+    for page, lines in pg:
+        n = sum(1 for ln in lines if ln.strip())
+        out.append((page, lines if n <= 3 else [""] * len(lines)))
+    return out
+
+
+def _tidy_title(title: str) -> str:
+    """「業  務  概  要」「照 査 記 録 簿」のような字間の空白を詰める。"""
+    parts = [x for x in re.split(r"[\s　]+", title) if x]
+    return "".join(parts) if len(parts) > 1 and all(len(x) <= 2 for x in parts) else title
+
+
 def _headings(pg: list[tuple[int, list[str]]], pattern: re.Pattern, start: int | None = 1) -> list[tuple[int, int, int, str]]:
     """見出しの候補 (通し行番号, ページ, 番号, 題名)。目次のページと、ページ番号つきの目次の行は除く。
     start：1, 2, 3 … と順に並ぶものを start から拾う（None なら最初に見つかった番号から）。"""
@@ -261,6 +276,11 @@ def chapters(text: str) -> tuple[list[Chapter], list[list[str]]]:
         heads = _headings(pg, _CHAPTER)
     if len(heads) < 2:
         heads = _headings(pg, _SECTION_MARK)   # 「§１．計画準備」（砂防の報告書など）
+    divider = False
+    if len(heads) < 2:
+        # 「１．業務概要」「２．電線共同溝整備計画書」…：章の扉のページ（文字の行が3行以下）の見出しを先に使う
+        heads = _headings(_divider(pg), _NUMBERED)
+        divider = len(heads) >= 2
     if len(heads) < 2:
         heads = _headings(pg, _NUMBERED)
     if len(heads) < 2:
@@ -279,12 +299,18 @@ def chapters(text: str) -> tuple[list[Chapter], list[list[str]]]:
     out, bodies = [], []
     for j, (k, page, n, title) in enumerate(heads):
         start = pos[k]
+        if divider:   # 扉のページで題名が2行に分かれているとき（「５．…電線共同溝」「整備計画について（回答）」）
+            nxt = next((ln for p_, ln in flat[start + 1:start + 4] if ln.strip() and p_ == page and not ln.startswith("===== p.")), "")
+            n_lines = sum(1 for p_, ln in flat if p_ == page and ln.strip() and not ln.startswith("===== p."))
+            if (nxt and n_lines == 2 and not _NUMBERED.match(nxt) and not re.search(r"[、。…]|は", nxt)
+                    and len(nxt.strip()) <= 30 and len(title) + len(nxt.strip()) <= 50):
+                title = title + nxt.strip()
         end = pos[heads[j + 1][0]] if j + 1 < len(heads) else len(flat)
         while end > start + 1 and flat[end - 1][1].startswith("===== p."):  # 次の章の前のページの区切りは入れない
             end -= 1
         body = [ln for _, ln in flat[start:end]]
         last = flat[end - 1][0]
-        out.append(Chapter(n, title, page, last, unit=unit))
+        out.append(Chapter(n, _tidy_title(title), page, last, unit=unit))
         bodies.append([f"===== p.{page} ====="] + body)
     return out, bodies
 
@@ -328,7 +354,7 @@ def candidates(text: str, first_page: str = "") -> list[str]:
     for w in words:
         if re.sub(r"\s+", "", w) in own:
             continue
-        if len(w) > 2 and w[0] in "地現各同本当" and w[1:] in pool:
+        if len(w) > 2 and w[0] in "地現各同本当号管" and w[1:] in pool:
             continue      # 「（現）地熊ノ草一号沢」のような前の字がついたかけら
         if w not in seen:
             seen.add(w)

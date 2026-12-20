@@ -33,6 +33,7 @@ _PAGE = re.compile(r"^===== p\.(\d+) =====$")
 _SECTION = re.compile(r"^\s*(?P<nums>[0-9０-９]{1,2}(?:\s*[.．\-－]\s*[0-9０-９]{1,2}){1,2})[.．]?[\s　]*(?P<title>[^\s0-9０-９.．].{0,34}?)\s*$")
 _PAREN = re.compile(r"^\s*[（(](?P<n>[0-9０-９]{1,2})[）)][\s　]*(?P<title>[^\s0-9０-９].{0,29}?)\s*$")
 _JP = re.compile(r"[ぁ-んァ-ヶ一-龥々]")
+_ROUTE = re.compile(r"(?:一般)?(?:国道|県道|主要地方道|市道|町道|村道)\s*[0-9]+\s*号(?:線)?")
 _VALUE = re.compile(r"\d+(?:\.\d+)?\s*(?:km|m3/s|m2|m|個所|箇所|門|基|本|径間|t)(?![a-zA-Z])")
 _STATION = re.compile(r"(?:No\.?\s*)?\d+\s*[kK]\s*\+?\s*\d+(?:\.\d+)?|No\.?\s*\d+(?:\s*\+\s*\d+(?:\.\d+)?)?")
 
@@ -204,7 +205,7 @@ _ARTICLE = re.compile(r"^\s*第\s*[0-9０-９]+\s*条")
 _ITEM = re.compile(r"^\s*(?:[0-9０-９]{1,2}[\s　.．]|[（(][0-9０-９]{1,2}[）)])[\s　]*(?P<title>[^\s　0-9０-９].*)$")
 _SKIP_ITEMS = ("報告書作成", "図面作成", "打合せ協議", "既存資料", "照査・報告書作成")
 # どの業務にもある章（業務内容の項目と言葉が合わなくても対比に出さない）
-_COMMON_CHAPTERS = ("設計計画", "資料調査", "現地", "施工計画", "数量計算", "照査", "打合せ", "チェックリスト", "概算工事費", "用地", "その他", "参考資料")
+_COMMON_CHAPTERS = ("設計計画", "資料調査", "現地", "施工計画", "数量計算", "照査", "打合せ", "チェックリスト", "概算工事費", "用地", "その他", "参考資料", "業務概要", "記録簿")
 
 
 def _flatn(text: str) -> str:
@@ -232,14 +233,20 @@ def work_items(project: Path) -> tuple[list[str], str]:
                 if title not in items and title not in _SKIP_ITEMS:
                     items.append(title)
 
+        caption = ""
         for ln in lines:
             mc = _CH_SPEC.match(ln)
             if mc:
                 in_chapter = "業務内容" in mc.group("title")
                 inside = False
                 continue
+            mcap = re.match(r"^\s*[（(]([^）)]{2,12})[）)]\s*$", ln)
+            if mcap and not re.match(r"^\s*[（(][0-9０-９]", ln):
+                caption = re.sub(r"[\s　]", "", mcap.group(1))   # 条の前の行の見出し「（業務内容）」
+                continue
             if _ARTICLE.match(ln):
-                inside = "業務内容" in ln or in_chapter
+                inside = "業務内容" in ln or "業務内容" in caption or in_chapter
+                caption = ""
                 ma = _ART_TITLE.match(ln)
                 if in_chapter and ma:
                     add(ma.group("title"))
@@ -248,7 +255,12 @@ def work_items(project: Path) -> tuple[list[str], str]:
                 continue
             m = _ITEM.match(ln)
             if m:
-                add(re.split(r"[\s　]", m.group("title").strip())[0])
+                body = m.group("title").strip()
+                if (items and re.search(r"[、。]", body) and len(body) > 20
+                        and re.match(r"^\s*[0-9０-９][\s　]", ln)):
+                    inside = False     # 「２ 整備計画書の作成については、次の事項を…」から後は書く事項の説明
+                    continue
+                add(re.split(r"[\s　]", body)[0])
         if items:
             return items, f.name
     return [], ""
@@ -307,6 +319,9 @@ def _mask(title: str, words: list[str]) -> str:
     # 測点（2K348.2・No.12+5.0 など）は参考報告書の業務のもの
     title = _STATION.sub("[要確認：今回の測点]", unicodedata.normalize("NFKC", title)) if _STATION.search(
         unicodedata.normalize("NFKC", title)) else title
+    # 路線（一般国道 293 号など）も参考報告書の業務のもの
+    if _ROUTE.search(unicodedata.normalize("NFKC", title)):
+        title = _ROUTE.sub("[要確認：今回の路線]", unicodedata.normalize("NFKC", title))
     # 値（100m・2083.0m・2個所など）も参考報告書の業務のもの
     if _VALUE.search(unicodedata.normalize("NFKC", title)):
         title = _VALUE.sub("[要確認：今回の値]", unicodedata.normalize("NFKC", title))
