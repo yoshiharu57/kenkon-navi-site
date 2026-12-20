@@ -87,3 +87,27 @@ def expand_all(text: str, project: Path) -> str:
     from . import bridgetables, conditions, schedule
     text = expand(schedule.expand(text, Path(project)), Path(project))
     return conditions.expand(bridgetables.expand(text, Path(project)), Path(project))
+
+
+PENDING = re.compile(r"\[要確認[^\]]*\]")
+
+
+def render(text: str, project: Path, led=None) -> str:
+    """Word にする本文：台帳の値（〔業務名〕など）と表の差し込み（〔業務工程表〕〔設計条件〕など）を入れた下書き。"""
+    from . import hikari, ledger
+    led = led if led is not None else ledger.load(project)
+    return expand_all(hikari.fill_tokens(text, led), Path(project))
+
+
+def pending(text: str) -> int:
+    return len(PENDING.findall(text))
+
+
+def final_guard(text: str, raw: str) -> None:
+    """下書き表示を外すとき（--final）、[要確認] が残っていれば止める（表の差し込みから出るものも数える）。"""
+    n = pending(text)
+    if n:
+        extra = n - pending(raw)
+        raise ValueError(f"[要確認] が {n}件 残っているため、下書き表示を外せません"
+                         + (f"（うち表の差し込み（〔業務工程表〕〔設計条件〕〔橋梁点検結果一覧〕など）から {extra}件。もとの記録を書くと消えます）"
+                            if extra > 0 else ""))

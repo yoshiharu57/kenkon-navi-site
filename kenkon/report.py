@@ -105,22 +105,31 @@ def check(project: Path, chs: list[Chapter]) -> list[str]:
             notes.append(f"{c.path.name}: 最初の行が「# 」の見出し（章の題名）ではありません。目次に章が出ません")
         if c.pending:
             notes.append(f"{c.path.name}: [要確認] が {c.pending}件 残っています")
+        text = c.path.read_text(encoding="utf-8")
+        if "〔" in text:
+            from . import review_plan
+            extra = review_plan.pending(review_plan.render(text, Path(project))) - review_plan.pending(text)
+            if extra > 0:
+                notes.append(f"{c.path.name}: Word にするとき、表の差し込み（〔設計条件〕〔橋梁点検結果一覧〕など）から [要確認] が {extra}件 出ます"
+                             "（承諾日・診断の区分などもとの記録を書くと消えます）")
     return notes
 
 
 def run(project_dir: str | Path, title: str | None = None, final: bool = False) -> Result:
-    from . import hikari, ledger, review_plan
+    from . import ledger, review_plan
     project = Path(project_dir)
     chs = chapters(project)
     if not chs:
         raise ReportError("章の下書き（drafts/報告書_第1章.md のような名前の .md）がありません")
     led = ledger.load(project)
     notes = check(project, chs)
-    pending = sum(c.pending for c in chs)
-    if final and pending:
-        raise ReportError(f"[要確認] が {pending}件 残っているため、下書き表示を外せません")
-    body = "\n\n<!-- pagebreak -->\n\n".join(c.path.read_text(encoding="utf-8").strip() for c in chs) + "\n"
-    body = review_plan.expand_all(hikari.fill_tokens(body, led), project)
+    raw = "\n\n<!-- pagebreak -->\n\n".join(c.path.read_text(encoding="utf-8").strip() for c in chs) + "\n"
+    body = review_plan.render(raw, project, led)
+    if final:
+        try:
+            review_plan.final_guard(body, raw)
+        except ValueError as e:
+            raise ReportError(str(e)) from None
     name = (title or "").strip() or default_title(led)
     from . import wordstyle
     style = wordstyle.find(project, "報告書")

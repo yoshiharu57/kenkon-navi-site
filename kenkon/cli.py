@@ -12,7 +12,6 @@ from pathlib import Path
 
 from . import outline, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
-from .hikari import fill_tokens
 
 
 def _project(path: str) -> Path:
@@ -135,7 +134,14 @@ def cmd_docx(a):
     out = p / "output" / f"{title}.docx"
     from . import wordstyle
     style = wordstyle.find(p, wordstyle.kind_of(title))
-    markdown_to_docx(review_plan.expand_all(fill_tokens(src.read_text(encoding="utf-8"), led), p), out, ledger=led, title=title,
+    raw = src.read_text(encoding="utf-8")
+    body = review_plan.render(raw, p, led)
+    if a.final:
+        try:
+            review_plan.final_guard(body, raw)
+        except ValueError as e:
+            sys.exit(f"エラー: {e}")
+    markdown_to_docx(body, out, ledger=led, title=title,
                      draft=not a.final, style=style)
     print(f"Wordを出力しました: {out}" + ("" if a.final else "（下書き表示つき）")
           + (f"。書式の見本（{wordstyle.DIR}/{style.name}）の書式で作りました" if style else ""))

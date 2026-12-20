@@ -4539,3 +4539,25 @@ def test_report_conditions_table(sample):
     bp = sample("bridge")
     assert outline.prefill("調査条件", bp, ledger.load(bp))[0] == "〔調査条件〕"
     assert "drafts/調査条件.csv）がない" in review_plan.expand_all("〔調査条件〕", bp)
+
+
+def test_final_guard_counts_table_placeholders(sample):
+    from kenkon import conditions, report
+    p = sample("design")
+    (p / "drafts").mkdir(exist_ok=True)
+    (p / "drafts" / "報告書_第1章_設計条件.md").write_text("# 第1章 設計条件\n\n## 1.1 設計条件\n\n〔設計条件〕\n", encoding="utf-8")
+    notes = report.check(p, report.chapters(p))
+    assert any("表の差し込み" in n and "1件 出ます" in n for n in notes)
+    with pytest.raises(report.ReportError, match="表の差し込み.*から 1件"):
+        report.run(p, final=True)
+    conditions.write_list(p / "drafts" / conditions.LIST_NAME, [
+        conditions.Condition(conditions.CONDITION, "設計速度", "40km/h", "道路構造令 第20条", conditions.SHOWN, "", "2026-06-20")])
+    assert not any("表の差し込み" in n for n in report.check(p, report.chapters(p)))
+    res = report.run(p, final=True)
+    assert res.path.is_file()
+    # 下書き1つを Word にする（docx）でも同じ
+    (p / "drafts" / "メモ.md").write_text("# メモ\n\n〔調査条件〕\n", encoding="utf-8")
+    from kenkon import cli
+    with pytest.raises(SystemExit, match="下書き表示を外せません"):
+        cli.main(["docx", str(p), "drafts/メモ.md", "--final"])
+    assert not (p / "output" / "メモ.docx").exists()
