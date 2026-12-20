@@ -61,6 +61,7 @@ class Result:
     notes: list[str] = field(default_factory=list)
     filled: int = 0                # 特記仕様書・業務台帳から写して埋めた節の数
     hinted: int = 0                # 今回の資料の手がかりをつけた節の数
+    bound: int = 0                 # 本文を書かずに綴じる章の数
 
 
 def _nums(text: str) -> list[int]:
@@ -532,6 +533,28 @@ def hints(title: str, project: Path, limit: int = 2) -> list[str]:
     return out
 
 
+# 本文を書かずに建コンナビの成果を綴じる章（題名の言葉, 綴じるもの）
+BINDERS = (
+    (("数量計算",), "数量計算書（「数量計算書を作る」で作る output/数量計算書*.xlsx・数量集計表.xlsx）"),
+    (("打合せ記録", "打合せ議事録", "打合せ簿", "打ち合わせ記録", "協議記録"), "打合せ記録簿（drafts/ の打合せ記録簿の下書きを Word にしたもの）と協議事項処理一覧（output/協議事項処理一覧.xlsx）"),
+    (("照査記録", "照査報告", "チェックリスト"), "照査報告書（「照査報告書を作る」で作る output/照査報告書*.docx）と照査チェックリスト（review/ の記入済みのもの）"),
+    (("テクリス", "業務カルテ"), "テクリスの登録内容確認書（提出書類管理簿の記録）"),
+    (("写真",), "写真台帳（「写真台帳を作る」で作る output/写真台帳.xlsx）"),
+    (("参考資料",), "参考資料（業務計画書・関係機関との協議資料・貸与資料の写しなど、技術者が選んだもの）"),
+)
+
+
+def binder(title: str) -> list[str] | None:
+    """本文を書かずに綴じる章（数量計算書・打合せ記録簿・照査記録簿など）なら、綴じるものの説明。当たらなければ None。"""
+    t = re.sub(r"[\s　]+", "", title)
+    if t in ("照査", "打合せ", "打合せ協議"):
+        t += "記録"          # 「第9章 照査」「打合せ」だけの章も綴じる章
+    for words, what in BINDERS:
+        if any(w in t for w in words):
+            return [f"[要確認：この章は本文を書かず、{what}を綴じる。綴じるものを確かめてこの行を消す]", ""]
+    return None
+
+
 def _wareki(iso: str | None) -> str:
     from datetime import date
     from .docx_writer import wareki_month
@@ -820,6 +843,19 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
         _finish(drafts, res, name, doc, others, "業務計画書の章立て")
         return res
 
+    # 本文を書かずに綴じる章（数量計算書・打合せ記録簿・照査記録簿など）は、中に綴じた資料の見出しを使わない
+    kept, skip = [], False
+    for h in heads:
+        if h.level == 1:
+            skip = binder(h.title) is not None
+            kept.append(h)
+        elif not skip:
+            kept.append(h)
+    if len(kept) != len(heads):
+        res.notes.append(f"綴じる章の中の見出し {len(heads) - len(kept)}個（綴じた資料の見出し）は使いませんでした")
+        heads[:] = kept
+        res.headings = heads
+
     # 章立て
     lines = ["# 報告書の章立て（案）", "",
              f"【下書き】参考報告書（{name}）の章・節の見出しを基にした案。章・節の構成は、特記仕様書の業務内容に合わせて技術者が足し引きする。",
@@ -857,10 +893,13 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
             nxt = mine[i + 1] if i + 1 < len(mine) else None
             if nxt is None or nxt.level <= h.level:
                 ref_page = f"p.{h.page}" if unit == "p." else f"{h.page}枚目のシート"
-                pf = prefill(h.title, project, led) if h.level > 1 else None
+                pf = prefill(h.title, project, led) if h.level > 1 else binder(h.title)
                 if pf:
                     out += pf
-                    res.filled += 1
+                    if h.level == 1:
+                        res.bound += 1
+                    else:
+                        res.filled += 1
                     continue
                 out += [f"[要確認：この{'章' if h.level == 1 else '節'}の本文を今回の業務台帳と資料から書く。"
                         f"書き方・表の形は参考報告書 {r.name}「{doc.pdf.name}」{ref_page} を参考にし、数値・名称・結論は写さない]", ""]
@@ -895,6 +934,8 @@ def _finish(drafts: Path, res: Result, name: str, doc, others: list[str], what: 
     if res.filled:
         res.notes.append(f"業務の目的・業務概要・業務項目・貸与資料・成果品・打合せ・基準・工程・照査計画・体制などの {res.filled}節を、"
                          "特記仕様書と業務台帳から写して埋めました（写しただけ。技術者が確かめる）")
+    if res.bound:
+        res.notes.append(f"数量計算書・打合せ記録簿・照査記録簿など {res.bound}章は、本文を書かずに建コンナビの成果を綴じる章として示しました")
     if res.hinted:
         res.notes.append(f"{res.hinted}節に、見出しの言葉が出てくる今回の資料（input/ の特記仕様書・設計書など）のページを「手がかり」としてつけました")
     n_sec = sum(1 for h in heads if h.level > 1)

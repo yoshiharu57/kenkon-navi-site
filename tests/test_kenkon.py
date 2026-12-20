@@ -4412,3 +4412,28 @@ def test_reference_merge_split_pdfs(tmp_path, monkeypatch):
     assert len(PdfReader(str(d / "報告書.pdf")).pages) == 6
     assert [p.name for p in pdftext.sources(d, references.TEXT_DIR)] == ["報告書.pdf"]    # _分割/ は読まない
     assert sorted(p.name for p in (d / pdftext.PARTS_DIR).iterdir()) == ["報告書_1.pdf", "報告書_2.pdf", "報告書_3.pdf"]
+
+
+def test_outline_binder_chapters(sample, monkeypatch):
+    """数量計算書・打合せ記録簿・照査記録簿・参考資料の章は、本文を書かずに建コンナビの成果を綴じる章として示し、
+    中に綴じた資料の見出しは使わない。"""
+    from kenkon import outline, pdftext, references
+    p = sample("design")
+    shutil.rmtree(p / "drafts", ignore_errors=True)
+    d = references.ensure_root(p.parent) / "設計" / "参考B2"
+    d.mkdir(parents=True)
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    text = ("===== 報告書.pdf p.1 =====\n表紙\n===== 報告書.pdf p.2 =====\n第１章　業務概要\n1.1 業務の目的\n"
+            "===== 報告書.pdf p.3 =====\n第２章　数量計算書\n2.1 土工\n===== 報告書.pdf p.4 =====\n第３章　打合せ記録簿\n3.1 第1回打合せ\n"
+            "===== 報告書.pdf p.5 =====\n第４章　照　　査\n")
+    monkeypatch.setattr(pdftext, "extract", lambda path: (text, []))
+    res = outline.run(p, ref="設計/参考B2")
+    files = {f.name: f.read_text(encoding="utf-8") for f in (p / "drafts").glob("報告書_第*章*.md")}
+    ch2 = next(v for k, v in files.items() if k.startswith("報告書_第2章"))
+    ch3 = next(v for k, v in files.items() if k.startswith("報告書_第3章"))
+    ch4 = next(v for k, v in files.items() if k.startswith("報告書_第4章"))
+    assert "本文を書かず、数量計算書" in ch2 and "土工" not in ch2
+    assert "本文を書かず、打合せ記録簿" in ch3 and "第1回打合せ" not in ch3
+    assert "本文を書かず、照査報告書" in ch4
+    assert outline.binder("業務概要") is None
+    assert any("3章は、本文を書かずに" in n for n in res.notes) and any("見出し 2個" in n for n in res.notes)
