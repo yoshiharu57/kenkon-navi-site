@@ -479,6 +479,39 @@ def score(project: Path | None, r, d) -> tuple[float, str]:
     return 2 * like + cover, why
 
 
+_RANK_CACHE: dict = {}
+
+
+def ranking(project: Path, kind: str = "") -> list[tuple[str, str, float, str]]:
+    """同じ業務区分の参考報告書を今回の業務に近い順に（"種類/参考業務", ファイル名, 点数, 説明）。
+    取り出した文字（_text）があるものだけ。画面の選択肢に使う（取り出し・章分けはしないので軽い）。"""
+    from types import SimpleNamespace
+    from . import ledger, pdftext
+    project = Path(project)
+    kind = kind or str(ledger.load(project).get("業務区分") or "")
+    out = []
+    for k, d in references.ref_dirs(project.parent):
+        if kind and k != kind:
+            continue
+        for src in pdftext.sources(d, references.TEXT_DIR):
+            txt = d / references.TEXT_DIR / (pdftext.text_stem(src) + ".txt")
+            if not txt.exists():
+                continue
+            key = (str(project), str(txt), txt.stat().st_mtime, _project_stamp(project))
+            if key not in _RANK_CACHE:
+                _RANK_CACHE[key] = score(project, SimpleNamespace(path=d), SimpleNamespace(pdf=src))
+            pt, why = _RANK_CACHE[key]
+            out.append((f"{k}/{d.name}", src.name, pt, why))
+    out.sort(key=lambda x: (-x[2], "報告書" not in x[1], x[0]))
+    return out
+
+
+def _project_stamp(project: Path) -> float:
+    """業務台帳と特記仕様書の文字の更新日時（変われば点数を計算し直す）。"""
+    files = [project / "ledger.json"] + sorted((project / "input" / "_text").glob("*特記*.txt"))
+    return max((f.stat().st_mtime for f in files if f.exists()), default=0.0)
+
+
 def choose(projects: Path, kind: str, ref: str = "", file: str = "", plan: bool = False,
            project: Path | None = None, why: list[str] | None = None) -> tuple[references.Ref, references.Doc, list[str]]:
     """使う参考報告書と文書を選ぶ。ref は「種類/参考業務」か参考業務の名前、file はファイル名。

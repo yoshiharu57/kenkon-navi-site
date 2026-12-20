@@ -371,7 +371,16 @@ def project_page(request: Request, folder: str):
         hikari_docs=hikari.docs_for(led.data.get("業務区分", "")), attachments=_attachments(p),
         members=store.members(p), all_users=[(u, v.get("表示名", u)) for u, v in users.items() if v.get("有効", True)],
         form_defs=forms.available(p, str(led.data.get("業務区分", ""))),
-        progress=progress.steps(p, led), deadlines=progress.deadlines(p, led), history=store.read_audit(30, folder)))
+        progress=progress.steps(p, led), deadlines=progress.deadlines(p, led), history=store.read_audit(30, folder),
+        refs=_ranking(p)))
+
+
+def _ranking(p: Path) -> list:
+    """参考報告書の選択肢（今回の業務に近い順）。読めないときは空（自動で選ぶ）。"""
+    try:
+        return outline.ranking(p)
+    except Exception:  # noqa: BLE001
+        return []
 
 
 @app.post("/p/{folder}/upload")
@@ -643,7 +652,8 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         return (f"{made}{res.xlsx.name} と {res.md.name} を作成しました（確認事項 {len(res.notes)}件）。"
                 f"下書きに {schedule.TOKEN} と書くと、Wordにするときこの表が入ります")
     if action in ("outline", "outline_plan"):
-        res = outline.run(p, doc_kind="業務計画書" if action == "outline_plan" else "報告書")
+        # path：選んだ参考報告書（「種類/参考業務」。空なら今回の業務に近いものを自動で選ぶ）
+        res = outline.run(p, ref=path.strip(), doc_kind="業務計画書" if action == "outline_plan" else "報告書")
         if action == "outline_plan":
             notes = "。確認事項：" + "／".join(res.notes[:4]) if res.notes else ""
             return (f"参考の業務計画書 {res.ref} の章・節の見出しから、業務計画書の下書きのひな形を"

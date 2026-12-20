@@ -549,3 +549,32 @@ def test_hikari_fill_template(web):
     assert r.status_code == 303
     r = taro.get(f"/p/{folder}/hikari", params={"doc": "fill"})
     assert "ひな形を選んでいません" in html.unescape(r.text)            # 埋めたものはひな形の一覧から外れる
+
+
+def test_project_page_reference_choice(web):
+    """業務の画面で、参考報告書を今回の業務に近い順の選択肢から選んでひな形を作る（空なら自動で選ぶ）。"""
+    import json as _json
+    from kenkon import references
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-009", "name": "仮名線道路詳細設計", "kind": "設計"})
+    folder = "R8-009_仮名線道路詳細設計"
+    taro.post(f"/p/{folder}/ledger", data={"csrf": csrf, "業務番号": "R8-009", "業務名": "道路詳細設計業務委託 仮名線その9",
+                                           "発注者": "架空土木事務所", "業務区分": "設計", "着手": "2026-06-01", "完了": "2027-02-26"})
+    root = references.ensure_root(store.projects_dir())
+    for name, title in (("参考_道路", "道路詳細設計業務委託 仮名線その1"), ("参考_樋管", "樋管詳細設計業務委託 仮名川その2")):
+        d = root / "設計" / name
+        (d / references.TEXT_DIR).mkdir(parents=True)
+        (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+        (d / references.TEXT_DIR / "報告書.txt").write_text(
+            f"===== 報告書.pdf p.1 =====\n{title}\n報告書\n===== 報告書.pdf p.2 =====\n第1章 業務概要\n本文\n"
+            f"===== 報告書.pdf p.3 =====\n第2章 {name}の設計\n本文\n", encoding="utf-8")
+        (d / references.TEXT_DIR / "報告書.json").write_text(_json.dumps({"empty": []}), encoding="utf-8")
+    page = taro.get(f"/p/{folder}").text
+    assert "（今回の業務に近いものを自動で選ぶ）" in page
+    assert page.index('value="設計/参考_道路"') < page.index('value="設計/参考_樋管"')     # 近い順
+    r = taro.post(f"/p/{folder}/run/outline", data={"csrf": csrf, "path": "設計/参考_樋管"}, follow_redirects=True)
+    assert "参考報告書 設計/参考_樋管/報告書.pdf の章・節の見出しから" in r.text
+    r = taro.post(f"/p/{folder}/run/outline", data={"csrf": csrf, "path": ""}, follow_redirects=True)
+    assert "参考報告書 設計/参考_道路/報告書.pdf" in r.text
