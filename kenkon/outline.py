@@ -31,7 +31,10 @@ PLAN_NAME = "業務計画書.md"
 KINDS = ("報告書", "業務計画書")
 _PAGE = re.compile(r"^===== p\.(\d+) =====$")
 _SECTION = re.compile(r"^\s*(?P<nums>[0-9０-９]{1,2}(?:\s*[.．\-－]\s*[0-9０-９]{1,2}){1,2})[.．]?[\s　]*(?P<title>[^\s0-9０-９.．].{0,34}?)\s*$")
+_PAREN = re.compile(r"^\s*[（(](?P<n>[0-9０-９]{1,2})[）)][\s　]*(?P<title>[^\s0-9０-９].{0,29}?)\s*$")
 _JP = re.compile(r"[ぁ-んァ-ヶ一-龥々]")
+_VALUE = re.compile(r"\d+(?:\.\d+)?\s*(?:km|m3/s|m2|m|個所|箇所|門|基|本|径間|t)(?![a-zA-Z])")
+_STATION = re.compile(r"(?:No\.?\s*)?\d+\s*[kK]\s*\+?\s*\d+(?:\.\d+)?|No\.?\s*\d+(?:\s*\+\s*\d+(?:\.\d+)?)?")
 
 
 class OutlineError(ValueError):
@@ -100,23 +103,33 @@ def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, 
             continue
         m = _SECTION.match(ln)
         if not m:
+            mp = _PAREN.match(ln)
+            if mp:
+                title = mp.group("title").strip()
+                # 表の中の「（１）業務名…」のような行（字間に空白・「＝」を含むもの）は見出しにしない
+                if (_JP.match(title[0]) or title[0] in "「【") and not re.search(r"[、。=＝]|\S[\s　]+\S", title):
+                    found.append(([int(unicodedata.normalize("NFKC", mp.group("n")))], title, page, idx))
             continue
         title = m.group("title").strip()
         if not (_JP.match(title[0]) or title[0] in "（(「【") or re.search(r"[、。]", title):
             continue
-        nums = _nums(m.group("nums"))
-        if nums[0] != no:
-            continue
-        found.append((nums, title, page, idx))
-    out, at, sec, sub = [], [], 0, 0
+        found.append((_nums(m.group("nums")), title, page, idx))
+    out, at, sec, sub, paren, lost = [], [], 0, 0, 0, False
     for nums, title, page, idx in found:
-        if len(nums) == 2 and nums[1] == sec + 1:
-            sec, sub = nums[1], 0
+        if len(nums) == 2 and nums[0] == no and nums[1] == sec + 1:
+            sec, sub, paren, lost = nums[1], 0, 0, False
             out.append(Heading(2, f"{no}.{sec}", title, page))
             at.append(idx)
-        elif len(nums) == 3 and sec and nums[1] == sec and nums[2] == sub + 1:
+        elif len(nums) == 3 and nums[0] == no and sec and nums[1] == sec and nums[2] == sub + 1 and not paren:
             sub = nums[2]
             out.append(Heading(3, f"{no}.{sec}.{sub}", title, page))
+            at.append(idx)
+        elif len(nums) > 1 and nums not in ([no, sec], [no, sec, sub]):  # 同じ見出しの繰り返し（ページの頭）は除く
+            lost = True   # 番号の続かない節の見出し：その下の「（１）…」は今の節のものではない
+        elif len(nums) == 1 and sec and not sub and not lost and nums[0] == paren + 1:
+            # 節の下の「（１）…」の項（n.m.k の項がない節だけ。番号が 1 から順に並ぶもの）
+            paren = nums[0]
+            out.append(Heading(3, f"（{paren}）", title, page))
             at.append(idx)
     first = []
     for idx, page, cells in tables:
@@ -139,7 +152,22 @@ def table_md(h: Heading, unit: str) -> list[str]:
     return out
 
 
+def _tidy(title: str) -> str:
+    """「照　　査」のような字間の空白を詰める（1〜2文字ずつ空白で区切られた見出し）。"""
+    parts = [x for x in re.split(r"[\s　]+", title) if x]
+    if len(parts) > 1 and all(len(x) <= 2 for x in parts):
+        return "".join(parts)
+    return title
+
+
 def _mask(title: str, words: list[str]) -> str:
+    title = _tidy(title)
+    # 測点（2K348.2・No.12+5.0 など）は参考報告書の業務のもの
+    title = _STATION.sub("[要確認：今回の測点]", unicodedata.normalize("NFKC", title)) if _STATION.search(
+        unicodedata.normalize("NFKC", title)) else title
+    # 値（100m・2083.0m・2個所など）も参考報告書の業務のもの
+    if _VALUE.search(unicodedata.normalize("NFKC", title)):
+        title = _VALUE.sub("[要確認：今回の値]", unicodedata.normalize("NFKC", title))
     for w in sorted(words, key=len, reverse=True):
         if w and w in title:
             title = title.replace(w, "[要確認：今回の名称]")
@@ -235,8 +263,14 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
     _write(drafts / OUTLINE, "\n".join(lines) + "\n", force, res)
 
     # 章ごとのひな形
+    groups: dict[str, list[Heading]] = {}
+    current: list[Heading] = []
+    for h in heads:                      # 章の見出しの後に続く節・項（「（１）」の項も）をその章のものにする
+        if h.level == 1:
+            current = groups.setdefault(h.number, [])
+        current.append(h)
     for ch in doc.chapters:
-        mine = [h for h in heads if h.number == f"第{ch.no}章" or h.number.startswith(f"{ch.no}.")]
+        mine = groups.get(f"第{ch.no}章", [])
         title = mine[0].title
         out = [f"# 第{ch.no}章 {title}", ""]
         for i, h in enumerate(mine):

@@ -72,6 +72,9 @@ _STOP = {
     "事務所", "監督事務所", "現場事務所", "設計事務所", "建築事務所", "当事務所", "本事務所",
     "当該市", "当該町", "当該村", "同市", "同町", "同村", "各市", "各町", "各村", "本市", "本町",
 }
+# 一般的な言葉（○○河川・左岸橋・無名橋・○○橋橋 など。固有の名前ではない）
+_GENERIC = re.compile(r"河川$|^(?:左岸|右岸)?(?:上流|下流)?(?:左岸|右岸)?橋$|^無名橋$|橋橋$")
+_CHISAKI = re.compile(r"[市町村]([一-龥々ヶ]{2,6}?)(?:地先|地内|外(?![一-龥々ヶ]))")
 _PERSON = re.compile(r"(?:管理技術者|主任技術者|照査技術者|担当技術者)[ \t　：:]*(?P<name>[一-龥々]{1,4}[ 　]?[一-龥々]{1,4})(?![一-龥々])")
 _NOT_NAME = ("氏名", "資格", "所属", "技術", "部門", "登録", "番号", "経歴", "配置", "業務", "担当", "照査", "管理")
 _PREFIX = re.compile(r"^[一-龥々]*?(?:河川|県道|市道|町道|村道|国道|地方道|県)(?=[一-龥々]{2})")
@@ -228,10 +231,13 @@ def candidates(text: str, first_page: str = "") -> list[str]:
             words.append(s)
     count = Counter(_PREFIX.sub("", m.group(0)) for m in _NAME.finditer(text))
     for w, c in count.most_common():
-        if len(w) < 2 or w in _STOP or (not w.endswith("土木事務所") and any(len(s) >= 3 and w.endswith(s) for s in _STOP)):
+        if len(w) < 2 or w in _STOP or _GENERIC.search(w) or (not w.endswith("土木事務所") and any(len(s) >= 3 and w.endswith(s) for s in _STOP)):
             continue
         if c >= 2 or w.endswith(("土木事務所", "大橋")):
             words.append(w)
+    for m in _CHISAKI.finditer(text):  # 「○○市□□地先」の□□（地先の名前）
+        if m.group(1) not in _STOP:
+            words.append(m.group(1))
     for m in _PERSON.finditer(text):
         name = re.sub(r"\s+", " ", m.group("name"))
         if not any(x in name for x in _NOT_NAME):

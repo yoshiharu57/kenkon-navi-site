@@ -3804,3 +3804,66 @@ def test_wordstyle_cover(sample):
     doc.add_paragraph("x").add_run().add_break(WD_BREAK.PAGE)
     doc.save(p / "x.docx")
     assert not wordstyle.run(p, "報告書", src=p / "x.docx", force=True).cover
+
+
+KADO_TEXT = """===== 報告書.pdf p.1 =====
+河道詳細設計業務委託　架空川その9(安全川補)
+栃　木　県　 架空土木事務所
+一級河川　架空川　架空市上田外
+報　告　書
+===== 報告書.pdf p.2 =====
+第１章　設計計画
+１－１　業務の目的
+　本業務は､一級河川架空川の架空市上田地先～架空市下田地先において河道詳細設計を行う。
+１－２　業務概要
+（１） 河道詳細設計業務委託　架空川その9(安全川補)業務名
+（２） 一級河川　架空川　架空市上田外設計箇所
+２．実施方針
+２－１　基本方針
+（１）河道詳細設計　L=2083.0m(区間延長)
+（２）護岸詳細設計　L=1280.0m(片岸延長)
+===== 報告書.pdf p.3 =====
+第２章　資料調査及び現地調査
+２-１　資料調査
+２-２　現地踏査
+２-３　資料調査・現地調査の結果
+２-３　資料調査・現地調査の結果
+（１）河川の状況
+　架空川は左岸橋の付近で大河川に合流する。無名橋がある。
+（２）現況流下能力
+（３）河川標準横断（低水路幅、小段高等）
+===== 報告書.pdf p.4 =====
+第３章　計画高水位の検討
+３-１　検討結果
+（１）横断100ｍピッチでの検討（橋脚嵩上げ考慮）
+３-２　樋門-1(2K348.2右岸)
+第４章　照　　査
+４-１　照査計画
+"""
+
+
+def test_outline_paren_headings(sample, monkeypatch):
+    """実際の河道詳細設計の報告書の形：「２-１」の節、「（１）」の項、字間の空白、測点・値、表の中の（１）。"""
+    from kenkon import outline, pdftext, references
+    p = sample("design")
+    shutil.rmtree(p / "drafts", ignore_errors=True)
+    d = references.ensure_root(p.parent) / "設計" / "参考K"
+    d.mkdir()
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    monkeypatch.setattr(pdftext, "extract", lambda path: (KADO_TEXT, []))
+    res = outline.run(p)
+    got = [(h.level, h.number, h.title) for h in res.headings]
+    assert (3, "（1）", "河川の状況") in got and (3, "（2）", "現況流下能力") in got
+    # 「、」を含む見出しは使わない。表の中の「（１） 業務名…」・番号の続かない節の下の（１）は使わない
+    assert not any("低水路幅" in t or "業務名" in t or "L=" in t for _, _, t in got)
+    assert (2, "1.2", "業務概要") in got and not [x for x in got if x[1] == "（1）" and x[2].startswith("河道")]
+    # 値・測点は今回のもの、字間の空白は詰める
+    assert (3, "（1）", "横断[要確認：今回の値]ピッチでの検討(橋脚嵩上げ考慮)") in got
+    assert (2, "3.2", "樋門-1([要確認：今回の測点]右岸)") in got
+    assert (1, "第4章", "照査") in got
+    ch2 = (p / "drafts" / "報告書_第2章_資料調査及び現地調査.md").read_text(encoding="utf-8")
+    assert "## 2.3 資料調査・現地調査の結果\n\n### （1） 河川の状況" in ch2 and "### （2） 現況流下能力" in ch2
+    # 写さない言葉：地先・外の地名を拾い、一般的な言葉（大河川・左岸橋・無名橋）は拾わない
+    words = (d / references.WORDS_NAME).read_text(encoding="utf-8-sig")
+    assert "上田" in words and "下田" in words and "架空土木事務所" in words
+    assert "大河川" not in words and "左岸橋" not in words and "無名橋" not in words
