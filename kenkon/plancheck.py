@@ -288,7 +288,9 @@ def run(project_dir: str | Path) -> Result:
                              "先に plan-writer（光AIの「業務計画書」）で下書きを作ってください")
     from . import schedule, staff
     # 〔業務組織計画〕〔打合せ計画〕 は業務台帳（体制・打合せ）から作る表になるので、表を入れて見る
+    from . import roadwork
     text = schedule.expand_meetings(staff.expand(fill_tokens(plan.read_text(encoding="utf-8-sig"), led), project, led), project, led)
+    text = roadwork.expand(text, project, led)   # 〔業務内容の条〕 は業務台帳の業務内容に当たる条の項目の表になる
     rows = check(text, led, project)
     pending = _PENDING.findall(text)
     notes = [f"[要確認] が {len(pending)}件 残っています（例：{pending[0][:40]}）"] if pending else []

@@ -568,3 +568,50 @@ def write_excel(res: Result, led, out: Path, draft: bool = True) -> Path:
     out.parent.mkdir(parents=True, exist_ok=True)
     wb.save(str(out))
     return out
+
+
+# ---- 業務計画書の 〔業務内容の条〕 ----
+
+TOKEN = "〔業務内容の条〕"
+
+
+def articles_markdown(project: Path, led=None) -> str:
+    """業務台帳の業務内容に当たる設計種別・調査種別ごとの、条と業務内容の項目（各条の第2項）の表。"""
+    from . import ledger
+    led = led if led is not None else ledger.load(Path(project))
+    mode = mode_of(led)
+    if mode is None:
+        return "[要確認：業務区分（業務台帳）]"
+    try:
+        _, kinds = load(mode=mode.kind)
+    except RoadworkError as e:
+        return f"[要確認：業務内容の条を読めない（{e}）]"
+    matched, rest = match(_works(led), pick(kinds, led))
+    if not matched:
+        return f"（業務台帳の業務内容に当たる{mode.what}はない。業務内容は特記仕様書による）"
+    lines = [f"| 業務内容（業務台帳） | {mode.what} | 条 | 業務内容の項目 |", "|---|---|---|---|"]
+    for work, k, _ in matched:
+        items = "、".join(f"{it}（条件つき：{k.conditional[it]}）" if it in k.conditional else it for it in k.works)
+        lines.append(f"| {work} | {k.name} | {k.part} {k.article} 第2項 | {items} |")
+    lines += ["", f"（設計業務等共通仕様書の各条の業務内容の写し。業務内容は特記仕様書による。条件つきの項目を行うかは技術者が決める）"]
+    if rest:
+        lines += ["", f"（{mode.what}に当たらない業務内容：{'、'.join(rest)}。特記仕様書による）"]
+    return "\n".join(lines) + "\n"
+
+
+def expand(text: str, project: Path, led=None) -> str:
+    if TOKEN not in text:
+        return text
+    return text.replace(TOKEN, articles_markdown(Path(project), led).rstrip("\n"))
+
+
+def matched_kinds(led) -> list:
+    """業務台帳の業務内容に当たる設計種別・調査種別（ひな形に 〔業務内容の条〕 を入れるか）。"""
+    mode = mode_of(led)
+    if mode is None:
+        return []
+    try:
+        _, kinds = load(mode=mode.kind)
+    except RoadworkError:
+        return []
+    return match(_works(led), pick(kinds, led))[0]

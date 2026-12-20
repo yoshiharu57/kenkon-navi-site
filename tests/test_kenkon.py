@@ -4820,3 +4820,21 @@ def test_completion_report_freshness(sample):
     later = out.stat().st_mtime + 10
     os.utime(p / "drafts" / conditions.LIST_NAME, (later, later))
     assert row().state == completion.ACTION and "drafts/設計条件.csv" in row().detail
+
+
+def test_articles_table(sample):
+    from kenkon import outline, plancheck, review_plan, roadwork
+    p = sample("design")
+    led = ledger.load(p)
+    pf = outline.prefill("実施方針", p, led)
+    assert pf[0] == roadwork.TOKEN and any("何を・どの基準で・どう進めるか" in x for x in pf)
+    e = sample("env")
+    assert outline.prefill("実施方針", e, ledger.load(e)) is None   # 当たる調査種別がない
+    text = review_plan.expand_all(roadwork.TOKEN, p)
+    assert "| 道路詳細設計 | 道路詳細設計 | 道路編 第6408条 第2項 | 設計計画、現地踏査、平面・縦断設計" in text
+    assert "| 擁壁工詳細設計 | 一般構造物詳細設計 | 道路編 第6424条 第2項 |" in text and "当たらない業務内容：現地踏査" in text
+    # 業務計画書の記載事項の確認では、表の条と項目を計画書にあるものとして見る
+    (p / "drafts").mkdir(exist_ok=True)
+    (p / "drafts" / "業務計画書.md").write_text(f"# 業務計画書\n\n## 2 実施方針\n\n{roadwork.TOKEN}\n", encoding="utf-8")
+    rows = [r for r in plancheck.run(p).rows if r.group == plancheck.KIND_GROUP]
+    assert rows and all(r.state == plancheck.FOUND for r in rows)
