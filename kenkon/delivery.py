@@ -168,6 +168,10 @@ def check_file(project: Path, rel: str) -> list[str]:
     pending = PENDING.findall(text)
     if pending:
         problems.append(f"[要確認] が {len(pending)}件残っています（例: {pending[0][:40]}）")
+    left = list(dict.fromkeys(re.findall(r"〔[^〔〕<>\n]{1,30}〕", re.sub(r"<[^>]+>", "", text) if suffix in (".docx", ".xlsx") else text)))
+    if left:
+        problems.append(f"置き換わっていない印が残っています：{'、'.join(left[:3])}"
+                        "（印の名前の書き違いか業務台帳にない値。下書きを直して作り直す）")
     if suffix in (".docx", ".xlsx", ".md", ".txt", ".csv"):
         from . import sensitive
         problems += sensitive.public_problems(project, path)

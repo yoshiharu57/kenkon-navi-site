@@ -118,7 +118,18 @@ def run(project_dir: str | Path) -> tuple[Path, list[ledger_mod.Issue], list[Fin
         documents.append((rel, text))
         findings += check_text(rel, text, led, terms)
 
-    from . import references
+    from . import references, review_plan
+    for rel, text in documents:   # Word にしても置き換わらない 〔…〕（印の名前の書き違い・台帳にない値）
+        if rel.startswith("drafts/") and rel.endswith(".md") and "〔" in text:
+            try:
+                left = review_plan.leftover(review_plan.render(text, project, led))
+            except Exception:  # 記録の誤りは各コマンドで知らせる
+                continue
+            for t in left:
+                line = next((i for i, ln in enumerate(text.splitlines(), 1) if t in ln), 0)
+                findings.append(Finding(rel, line, "置き換わらない印",
+                                        f"{t} は Word にしても置き換わりません（印の名前の書き違いか、業務台帳にない値。"
+                                        "「表の差し込みを確かめる」で使える印を確かめてください）"))
     for x in references.leftovers(project, led, documents):  # 参考報告書の業務名・地名・氏名などの写し残し
         findings.append(Finding(x.file, x.line, "参考報告書の言葉",
                                 f"参考報告書（{x.ref}）の「{x.word}」が残っています。今回の業務の台帳・資料から書いてください"))

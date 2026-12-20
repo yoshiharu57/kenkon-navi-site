@@ -4781,3 +4781,25 @@ def test_leftover_tokens(sample):
     res = tables.run(p)
     assert res.unknown == {"〔設計条件書〕": ["drafts/報告書_第1章_概要.md"]}
     assert "## 置き換わらない印" in res.path.read_text(encoding="utf-8")
+
+
+def test_delivery_finds_leftover_tokens(sample):
+    from kenkon import delivery
+    from kenkon.docx_writer import markdown_to_docx
+    p = sample("design")
+    (p / "output").mkdir(exist_ok=True)
+    markdown_to_docx("# 報告書\n\n〔設計条件書〕\n", p / "output" / "報告書.docx", ledger=ledger.load(p), title="報告書", draft=False)
+    probs = delivery.check_file(p, "output/報告書.docx")
+    assert any("置き換わっていない印が残っています：〔設計条件書〕" in x for x in probs)
+    markdown_to_docx("# 報告書\n\n本文\n", p / "output" / "報告書2.docx", ledger=ledger.load(p), title="報告書", draft=False)
+    assert not any("印" in x for x in delivery.check_file(p, "output/報告書2.docx"))
+
+
+def test_check_finds_leftover_tokens(sample):
+    from kenkon import check
+    p = sample("design")
+    (p / "drafts").mkdir(exist_ok=True)
+    (p / "drafts" / "報告書_第1章_概要.md").write_text("# 第1章 概要\n\n〔業務名〕の概要。\n\n〔設計条件書〕\n\n〔設計条件〕\n", encoding="utf-8")
+    _, _, findings = check.run(p)
+    hit = [f for f in findings if f.kind == "置き換わらない印"]
+    assert len(hit) == 1 and "〔設計条件書〕" in hit[0].message and hit[0].line == 5
