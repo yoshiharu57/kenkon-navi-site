@@ -36,7 +36,7 @@ _PAREN = re.compile(r"^\s*[（(](?P<n>[0-9０-９]{1,2})[）)][\s　]*(?P<title>
 _JP = re.compile(r"[ぁ-んァ-ヶ一-龥々]")
 _ROUTE = re.compile(r"(?:一般)?(?:国道|県道|主要地方道|市道|町道|村道)\s*[0-9]+\s*号(?:線)?")
 _VALUE = re.compile(r"\d+(?:\.\d+)?\s*(?:km|m3/s|m2|m|個所|箇所|門|基|本|径間|t)(?![a-zA-Z])")
-_STATION = re.compile(r"(?:No\.?\s*)?\d+\s*[kK]\s*\+?\s*\d+(?:\.\d+)?|No\.?\s*\d+(?:\s*\+\s*\d+(?:\.\d+)?)?")
+_STATION = re.compile(r"(?i)(?:No\.?\s*)?\d+\s*[kK]\s*\+?\s*\d+(?:\.\d+)?|No\.?\s*\d+(?:\s*\+\s*\d+(?:\.\d+)?)?")
 
 
 class OutlineError(ValueError):

@@ -4226,3 +4226,12 @@ def test_work_items_katakana_and_changed_spec(sample):
             "===== a.pdf p.4 =====\n函渠の本文\n===== a.pdf p.5 =====\n第４編　数量計算書\n本文\n")
     chs, _ = references.chapters(text)
     assert [(c.no, c.title) for c in chs] == [(1, "業務概要"), (2, "現地踏査"), (4, "数量計算書")]
+
+
+def test_reference_weir_names_and_station_case():
+    """「○○堰」を写さない言葉の候補にする（「砂防堰堤」のかけら・本堰は除く）。見出しの測点は大文字の「NO.」も伏せる。"""
+    from kenkon import outline, references
+    words = references.candidates("仮名東堰と仮名東堰。透過型砂防堰堤、透過型砂防堰堤。本堰、本堰。管理橋、管理橋。積算地区、積算地区。")
+    assert "仮名東堰" in words
+    assert not any("砂防堰" in w for w in words) and "本堰" not in words and "管理橋" not in words and "積算地区" not in words
+    assert outline._mask("河道諸元（樋門位置NO.93+11.4）", []) == "河道諸元(樋門位置[要確認：今回の測点])"
