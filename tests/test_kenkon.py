@@ -3867,3 +3867,50 @@ def test_outline_paren_headings(sample, monkeypatch):
     words = (d / references.WORDS_NAME).read_text(encoding="utf-8-sig")
     assert "上田" in words and "下田" in words and "架空土木事務所" in words
     assert "大河川" not in words and "左岸橋" not in words and "無名橋" not in words
+
+
+def test_outline_contrast_with_spec(sample, monkeypatch):
+    """章立てと特記仕様書の業務内容（第n条 業務内容 の項目）を比べ、合わない章・見出しにない項目を章立ての最後に書く。
+    本文中の「第 5 章 2.2.3」（基準の引用）は章の見出しにしない。自社の住所・一般的な言葉は写さない言葉にしない。"""
+    from kenkon import outline, pdftext, references
+    text = KADO_TEXT.replace("第４章　照　　査", "第４章　照　　査\n　｢河川砂防技術基準 調査編 第 5章 第 2節｣を参考とする。\n第 5 章 2.2.3")
+    text += "\n===== 報告書.pdf p.5 =====\n受注者　株式会社ダイミック　栃木県宇都宮市御幸ヶ原町81-14\n重力式橋と鋼溶接橋の重力式橋、鋼溶接橋。多自然型川、多自然型川。\n"
+    p = sample("design")
+    shutil.rmtree(p / "drafts", ignore_errors=True)
+    t = p / "input" / "_text"
+    t.mkdir(parents=True, exist_ok=True)
+    (t / "特記仕様書.txt").write_text(
+        "===== 特記仕様書.pdf p.1 =====\n第５条（業務内容）\n本業務の内容は以下のとおりとする。\n１ 設計計画\n業務計画書を作成する。\n"
+        "２ 現地踏査\n３ 基本事項の決定\n法線等の見直し、護岸の配置計画を行う。\n４ 付帯施設設計\n５ 報告書作成\n"
+        "第６条（打合せ協議）\n１ 業務着手時\n", encoding="utf-8")
+    d = references.ensure_root(p.parent) / "設計" / "参考K"
+    d.mkdir()
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    monkeypatch.setattr(pdftext, "extract", lambda path: (text, []))
+    res = outline.run(p)
+    assert [h.number for h in res.headings if h.level == 1] == ["第1章", "第2章", "第3章", "第4章"]   # 「第 5 章 2.2.3」は章にしない
+    assert outline.work_items(p)[0] == ["設計計画", "現地踏査", "基本事項の決定", "付帯施設設計"]       # 報告書作成・他の条は除く
+    ol = (p / "drafts" / "報告書_章立て.md").read_text(encoding="utf-8")
+    assert "## 特記仕様書の業務内容との対比" in ol
+    assert "業務内容の項目にない章（今回の業務にあるか確かめ、なければ消す）：第3章 計画高水位の検討" in ol   # 照査は共通の章
+    assert "見出しにない業務内容の項目（章・節を足すか、どの章に書くかを決める）：基本事項の決定、付帯施設設計" in ol
+    assert any("特記仕様書（特記仕様書.txt）の業務内容と章立てを比べました" in n for n in res.notes)
+    words = (d / references.WORDS_NAME).read_text(encoding="utf-8-sig")
+    assert "宇都宮市" not in words and "御幸ヶ原町" not in words
+    assert "重力式橋" not in words and "鋼溶接橋" not in words and "多自然型川" not in words
+
+
+def test_pdf_parallel_pages(tmp_path):
+    """大きな PDF はページを分けて読む（結果は1ページずつ読んだときと同じ）。"""
+    from pypdf import PdfWriter
+    from kenkon import pdftext
+    w = PdfWriter()
+    for _ in range(pdftext.PARALLEL_PAGES + 2):
+        w.add_blank_page(width=200, height=200)
+    f = tmp_path / "大きい.pdf"
+    with f.open("wb") as fp:
+        w.write(fp)
+    text, empty = pdftext.extract(f)
+    assert len(empty) == pdftext.PARALLEL_PAGES + 2 and f"===== 大きい.pdf p.{pdftext.PARALLEL_PAGES + 2} =====" in text
+    got = pdftext._parallel(f, 3)
+    assert got is None or got == ["", "", ""]

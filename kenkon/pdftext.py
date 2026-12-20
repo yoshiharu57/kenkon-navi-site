@@ -1,7 +1,8 @@
 """設計書・特記仕様書・参考報告書などの PDF・Word（.docx）・Excel（.xlsx）からテキストを取り出す。
 
 AIが読み取り元のページを台帳の「出典」に書けるよう、ページ番号の区切り（===== 名前 p.N =====）を入れて出力する。
-- PDF：ページごと。スキャンPDF（画像のみ）の場合は文字が取れないため、その旨を表示する。
+- PDF：ページごと。スキャンPDF（画像のみ）の場合は文字が取れないため、その旨を表示する。50ページ以上は複数のプロセスで
+  ページを分けて読む（図面のページは1ページ10秒ほどかかることがあるため。数百ページの参考報告書で数分→1分ほど）。
 - Word：改ページ（Word が保存したページの区切り。なければ改ページ・改ページ前の段落・セクション区切り）でページに分ける。
   ページ番号は目安（Word で開いたときのページと少し違うことがある）。表は行ごとに「｜」でつなぐ。
   自動の章番号の見出し（見出し 1）で本文に「第n章」がないときは「第n章」を補う（章ごとに分けるため）。
@@ -36,14 +37,50 @@ def extract(path: str | Path) -> tuple[str, list[int]]:
     if suffix == ".xlsx":
         return extract_xlsx(path)
     reader = PdfReader(str(path))
+    n = len(reader.pages)
+    texts = _parallel(path, n) if n >= PARALLEL_PAGES else None
+    if texts is None:
+        texts = [(page.extract_text() or "").strip() for page in reader.pages]
     parts: list[str] = []
     empty: list[int] = []
-    for i, page in enumerate(reader.pages, 1):
-        text = (page.extract_text() or "").strip()
+    for i, text in enumerate(texts, 1):
         if not text:
             empty.append(i)
         parts.append(f"===== {Path(path).name} p.{i} =====\n{text}")
     return "\n\n".join(parts) + "\n", empty
+
+
+# ---- 大きな PDF（参考報告書など数百ページ）は複数のプロセスでページを分けて読む ----
+# 図面のページは描画の命令が多く、1ページ10秒ほどかかることがある（pypdf は Python だけで読むため）。
+PARALLEL_PAGES = 50
+_READER = None
+
+
+def _init_worker(path: str) -> None:
+    global _READER
+    _READER = PdfReader(path)
+
+
+def _page_text(i: int) -> str:
+    try:
+        return (_READER.pages[i].extract_text() or "").strip()
+    except Exception:  # noqa: BLE001  壊れたページは文字なしとする
+        return ""
+
+
+def _parallel(path: str | Path, n: int) -> list[str] | None:
+    """ページの文字の一覧。プロセスを使えないとき（環境の制限など）は None（1ページずつ読む）。"""
+    import os
+    from concurrent.futures import ProcessPoolExecutor
+    workers = min(4, os.cpu_count() or 1)
+    if workers < 2:
+        return None
+    try:
+        with ProcessPoolExecutor(max_workers=workers, initializer=_init_worker, initargs=(str(path),)) as ex:
+            # 重いページ（図面）は続いて並ぶことが多いので、少しずつ順に配る
+            return list(ex.map(_page_text, range(n), chunksize=4))
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _join(pages: list[list[str]], name: str) -> tuple[str, list[int]]:

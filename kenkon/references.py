@@ -73,7 +73,8 @@ _STOP = {
     "当該市", "当該町", "当該村", "同市", "同町", "同村", "各市", "各町", "各村", "本市", "本町",
 }
 # 一般的な言葉（○○河川・左岸橋・無名橋・○○橋橋 など。固有の名前ではない）
-_GENERIC = re.compile(r"河川$|^(?:左岸|右岸)?(?:上流|下流)?(?:左岸|右岸)?橋$|^無名橋$|橋橋$")
+_GENERIC = re.compile(r"河川$|^(?:左岸|右岸|左右岸)?(?:上流|下流)?(?:左岸|右岸)?橋$|^無名橋$|橋橋$"
+                      r"|式橋$|溶接橋$|^落橋$|^(?:等|号|県|栃木県|都道府県|市|町)橋$|型川$|^用川$|支川$|^水路トンネル$")
 _CHISAKI = re.compile(r"[市町村]([一-龥々ヶ]{2,6}?)(?:地先|地内|外(?![一-龥々ヶ]))")
 _PERSON = re.compile(r"(?:管理技術者|主任技術者|照査技術者|担当技術者)[ \t　：:]*(?P<name>[一-龥々]{1,4}[ 　]?[一-龥々]{1,4})(?![一-龥々])")
 _NOT_NAME = ("氏名", "資格", "所属", "技術", "部門", "登録", "番号", "経歴", "配置", "業務", "担当", "照査", "管理")
@@ -176,6 +177,8 @@ def _headings(pg: list[tuple[int, list[str]]], pattern: re.Pattern) -> list[tupl
             if m:
                 n = _num(m.group("no"))
                 title = (m.group("title") or "").strip()
+                if title and re.match(r"[0-9０-９.．第]", title):
+                    continue  # 「第 5 章 2.2.3」「第5章 第2節」のような本文中の引用は見出しではない
                 if n and "。" not in title and not ("、" in title and len(title) > 15):  # 「成果品の内容、部数」のような短い見出しはよい
                     found.append((k, page, n, title))
     # 1, 2, 3 … と順に並ぶものを前から拾う
@@ -242,8 +245,12 @@ def candidates(text: str, first_page: str = "") -> list[str]:
         name = re.sub(r"\s+", " ", m.group("name"))
         if not any(x in name for x in _NOT_NAME):
             words.append(name)
+    from .docx_writer import company_info
+    own = re.sub(r"\s+", "", "".join(str(v) for v in company_info().values()))  # 自社の名前・住所は写してよい
     seen, out = set(), []
     for w in words:
+        if re.sub(r"\s+", "", w) in own:
+            continue
         if w not in seen:
             seen.add(w)
             out.append(w)

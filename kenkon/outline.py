@@ -140,6 +140,64 @@ def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, 
     return out, first
 
 
+# ---- 特記仕様書の業務内容との対比（目安） ----
+_ARTICLE = re.compile(r"^\s*第\s*[0-9０-９]+\s*条")
+_ITEM = re.compile(r"^\s*(?:[0-9０-９]{1,2}[\s　.．]|[（(][0-9０-９]{1,2}[）)])[\s　]*(?P<title>[^\s　0-9０-９].*)$")
+_SKIP_ITEMS = ("報告書作成", "図面作成", "打合せ協議")
+# どの業務にもある章（業務内容の項目と言葉が合わなくても対比に出さない）
+_COMMON_CHAPTERS = ("設計計画", "資料調査", "現地", "施工計画", "数量計算", "照査", "打合せ", "チェックリスト", "概算工事費", "用地")
+
+
+def _flatn(text: str) -> str:
+    """比べるための形（空白と「の」を除く。「護岸の配置計画」と「護岸配置計画」を同じにする）。"""
+    return re.sub(r"[\s　の]+", "", unicodedata.normalize("NFKC", text))
+
+
+def work_items(project: Path) -> tuple[list[str], str]:
+    """特記仕様書（input/_text の名前に「特記」を含むもの）の業務内容の条の項目名と、読んだファイル名。"""
+    t = Path(project) / "input" / "_text"
+    files = sorted(t.glob("*特記*.txt")) if t.is_dir() else []
+    for f in files:
+        lines = f.read_text(encoding="utf-8").splitlines()
+        items, inside = [], False
+        for ln in lines:
+            if _ARTICLE.match(ln):
+                inside = "業務内容" in ln
+                continue
+            if not inside:
+                continue
+            m = _ITEM.match(ln)
+            if m:
+                title = re.split(r"[\s　]", m.group("title").strip())[0]
+                title = re.sub(r"[ＬL]\s*[＝=].*$", "", title)
+                if 2 <= len(title) <= 20 and _JP.match(title[0]) and not re.search(r"[、。]", title):
+                    if title not in items and title not in _SKIP_ITEMS:
+                        items.append(title)
+        if items:
+            return items, f.name
+    return [], ""
+
+
+def contrast(project: Path, heads: list[Heading]) -> tuple[list[str], list[str], str]:
+    """（特記仕様書の業務内容にない章, 章・節・項の見出しにない業務内容の項目, 特記仕様書のファイル名）。言葉だけの目安。"""
+    items, name = work_items(project)
+    if not items:
+        return [], [], ""
+    titles = [_flatn(h.title) for h in heads]
+    flat_items = [_flatn(i) for i in items]
+    missing = [i for i, fi in zip(items, flat_items) if not any(fi in t or (len(t) >= 3 and t in fi) for t in titles)]
+    extra = []
+    for h in heads:
+        if h.level != 1:
+            continue
+        t = _flatn(h.title)
+        if any(c in t for c in _COMMON_CHAPTERS) or "要確認" in t:
+            continue
+        if not any(fi in t or t in fi for fi in flat_items):
+            extra.append(f"{h.number} {h.title}")
+    return extra, missing, name
+
+
 def table_md(h: Heading, unit: str) -> list[str]:
     """参考の表の形（見出しの行だけ）。中身の行は [要確認]。"""
     out = []
@@ -260,6 +318,17 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
              "本文・数値・表の中身は参考報告書から写さず、今回の業務台帳と資料から書く。", ""]
     for h in heads:
         lines.append(("  " * (h.level - 1)) + f"- {h.number} {h.title}")
+    extra, missing, spec = contrast(project, heads)
+    if extra or missing:
+        lines += ["", f"## 特記仕様書の業務内容との対比（目安。{spec} の業務内容の条の項目名と見出しの言葉だけを比べた）", ""]
+        if extra:
+            lines.append("- 業務内容の項目にない章（今回の業務にあるか確かめ、なければ消す）：" + "、".join(extra))
+        if missing:
+            lines.append("- 見出しにない業務内容の項目（章・節を足すか、どの章に書くかを決める）：" + "、".join(missing))
+        res.notes.append(f"特記仕様書（{spec}）の業務内容と章立てを比べました。"
+                         + (f"業務内容の項目にない章：{'、'.join(extra)}。" if extra else "")
+                         + (f"見出しにない業務内容の項目：{'、'.join(missing)}。" if missing else "")
+                         + "章立て（drafts/" + OUTLINE + "）の最後に書きました。足し引きは技術者が決める")
     _write(drafts / OUTLINE, "\n".join(lines) + "\n", force, res)
 
     # 章ごとのひな形
