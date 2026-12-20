@@ -3981,3 +3981,58 @@ def test_outline_hen_bridge(sample, monkeypatch):
     assert "仮名橋" in words and "仮名跨線橋" in words and "架空市" in words
     assert "中空床版橋" not in words and "宇都宮仮名線橋" not in words and not any(w.startswith("梁") for w in words)
     assert outline._near("新技術等の活用の検討", "新技術の活用の検討") and not outline._near("計画準備", "業務計画書")
+
+
+SABO_TEXT = """===== 報告書.pdf p.1 =====
+砂 防 全 体 計 画 策 定 業 務 委 託
+仮名一号沢その９（砂防調査）
+仮名一号沢
+架空町上田島
+報　告　書
+===== 報告書.pdf p.2 =====
+＜　目　　次　＞
+§１．計画準備 ……………………………………
+§２．渓流調査 ……………………………………
+===== 報告書.pdf p.3 =====
+§１．計画準備
+１．業務概要
+１-１ 業務の目的
+　本業務は、仮名一号沢の対策工を検討する。仮名一号沢は架空町にある。人口集中地区、人口集中地区。指定都市、指定都市。
+１-２ 業務概要
+２．実施方針
+２-１ 業務方針
+===== 報告書.pdf p.4 =====
+§２．渓流調査
+１．崩壊地調査
+２．流木調査
+§３．打ち合わせ記録簿
+"""
+
+
+def test_outline_sabo_section_mark(sample, monkeypatch):
+    """「§１．計画準備」で分ける報告書、2行に分かれた表紙の業務名と表紙の業務箇所、
+    「第n章 業務内容」の各条の題名を業務内容の項目とする特記仕様書。"""
+    from kenkon import outline, pdftext, references
+    p = sample("design")
+    shutil.rmtree(p / "drafts", ignore_errors=True)
+    t = p / "input" / "_text"
+    t.mkdir(parents=True, exist_ok=True)
+    (t / "特記仕様書.txt").write_text(
+        "===== 特記仕様書.pdf p.1 =====\n第１章 総則\n第１条 適用範囲\n第２章 業務内容\n第１条（計画準備）\n業務計画書を作成する。\n"
+        "第２条（渓流調査）\n１ 崩壊地調査\n２ 流木調査\n第３条（設備配置検討）\n第４条（既存資料）\n第３章 成果品等\n第１条（成果品）\n",
+        encoding="utf-8")
+    d = references.ensure_root(p.parent) / "設計" / "参考S"
+    d.mkdir()
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    monkeypatch.setattr(pdftext, "extract", lambda path: (SABO_TEXT, []))
+    res = outline.run(p, ref="設計/参考S")
+    got = [(h.level, h.number, h.title) for h in res.headings]
+    assert got[:4] == [(1, "第1章", "計画準備"), (2, "1.", "業務概要"), (3, "1-1", "業務の目的"), (3, "1-2", "業務概要")]
+    assert (2, "1.", "崩壊地調査") in got and (1, "第3章", "打ち合わせ記録簿") in got
+    assert outline.work_items(p)[0] == ["計画準備", "渓流調査", "崩壊地調査", "流木調査", "設備配置検討"]
+    ol = (p / "drafts" / "報告書_章立て.md").read_text(encoding="utf-8")
+    assert "見出しにない業務内容の項目（章・節を足すか、どの章に書くかを決める）：設備配置検討" in ol
+    assert "業務内容の項目にない章" not in ol          # 打ち合わせ記録簿は共通の章
+    words = references.read_words(d / references.WORDS_NAME)
+    assert "砂防全体計画策定業務委託仮名一号沢その９（砂防調査）" in words and "仮名一号沢" in words and "架空町上田島" in words
+    assert "人口集中地区" not in words and "指定都市" not in words

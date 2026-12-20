@@ -58,12 +58,13 @@ README = """参考報告書の置き場所
 _MARK = re.compile(r"^===== (?P<name>.+) p\.(?P<page>\d+) =====$")
 _CHAPTER = re.compile(r"^\s*第\s*(?P<no>[0-9０-９一二三四五六七八九十]{1,3})\s*章\s*(?P<title>\S.{0,40}?)?\s*$")
 _HEN = re.compile(r"^\s*第\s*(?P<no>[0-9０-９一二三四五六七八九十]{1,2})\s*編[\s　]*(?P<title>[^\s　0-9０-９第(（｢「].{0,30}?)?\s*$")
+_SECTION_MARK = re.compile(r"^\s*§\s*(?P<no>[0-9０-９]{1,2})\s*[.．、]?[\s　]*(?P<title>[^\s　0-9０-９].{0,30}?)\s*$")
 _NUMBERED = re.compile(r"^\s*(?P<no>[0-9０-９]{1,2})\s*[\.．]\s*(?P<title>[^\d\s.．、。].{0,24}?)\s*$")
 _TOC_LINE = re.compile(r"…|‥|\.{3,}|・{3,}|･{3,}|-{3,}|\s\d+\s*[-－]\s*\d+\s*$|\s\d{1,3}\s*$")
 _KANJI = {c: i for i, c in enumerate("〇一二三四五六七八九", 0)}
 
 # ○○橋・○○川などの名前の候補（一般的な言葉は除く）
-_NAME = re.compile(r"[一-龥々ヶ]{1,6}(?:大橋|橋(?!梁)|川|市|町|村|地区|トンネル|交差点|土木事務所|事務所)")
+_NAME = re.compile(r"[一-龥々ヶノ]{1,6}(?:大橋|橋(?!梁)|川|沢|市|町|村|地区|トンネル|交差点|土木事務所|事務所)")
 _STOP = {
     "道路橋", "歩道橋", "跨線橋", "跨道橋", "横断歩道橋", "鋼橋", "桁橋", "斜張橋", "吊橋", "床版橋", "単純橋", "連続橋",
     "既設橋", "新設橋", "対象橋", "本橋", "当該橋", "各橋", "全橋", "上部橋", "仮橋", "側道橋", "人道橋", "水路橋", "陸橋",
@@ -77,7 +78,9 @@ _STOP = {
 _GENERIC = re.compile(r"河川$|^(?:左岸|右岸|左右岸)?(?:上流|下流)?(?:左岸|右岸)?橋$|^無名橋$|橋橋$"
                       r"|式橋$|溶接橋$|^落橋$|^(?:等|号|県|栃木県|都道府県|市|町)橋$|型川$|^用川$|支川$|^水路トンネル$"
                       r"|^(?:版|斜|現|既存|既設|架|管内|各種|他|両|床板|床版|溝|考|当|同|新設|旧)橋$|側橋$|実施橋$|管内橋$"
-                      r"|^梁|^土木事務所$")
+                      r"|^梁|^土木事務所$|都市$|^(?:町村|郡市|幹川|支沢|本沢|渓流沢|木橋|徒橋|桟道橋|吊橋)$"
+                      r"|(?:特別|施設|集中|計画|指定|保全|対象|周辺|上流|下流|流域|危険|警戒)地区$|区域|^[ノ]|^号沢$|^草地区$")
+_COVER_PLACE = re.compile(r"^[一-龥々ヶ]{1,4}[市町村][一-龥々ヶノ]{2,6}$")
 _CHISAKI = re.compile(r"[市町村]([一-龥々ヶ]{2,6}?)(?:地先|地内|外(?![一-龥々ヶ]))")
 _GENERIC_PREFIX = ("既設", "新設", "対象", "当該", "上部", "下部", "本", "各", "全", "同", "仮", "旧", "大", "小", "中小", "その他", "鋼", "単純", "連続", "中空", "箱桁", "合成", "鈑桁", "トラス")
 
@@ -257,6 +260,8 @@ def chapters(text: str) -> tuple[list[Chapter], list[list[str]]]:
         unit = "章"
         heads = _headings(pg, _CHAPTER)
     if len(heads) < 2:
+        heads = _headings(pg, _SECTION_MARK)   # 「§１．計画準備」（砂防の報告書など）
+    if len(heads) < 2:
         heads = _headings(pg, _NUMBERED)
     if len(heads) < 2:
         return [], []
@@ -287,13 +292,22 @@ def chapters(text: str) -> tuple[list[Chapter], list[list[str]]]:
 def candidates(text: str, first_page: str = "") -> list[str]:
     """写さない言葉の候補：表紙の業務名、○○橋・○○川などの名前、技術者の氏名。"""
     words: list[str] = []
-    for ln in first_page.splitlines():  # 表紙（最初の章の見出しより前）の業務名
-        if _CHAPTER.match(ln):
+    cover = []
+    for ln in first_page.splitlines():  # 表紙（最初の章の見出しより前）
+        if _CHAPTER.match(ln) or _SECTION_MARK.match(ln):
             break
-        s = re.sub(r"\s+", "", ln)
+        cover.append(re.sub(r"\s+", "", ln))
+    for i, s in enumerate(cover):
         s = re.sub(r"(?:業務)?報告書$|業務計画書$", "", s) if s.endswith(("委託報告書", "委託業務報告書", "委託業務計画書")) else s
         if 6 <= len(s) <= 60 and (s.endswith(("業務委託", "業務")) or "業務委託" in s):
+            nxt = cover[i + 1] if i + 1 < len(cover) else ""
+            if s.endswith("業務委託") and re.search(r"その[0-9０-９]+", nxt):
+                s += nxt          # 業務名が2行に分かれた表紙（「…業務委託」「○○沢その３２（砂防調査）」）
             words.append(s)
+        if re.search(r"その[0-9０-９]+", s) and "業務委託" not in s and 4 <= len(s) <= 40:
+            words.append(re.split(r"その[0-9０-９]+", s)[0] or s)   # 「熊ノ草一号沢その３２…」の「熊ノ草一号沢」
+        elif _COVER_PLACE.match(s):
+            words.append(s)       # 表紙の業務箇所（「塩谷町上寺島」）
     count = Counter(_PREFIX.sub("", m.group(0)) for m in _NAME.finditer(text))
     for w, c in count.most_common():
         if len(w) < 2 or w in _STOP or _GENERIC.search(w) or (not w.endswith("土木事務所") and any(len(s) >= 3 and w.endswith(s) and not _proper(w[:-len(s)]) for s in _STOP)):
@@ -301,7 +315,7 @@ def candidates(text: str, first_page: str = "") -> list[str]:
         if c >= 2 or w.endswith(("土木事務所", "大橋")):
             words.append(w)
     for m in _CHISAKI.finditer(text):  # 「○○市□□地先」の□□（地先の名前）
-        if m.group(1) not in _STOP:
+        if m.group(1) not in _STOP and not _GENERIC.search(m.group(1)):
             words.append(m.group(1))
     for m in _PERSON.finditer(text):
         name = re.sub(r"\s+", " ", m.group("name"))
@@ -310,9 +324,12 @@ def candidates(text: str, first_page: str = "") -> list[str]:
     from .docx_writer import company_info
     own = re.sub(r"\s+", "", "".join(str(v) for v in company_info().values()))  # 自社の名前・住所は写してよい
     seen, out = set(), []
+    pool = set(words)
     for w in words:
         if re.sub(r"\s+", "", w) in own:
             continue
+        if len(w) > 2 and w[0] in "地現各同本当" and w[1:] in pool:
+            continue      # 「（現）地熊ノ草一号沢」のような前の字がついたかけら
         if w not in seen:
             seen.add(w)
             out.append(w)

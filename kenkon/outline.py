@@ -202,36 +202,53 @@ def _numbered(chain, found, tables):
 # ---- 特記仕様書の業務内容との対比（目安） ----
 _ARTICLE = re.compile(r"^\s*第\s*[0-9０-９]+\s*条")
 _ITEM = re.compile(r"^\s*(?:[0-9０-９]{1,2}[\s　.．]|[（(][0-9０-９]{1,2}[）)])[\s　]*(?P<title>[^\s　0-9０-９].*)$")
-_SKIP_ITEMS = ("報告書作成", "図面作成", "打合せ協議")
+_SKIP_ITEMS = ("報告書作成", "図面作成", "打合せ協議", "既存資料", "照査・報告書作成")
 # どの業務にもある章（業務内容の項目と言葉が合わなくても対比に出さない）
-_COMMON_CHAPTERS = ("設計計画", "資料調査", "現地", "施工計画", "数量計算", "照査", "打合せ", "チェックリスト", "概算工事費", "用地")
+_COMMON_CHAPTERS = ("設計計画", "資料調査", "現地", "施工計画", "数量計算", "照査", "打合せ", "チェックリスト", "概算工事費", "用地", "その他", "参考資料")
 
 
 def _flatn(text: str) -> str:
     """比べるための形（空白と「の」を除く。「護岸の配置計画」と「護岸配置計画」を同じにする）。"""
-    return re.sub(r"[\s　の]+", "", unicodedata.normalize("NFKC", text))
+    text = unicodedata.normalize("NFKC", text).replace("打ち合わせ", "打合せ").replace("打合わせ", "打合せ")
+    return re.sub(r"[\s　の]+", "", text)
+
+
+_CH_SPEC = re.compile(r"^\s*第\s*[0-9０-９]+\s*章[\s　]*(?P<title>.*)$")
+_ART_TITLE = re.compile(r"^\s*第\s*[0-9０-９]+\s*条[\s　]*[（(]?(?P<title>[^）)\s　]{2,20})[）)]?\s*$")
 
 
 def work_items(project: Path) -> tuple[list[str], str]:
-    """特記仕様書（input/_text の名前に「特記」を含むもの）の業務内容の条の項目名と、読んだファイル名。"""
+    """特記仕様書（input/_text の名前に「特記」を含むもの）の業務内容の項目名と、読んだファイル名。
+    「第n条（業務内容）」の中の「１ 設計計画」「（１）計画準備」と、「第n章 業務内容」の中の各条の題名（「第１条（計画準備）」）。"""
     t = Path(project) / "input" / "_text"
     files = sorted(t.glob("*特記*.txt")) if t.is_dir() else []
     for f in files:
         lines = f.read_text(encoding="utf-8").splitlines()
-        items, inside = [], False
+        items, inside, in_chapter = [], False, False
+
+        def add(title: str) -> None:
+            title = re.sub(r"[ＬL]\s*[＝=].*$", "", title)
+            if 2 <= len(title) <= 20 and _JP.match(title[0]) and not re.search(r"[、。]", title):
+                if title not in items and title not in _SKIP_ITEMS:
+                    items.append(title)
+
         for ln in lines:
+            mc = _CH_SPEC.match(ln)
+            if mc:
+                in_chapter = "業務内容" in mc.group("title")
+                inside = False
+                continue
             if _ARTICLE.match(ln):
-                inside = "業務内容" in ln
+                inside = "業務内容" in ln or in_chapter
+                ma = _ART_TITLE.match(ln)
+                if in_chapter and ma:
+                    add(ma.group("title"))
                 continue
             if not inside:
                 continue
             m = _ITEM.match(ln)
             if m:
-                title = re.split(r"[\s　]", m.group("title").strip())[0]
-                title = re.sub(r"[ＬL]\s*[＝=].*$", "", title)
-                if 2 <= len(title) <= 20 and _JP.match(title[0]) and not re.search(r"[、。]", title):
-                    if title not in items and title not in _SKIP_ITEMS:
-                        items.append(title)
+                add(re.split(r"[\s　]", m.group("title").strip())[0])
         if items:
             return items, f.name
     return [], ""
@@ -258,9 +275,9 @@ def contrast(project: Path, heads: list[Heading]) -> tuple[list[str], list[str],
         if h.level != 1 or h.number.endswith("編"):   # 「第n編」は業務内容よりまとまりが大きいので比べない
             continue
         t = _flatn(h.title)
-        if any(c in t for c in _COMMON_CHAPTERS) or "要確認" in t:
+        if any(c in h.title or c in t for c in _COMMON_CHAPTERS) or "要確認" in h.title:
             continue
-        if not any(fi in t or t in fi for fi in flat_items):
+        if not any(_near(fi, t) for fi in flat_items):
             extra.append(f"{h.number} {h.title}")
     return extra, missing, name
 
