@@ -639,3 +639,27 @@ def test_tables_button(web):
     r = taro.post(f"/p/{folder}/run/tables", data={"csrf": csrf}, follow_redirects=False)
     assert r.status_code == 303 and "error" not in r.headers["location"]
     assert "〔業務工程表〕" in (p / "output" / "表の差し込みの確認.md").read_text(encoding="utf-8")
+
+
+def test_hikari_keeps_table_tokens(web):
+    """光AIの指示文に表の差し込みの印を残すルールがあり、回答で印が消えたら保存時に知らせる。"""
+    import html
+    from urllib.parse import unquote
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-010", "name": "印", "kind": "設計"})
+    folder = "R8-010_印"
+    tpl = "# 第2章 設計条件\n\n## 2.1 設計条件\n\n〔設計条件〕\n\n[要確認：条件の考え方を書く]\n"
+    taro.post(f"/p/{folder}/upload", data={"csrf": csrf, "area": "drafts"}, files={"files": ("報告書_第2章_設計条件.md", tpl.encode())})
+    r = taro.get(f"/p/{folder}/hikari", params={"doc": "fill"})
+    prompt = html.unescape(re.search(r'<textarea id="prompt"[^>]*>(.*?)</textarea>', r.text, re.S).group(1))
+    assert "ひな形・下書きにある印は1行のまま残し" in prompt and "〔確認種一覧〕" in prompt
+    answer = "# 第2章 設計条件\n\n## 2.1 設計条件\n\n設計速度は 40km/h とする。\n"
+    r = taro.post(f"/p/{folder}/hikari/save", data={"csrf": csrf, "name": "報告書_第2章_設計条件.md", "text": answer, "overwrite": "1"},
+                  follow_redirects=False)
+    loc = unquote(r.headers["location"])
+    assert "印 〔設計条件〕 が回答にありません" in loc and "level=err" in loc
+    r = taro.post(f"/p/{folder}/hikari/save", data={"csrf": csrf, "name": "報告書_第2章_設計条件.md",
+                                                    "text": "# 第2章 設計条件\n\n〔設計条件〕\n", "overwrite": "1"}, follow_redirects=False)
+    assert "回答にありません" not in unquote(r.headers["location"])

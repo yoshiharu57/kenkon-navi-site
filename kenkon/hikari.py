@@ -37,6 +37,7 @@ COMMON_RULES = """\
 5. 基準を引用するときは、基準名・版（年月）・条項またはページを書く。資料から読み取った値は資料名とページを書く。
 6. 日付は和暦（令和○年○月○日）で書く。単位は m、m2、m3、t、本、箇所 のように半角で書く。
 7. 〔業務名〕〔発注者〕のような〔〕つきの記号は伏せ字である。記号のまま書き、別の言葉に置き換えない。
+8. 〔業務工程表〕〔設計条件〕〔橋梁点検結果一覧〕のような表の差し込みの印は、Word にするとき建コンナビが記録から表にする。ひな形・下書きにある印は1行のまま残し、消したり表の中身を書いたりしない。表が要る節には、本文の後に次の印だけを書く：{TABLE_TOKENS}
 
 ## 出力の形式
 - Markdown だけを出力する（前置きや説明文、コードブロックの囲み ``` は付けない）。
@@ -44,6 +45,13 @@ COMMON_RULES = """\
 - 表は Markdown の表（| 項目 | 内容 |）で書く。
 - 最後に「## 要確認事項」を置き、[要確認：…] とした箇所を一覧にする。
 """
+
+def _table_tokens() -> str:
+    from .tables import CATALOG
+    return "、".join(f"{t}（{w.split('（')[0].split('。')[0]}）" for t, w, _, _ in CATALOG)
+
+
+COMMON_RULES = COMMON_RULES.replace("{TABLE_TOKENS}", _table_tokens())
 
 YAML_FORMAT = """## 出力の形式
 - YAML だけを出力する（前置きや説明文、コードブロックの囲み ``` は付けない）。
@@ -252,6 +260,13 @@ def fill_tokens(text: str, data: dict | Ledger) -> str:
     for token, value in token_map(data):
         text = text.replace(token, value)
     return text
+
+
+def lost_tokens(before: str, after: str) -> list[str]:
+    """ひな形・前の下書きにあった表の差し込みの印のうち、光AIの回答で消えたもの。"""
+    from .tables import _FOUND
+    now = set(_FOUND.findall(after))
+    return [t for t in dict.fromkeys(_FOUND.findall(before)) if t not in now]
 
 
 def strip_fence(text: str) -> str:

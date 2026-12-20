@@ -920,12 +920,16 @@ def hikari_save(request: Request, folder: str, csrf: str = Form(""), name: str =
         return _redirect(f"/p/{quote(folder)}", f"drafts/{name} はすでにあります。別の名前にするか「上書きする」にチェックしてください", "err")
     led = ledger.load(p)
     body = hikari.fill_tokens(hikari.strip_fence(text), led)
+    lost = hikari.lost_tokens(target.read_text(encoding="utf-8"), body) if target.exists() else []
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(body, encoding="utf-8")
     store.audit(_user(request), "光AIの回答を保存", folder, f"drafts/{name}", _ip(request))
     msg = ("保存しました。「整合チェック・照査チェックリストを作る」を押すと、照査チェックリストに業務固有の項目として入ります"
            if name.endswith(".yaml") else "保存しました（伏せ字は台帳の値に戻しています）。内容を確認し、Wordにしてください")
-    return _redirect(f"/p/{quote(folder)}/edit?path={quote('drafts/' + name)}", msg)
+    if lost:
+        msg += (f"。前の下書きにあった表の差し込みの印 {'、'.join(lost)} が回答にありません"
+                "（光AIが消した可能性があります。表が要る節に印を書き戻してください）")
+    return _redirect(f"/p/{quote(folder)}/edit?path={quote('drafts/' + name)}", msg, "err" if lost else "ok")
 
 
 @app.get("/standards", response_class=HTMLResponse)
