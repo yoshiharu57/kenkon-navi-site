@@ -360,3 +360,46 @@ def run(project_dir: str | Path, draft: bool = True) -> Result:
     md = project / "output" / MD_NAME
     md.write_text(markdown(sch), encoding="utf-8")
     return Result(xlsx, md, created, sch.notes)
+
+
+# ---- 業務計画書の 〔打合せ計画〕 ----
+
+MEETINGS_TOKEN = "〔打合せ計画〕"
+
+
+def meetings_markdown(project: Path, led=None) -> str:
+    """打合せ計画の表（回・時期・予定日）。予定日は工程データの打合せ、なければ業務台帳の打合せの時期だけ。"""
+    from . import ledger
+    project = Path(project)
+    led = led if led is not None else ledger.load(project)
+    data = led.data if hasattr(led, "data") else led
+    plan = data.get("打合せ") or {}
+    count = plan.get("回数")
+    rows: list[tuple[str, str]] = []
+    src = "業務台帳の打合せ"
+    if (project / FILE).exists():
+        try:
+            sch = load(project, data)
+            rows = [(m.name, wareki(m.day) if m.day else "") for m in sch.meetings]
+            src = f"工程データ（{FILE.as_posix()}）の打合せ"
+        except (ScheduleError, ValueError):
+            rows = []
+    if not rows:
+        rows = [(str(t).strip(), "") for t in plan.get("時期") or [] if str(t).strip()]
+        src = "業務台帳の打合せ"
+    if not rows:
+        return "[要確認：打合せの回数・時期（特記仕様書）]"
+    lines = ["| 回 | 時期 | 予定日 |", "|---|---|---|"]
+    lines += [f"| 第{n}回 | {name} | {day} |" for n, (name, day) in enumerate(rows, 1)]
+    lines.append("")
+    if isinstance(count, int) and count != len(rows):
+        lines += [f"[要確認：打合せが{len(rows)}回の表ですが、業務台帳の打合せ回数は{count}回です]", ""]
+    lines.append(f"打合せ協議は計{count if isinstance(count, int) else len(rows)}回とし、協議・指示事項は打合せ記録簿に記録する"
+                 f"（{src}から。予定日は工程に合わせて監督職員と調整する）。")
+    return "\n".join(lines) + "\n"
+
+
+def expand_meetings(text: str, project: Path, led=None) -> str:
+    if MEETINGS_TOKEN not in text:
+        return text
+    return text.replace(MEETINGS_TOKEN, meetings_markdown(Path(project), led).rstrip("\n"))

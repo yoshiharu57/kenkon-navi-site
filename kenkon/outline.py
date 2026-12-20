@@ -518,12 +518,9 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
             return None
         return ["| 項目 | 内容 |", "|---|---|", f"| 会社名 | {info.get('会社名')} |",
                 f"| 住所 | {info.get('住所') or '[要確認：住所]'} |", "", "（会社情報（standards/company/company.json）から写した）", ""]
-    if t in ("打合せ計画", "打合せ協議"):
-        m = get("打合せ") or {}
-        if not m.get("回数") and not m.get("時期"):
-            return None
-        when = "、".join(str(x) for x in m.get("時期") or [])
-        return [f"打合せ協議は計{m.get('回数') or '[要確認]'}回（{when or '[要確認：時期]'}）とする。", "", "（業務台帳の打合せから写した）", ""]
+    if t in ("打合せ計画", "打合せ協議", "打合せ協議計画"):
+        return ["〔打合せ計画〕", "",
+                "（Word にするとき、工程データの打合せ（なければ業務台帳の打合せの回数・時期）から作った表に置き換わる）", ""]
     return None
 
 

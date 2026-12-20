@@ -4634,3 +4634,21 @@ def test_deliverables_table(sample):
                                                "  - {名称: 電子媒体, 部数: 1式, ファイル: [], 備考: CD-R}\n", encoding="utf-8")
     text = review_plan.expand_all(delivery.TOKEN, p)
     assert "| 1 | 報告書 | 2部 |  |" in text and "| 2 | 電子媒体 | 1式 | CD-R |" in text and "[要確認" not in text
+
+
+def test_meetings_table(sample):
+    from kenkon import outline, plancheck, review_plan, schedule
+    p = sample("design")
+    led = ledger.load(p)
+    assert outline.prefill("打合せ計画", p, led)[0] == schedule.MEETINGS_TOKEN
+    text = review_plan.expand_all(schedule.MEETINGS_TOKEN, p)
+    assert "| 第1回 | 着手時 | 令和8年6月5日 |" in text and "| 第3回 | 成果品納入時 | 令和9年2月24日 |" in text
+    assert "打合せ協議は計3回とし" in text and "工程データ（schedule/工程表.yaml）の打合せから" in text
+    (p / "schedule" / "工程表.yaml").unlink()
+    text = review_plan.expand_all(schedule.MEETINGS_TOKEN, p)
+    assert "| 第2回 | 中間 |  |" in text and "業務台帳の打合せから" in text and "[要確認" not in text
+    # 業務計画書の記載事項の確認では、表の回数を台帳の回数として見る
+    (p / "drafts").mkdir(exist_ok=True)
+    (p / "drafts" / "業務計画書.md").write_text(f"# 業務計画書\n\n## 打合せ計画\n\n{schedule.MEETINGS_TOKEN}\n", encoding="utf-8")
+    rows = {r.name: r for r in plancheck.run(p).rows}
+    assert rows["打合せの回数（業務台帳と同じか）"].state == plancheck.FOUND
