@@ -2,7 +2,7 @@
 {% block title %}参考報告書 - 建コンナビ{% endblock %}
 {% block body %}
 <h1>参考報告書</h1>
-<p class="note">過去の業務の報告書・業務計画書（PDF・Word（.docx）・Excel（.xlsx））を、業務の種類ごとに 1〜2 業務入れておくと、AI 担当（業務計画書・報告書・点検調書の下書き）が章立て・書き方・検討の流れ・表の形を参考にする。数値・業務名・地名・発注者・氏名・設計条件・診断は写さず、今回の業務台帳と資料から書く。下書きに参考報告書の「写さない言葉」（表紙の業務名・橋梁名・河川名・地名・氏名など）が残っていると、整合チェックが知らせる。発注者の成果品なので、インターネット上のサービスに送らない。{% if not is_admin %}追加・アップロード・読み込みは管理者が行う。{% endif %}</p>
+<p class="note">過去の業務の報告書・業務計画書（PDF・Word（.docx）・Excel（.xlsx））を、業務の種類ごとに入れておくと（いろいろな設計種別があってよい。ひな形を作るときは今回の業務に近いものを選ぶ）、AI 担当（業務計画書・報告書・点検調書の下書き）が章立て・書き方・検討の流れ・表の形を参考にする。数値・業務名・地名・発注者・氏名・設計条件・診断は写さず、今回の業務台帳と資料から書く。下書きに参考報告書の「写さない言葉」（表紙の業務名・橋梁名・河川名・地名・氏名など）が残っていると、整合チェックが知らせる。発注者の成果品なので、インターネット上のサービスに送らない。{% if not is_admin %}追加・アップロード・読み込みは管理者が行う。{% endif %}</p>
 
 {% if is_admin %}
 <h2>参考報告書を追加する</h2>
@@ -43,6 +43,7 @@
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="{{ r.kind }}"><input type="hidden" name="name" value="{{ r.name }}">
     <input type="file" name="files" accept=".pdf,.docx,.xlsx" multiple required>
     <button>アップロード（PDF・Word・Excel）</button>
+    <span class="note">1ファイル600MBまで。大きい PDF は「報告書_1.pdf」「報告書_2.pdf」…と分けて入れると、読み込むときに順につなぐ。</span>
   </form>
   <p>{% if r.has_words %}<a href="/references/words?kind={{ r.kind | urlencode }}&name={{ r.name | urlencode }}">写さない言葉を見直す</a>{% endif %}
     <form method="post" action="/references/delete" class="inline" onsubmit='return confirm({{ ("参考報告書 " ~ r.name ~ " を削除しますか（ファイルと取り出した文字も消えます）") | tojson }})'>

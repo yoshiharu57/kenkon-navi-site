@@ -442,6 +442,16 @@ def test_references_page(web):
     r = admin.post("/references/upload", data={"csrf": csrf, "kind": "設計", "name": name},
                    files=[("files", ("報告書.doc", b"x", "application/octet-stream"))])
     assert r.status_code == 403  # PDF・Word（.docx）・Excel（.xlsx）だけ。古い形式は保存し直す
+    from kenkon.web import app as appmod
+    big = appmod.MAX_REF_UPLOAD
+    appmod.MAX_REF_UPLOAD = 10
+    try:
+        r = admin.post("/references/upload", data={"csrf": csrf, "kind": "設計", "name": name},
+                       files=[("files", ("報告書_2.pdf", b"%PDF-1.4 0123456789", "application/pdf"))])
+        assert r.status_code == 403 and "分けて入れると" in r.text
+    finally:
+        appmod.MAX_REF_UPLOAD = big
+    assert big >= 600 * 1024 * 1024 and not (d / "報告書_2.pdf").exists()
     r = admin.post("/references/run", data={"csrf": csrf}, follow_redirects=True)
     assert "参考報告書 1業務を読み込みました（確認事項 1件）" in r.text and "まだ読み込んでいません" not in r.text
     assert (d / references.INDEX_NAME).exists() and "_text/報告書.txt" in r.text

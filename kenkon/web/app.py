@@ -45,6 +45,7 @@ UPLOAD_AREAS = {
 EDITABLE_AREAS = ("drafts", "delivery", "schedule", "quantities", "bridge", "env", "forms", "photos")
 EDITABLE_SUFFIX = (".md", ".yaml", ".yml", ".csv", ".txt")
 MAX_UPLOAD = 200 * 1024 * 1024
+MAX_REF_UPLOAD = 600 * 1024 * 1024   # 参考報告書（過去の報告書は数百ページ・数百MBになる）
 _BAD_NAME = re.compile(r"[\\/:*?\"<>|\x00-\x1f]")
 
 app = FastAPI(title="建コンナビ", docs_url=None, redoc_url=None, openapi_url=None)
@@ -1037,8 +1038,9 @@ async def references_upload(request: Request, csrf: str = Form(""), kind: str = 
             with tmp.open("wb") as f:
                 while chunk := await up.read(1024 * 1024):
                     size += len(chunk)
-                    if size > MAX_UPLOAD:
-                        raise NotAllowed(f"{fname}: 1ファイル200MBまでです")
+                    if size > MAX_REF_UPLOAD:
+                        raise NotAllowed(f"{fname}: 1ファイル{MAX_REF_UPLOAD // 1024 // 1024}MBまでです。"
+                                         "「報告書_1.pdf」「報告書_2.pdf」…と分けて入れると、読み込むときに順につなぎます")
                     f.write(chunk)
             os.replace(tmp, dest)
         finally:
