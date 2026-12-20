@@ -1,6 +1,8 @@
 """業務計画書・報告書の 〔業務項目〕〔貸与資料〕 を表に置き換える。
 
 - 〔業務項目〕：業務台帳の業務内容（項目・数量・単位・備考）。数量は台帳からそのまま写す（計算しない）。
+- 〔使用する主な機器〕：行政情報の流出防止対策の機器の一覧（drafts/情報管理_機器.csv。パソコン・記録媒体）と、
+  設計条件・調査条件の一覧の「計算プログラム」の行。現地作業の機器（点検車・測量機器など）は技術者が本文に書く。
 - 〔貸与資料〕：貸与資料管理簿（drafts/貸与資料管理簿.csv）の資料名・形態・受領日、なければ業務台帳の貸与資料。
 台帳・記録にないときは [要確認]。
 """
@@ -11,6 +13,7 @@ from pathlib import Path
 
 ITEMS = "〔業務項目〕"
 LOANS = "〔貸与資料〕"
+EQUIPMENT = "〔使用する主な機器〕"
 
 
 def _cell(v) -> str:
@@ -65,9 +68,33 @@ def loans_markdown(project: Path, led=None) -> str:
     return "\n".join(lines) + "\n"
 
 
+def equipment_markdown(project: Path, led=None) -> str:
+    from . import conditions, infosec, ledger
+    project = Path(project)
+    rows: list[tuple[str, str, str, str]] = []
+    path = project / "drafts" / infosec.DEVICE_NAME
+    if path.is_file():
+        rows += [("パソコン・記録媒体", d.name, d.kind, d.measure) for d in infosec.load_devices(path)]
+    led = led if led is not None else ledger.load(project)
+    mode = conditions.mode_for(led)
+    cpath = project / "drafts" / mode.list_name
+    if cpath.is_file():
+        rows += [("計算プログラム", x.value or x.item, x.item, x.note) for x in conditions.read_list(cpath, mode)
+                 if x.kind == conditions.PROGRAM]
+    if not rows:
+        return (f"[要確認：業務で使うパソコン・記録媒体（「行政情報の流出防止対策の記録を作る」の機器の一覧 drafts/{infosec.DEVICE_NAME}）"
+                "と計算プログラム（設計条件・調査条件の一覧）]")
+    lines = ["| 区分 | 名称 | 種類・用途 | 備考 |", "|---|---|---|---|"]
+    lines += [f"| {_cell(a)} | {_cell(b)} | {_cell(c)} | {_cell(d)} |" for a, b, c, d in rows]
+    lines += ["", f"（行政情報の流出防止対策の機器の一覧（drafts/{infosec.DEVICE_NAME}）と、{mode.cond}の一覧の計算プログラムから）"]
+    return "\n".join(lines) + "\n"
+
+
 def expand(text: str, project: Path, led=None) -> str:
     if ITEMS in text:
         text = text.replace(ITEMS, items_markdown(Path(project), led).rstrip("\n"))
+    if EQUIPMENT in text:
+        text = text.replace(EQUIPMENT, equipment_markdown(Path(project), led).rstrip("\n"))
     if LOANS in text:
         text = text.replace(LOANS, loans_markdown(Path(project), led).rstrip("\n"))
     return text

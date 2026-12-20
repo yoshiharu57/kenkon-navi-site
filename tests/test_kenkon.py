@@ -4904,3 +4904,24 @@ def test_bridge_tables_per_bridge(sample):
     assert "「架空橋」の記録がない" in review_plan.expand_all("〔第三者被害の記録：架空橋〕", p) or \
         "第三者被害の記録（drafts/第三者被害の記録.csv）がない" in review_plan.expand_all("〔第三者被害の記録：架空橋〕", p)
     assert not review_plan.leftover(review_plan.expand_all("〔橋梁点検結果一覧：第二サンプル橋〕", p))
+
+
+def test_equipment_table(sample):
+    import csv as _csv
+    from kenkon import conditions, infosec, outline, review_plan
+    from kenkon.plantables import EQUIPMENT
+    p = sample("design")
+    led = ledger.load(p)
+    assert outline.prefill("使用する主な機器", p, led)[0] == EQUIPMENT
+    assert "機器の一覧 drafts/情報管理_機器.csv" in review_plan.expand_all(EQUIPMENT, p)
+    (p / "drafts").mkdir(exist_ok=True)
+    with (p / "drafts" / infosec.DEVICE_NAME).open("w", encoding="utf-8-sig", newline="") as f:
+        w = _csv.writer(f)
+        w.writerow(infosec.DEVICE_COLUMNS)
+        w.writerow(["業務用ノートPC 1", "パソコン", "担当 一郎", "暗号化・ウイルス対策", "2026-06-01", "", ""])
+    conditions.write_list(p / "drafts" / conditions.LIST_NAME, [
+        conditions.Condition(conditions.PROGRAM, "擁壁の安定計算", "架空の計算ソフト Ver.1", record=conditions.NOT_NEEDED),
+        conditions.Condition(conditions.CONDITION, "設計速度", "40km/h")])
+    text = review_plan.expand_all(EQUIPMENT, p)
+    assert "| パソコン・記録媒体 | 業務用ノートPC 1 | パソコン | 暗号化・ウイルス対策 |" in text
+    assert "| 計算プログラム | 架空の計算ソフト Ver.1 | 擁壁の安定計算 |" in text and "設計速度" not in text
