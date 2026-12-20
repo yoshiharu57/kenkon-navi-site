@@ -315,7 +315,7 @@ def run(project: str | Path, kind: str = "報告書", src: str | Path | None = N
         raise ValueError(f"書式の見本は既にあります（{DIR}/{out.name}）。作り直すときは --force")
     if src is None:
         led = ledger.load(project)
-        r, doc, _ = outline.choose(project.parent, str(led.get("業務区分") or ""), ref, file, kind == "業務計画書")
+        r, doc, _ = outline.choose(project.parent, str(led.get("業務区分") or ""), ref, file, kind == "業務計画書", project=project)
         if doc.pdf.suffix.lower() != ".docx":
             raise ValueError(f"参考報告書「{doc.pdf.name}」は Word（.docx）ではないので書式の見本にできません"
                              "（PDF・Excel の書式は読めません。--file で .docx を選ぶか、会社の書式の Word を置いてください）")

@@ -4235,3 +4235,39 @@ def test_reference_weir_names_and_station_case():
     assert "仮名東堰" in words
     assert not any("砂防堰" in w for w in words) and "本堰" not in words and "管理橋" not in words and "積算地区" not in words
     assert outline._mask("河道諸元（樋門位置NO.93+11.4）", []) == "河道諸元(樋門位置[要確認：今回の測点])"
+
+
+def test_outline_choose_nearest_reference(sample, monkeypatch):
+    """同じ業務区分に参考報告書が多いとき、業務名の種別（「道路詳細設計」など）と特記仕様書の業務内容が近いものを選ぶ。
+    業務名に種別がない（「設計業務委託 ○○号その31」）ときは業務内容の大きな項目（「仮名共同溝予備設計」）と比べる。"""
+    from kenkon import outline, pdftext, references
+    p = sample("design")
+    root = references.ensure_root(p.parent)
+    texts = {
+        "樋管": "===== 報告書.pdf p.1 =====\n樋管詳細設計業務委託 仮名川その1\n報告書\n" + "".join(
+            f"===== 報告書.pdf p.{i} =====\n第{i - 1}章 樋管の検討{i}\n本文\n" for i in range(2, 12)),
+        "道路": "===== 報告書.pdf p.1 =====\n道路詳細設計業務委託 仮名線その2\n報告書\n"
+                "===== 報告書.pdf p.2 =====\n第1章 業務概要\n平面縦断設計を行う。\n===== 報告書.pdf p.3 =====\n第2章 道路設計\n",
+        "共同溝": "===== 報告書.pdf p.1 =====\n仮名共同溝詳細設計業務委託 仮名線その3\n報告書\n"
+                  "===== 報告書.pdf p.2 =====\n第1章 業務概要\n管路部設計を行う。\n===== 報告書.pdf p.3 =====\n第2章 共同溝設計\n",
+    }
+    for k in texts:
+        d = root / "設計" / f"参考_{k}"
+        d.mkdir(parents=True)
+        (d / "報告書.pdf").write_bytes(k.encode())
+    monkeypatch.setattr(pdftext, "extract", lambda path: (texts[Path(path).parent.name.split("_")[1]], []))
+    led = ledger.load(p)
+    led.data["業務名"] = "道路詳細設計業務委託 仮名線その9"
+    (p / "ledger.json").write_text(json.dumps(led.data, ensure_ascii=False), encoding="utf-8")
+    t = p / "input" / "_text"
+    t.mkdir(parents=True, exist_ok=True)
+    (t / "特記仕様書.txt").write_text("第３条 業務内容\n（１）平面縦断設計\n第４条 疑義\n", encoding="utf-8")
+    why: list[str] = []
+    r, doc, others = outline.choose(p.parent, "設計", project=p, why=why)
+    assert r.name == "参考_道路" and "「道路詳細設計」と「道路詳細設計」" in why[0] and "1/1件" in why[0]
+    led.data["業務名"] = "設計業務委託 仮名号その31"
+    (p / "ledger.json").write_text(json.dumps(led.data, ensure_ascii=False), encoding="utf-8")
+    (t / "特記仕様書.txt").write_text("３ 業務内容\n○仮名共同溝予備設計\n（１）管路部設計\n４ 打合せ協議\n", encoding="utf-8")
+    assert outline.choose(p.parent, "設計", project=p)[0].name == "参考_共同溝"
+    # 指定がなく今回の業務がわからないときは、これまでどおり章の多いもの
+    assert outline.choose(p.parent, "設計")[0].name == "参考_樋管"

@@ -408,8 +408,81 @@ def _safe(text: str) -> str:
     return re.sub(r'[\\/:*?"<>|\s　()（）]+', "", text)[:20]
 
 
-def choose(projects: Path, kind: str, ref: str = "", file: str = "", plan: bool = False) -> tuple[references.Ref, references.Doc, list[str]]:
-    """使う参考報告書と文書を選ぶ。ref は「種類/参考業務」か参考業務の名前、file はファイル名。"""
+# ---- 今回の業務に近い参考報告書を選ぶ ----
+
+def job_type(name: str) -> str:
+    """業務名の種別（「道路詳細設計業務委託 ○○線その32」→「道路詳細設計」）。"""
+    flat = re.sub(r"[\s　]+", "", unicodedata.normalize("NFKC", name or ""))
+    m = re.search(r"([^\s（(、。]{2,20}?)(?:業務委託|業務)", flat)
+    t = m.group(1) if m else ""
+    return re.sub(r"^(?:令和|平成)[0-9元]+年度|^(?:県単|国庫)", "", t)
+
+
+_GENERIC_BIGRAMS = {"設計", "詳細", "細設", "予備", "備設", "概略", "略設", "計画", "画策", "策定", "調査", "点検", "作成", "業務"}
+
+
+def _bigrams(t: str) -> set[str]:
+    """2文字ずつの組（「設計」「詳細」のような種別に共通の組は除く）。"""
+    return {t[i:i + 2] for i in range(len(t) - 1)} - _GENERIC_BIGRAMS
+
+
+def _likeness(a: str, b: str) -> float:
+    """種別の近さ（0〜1）。同じなら1、2文字ずつの重なりの割合。"""
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    x, y = _bigrams(a), _bigrams(b)
+    return len(x & y) / len(x | y) if x | y else 0.0
+
+
+def _ref_title(r, d) -> str:
+    """参考報告書の表紙（最初のページ）の業務名。"""
+    txt = r.path / references.TEXT_DIR / (__import__("kenkon.pdftext", fromlist=["text_stem"]).text_stem(d.pdf) + ".txt")
+    try:
+        first = references.pages(txt.read_text(encoding="utf-8"))[0][1]
+    except (OSError, IndexError):
+        return ""
+    for ln in first:
+        flat = re.sub(r"[\s　]+", "", ln)
+        if "業務委託" in flat or "業務" in flat and "報告" not in flat:
+            return flat
+    return ""
+
+
+def _ref_flat(r, d) -> str:
+    txt = r.path / references.TEXT_DIR / (__import__("kenkon.pdftext", fromlist=["text_stem"]).text_stem(d.pdf) + ".txt")
+    try:
+        return _flatn(txt.read_text(encoding="utf-8"))
+    except OSError:
+        return ""
+
+
+def score(project: Path | None, r, d) -> tuple[float, str]:
+    """今回の業務への近さ（点数, 説明）。業務名の種別の近さ ×2 ＋ 特記仕様書の業務内容の項目が本文にある割合。"""
+    if project is None:
+        return 0.0, ""
+    from . import ledger
+    try:
+        mine = job_type(str(ledger.load(project).get("業務名") or ""))
+    except Exception:  # noqa: BLE001
+        mine = ""
+    theirs = job_type(_ref_title(r, d))
+    items, _ = work_items(project)
+    # 業務名に種別がないとき（「設計業務委託 ○○号その31」）は、業務内容の大きな項目（「電線共同溝予備設計」）とも比べる
+    kinds = [mine] + [i for i in items if len(i) >= 4 and i.endswith(("設計", "計画", "調査", "点検"))]
+    like = max(_likeness(_flatn(k), _flatn(theirs)) for k in kinds) if theirs else 0.0
+    body = _ref_flat(r, d) if items else ""
+    hit = sum(1 for i in items if _flatn(i) in body)
+    cover = hit / len(items) if items else 0.0
+    why = (f"業務名の種別「{mine or '不明'}」と「{theirs or '不明'}」" + (f"、特記仕様書の業務内容 {hit}/{len(items)}件が本文にある" if items else ""))
+    return 2 * like + cover, why
+
+
+def choose(projects: Path, kind: str, ref: str = "", file: str = "", plan: bool = False,
+           project: Path | None = None, why: list[str] | None = None) -> tuple[references.Ref, references.Doc, list[str]]:
+    """使う参考報告書と文書を選ぶ。ref は「種類/参考業務」か参考業務の名前、file はファイル名。
+    ref を指定しなければ、同じ業務区分の参考報告書のうち、今回の業務（project）に近いものを選ぶ（score）。"""
     res = references.prepare(projects)
     refs = res.refs
     if ref:
@@ -436,10 +509,14 @@ def choose(projects: Path, kind: str, ref: str = "", file: str = "", plan: bool 
         if not cands:
             raise OutlineError("章（「第1章 …」「1. …」）が見つかる参考の業務計画書（名前に「計画書」を含むファイル）がありません")
     # 報告書を先に（業務計画書・数量計算書などは後）。業務計画書のときは業務計画書を先に。同じなら章の多いもの
+    scores = {id(d): score(project, r, d) for r, d in cands} if project is not None and not ref else {}
+    pt = lambda d: scores.get(id(d), (0.0, ""))[0]  # noqa: E731
     if plan:
-        cands.sort(key=lambda x: ("業務計画書" not in x[1].pdf.stem, -len(x[1].chapters)))
+        cands.sort(key=lambda x: ("業務計画書" not in x[1].pdf.stem, -pt(x[1]), -len(x[1].chapters)))
     else:
-        cands.sort(key=lambda x: ("報告書" not in x[1].pdf.stem or "計画書" in x[1].pdf.stem, -len(x[1].chapters)))
+        cands.sort(key=lambda x: ("報告書" not in x[1].pdf.stem or "計画書" in x[1].pdf.stem, -pt(x[1]), -len(x[1].chapters)))
+    if why is not None and scores and len(cands) > 1:
+        why.append(f"参考報告書は今回の業務に近いものを選びました（{scores[id(cands[0][1])][1]}）")
     others = [f"{r.kind}/{r.name}/{d.pdf.name}" for r, d in cands[1:]]
     return cands[0][0], cands[0][1], others
 
@@ -456,7 +533,8 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
     if doc_kind not in KINDS:
         raise OutlineError(f"作る書類は {'・'.join(KINDS)} のどれかです：{doc_kind}")
     plan = doc_kind == "業務計画書"
-    r, doc, others = choose(project.parent, kind, ref, file, plan)
+    why: list[str] = []
+    r, doc, others = choose(project.parent, kind, ref, file, plan, project=project, why=why)
     words = r.words
     heads: list[Heading] = []
     for ch in doc.chapters:
@@ -470,6 +548,7 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
                                  [(pg, [_mask(c, words) for c in cells]) for pg, cells in h.tables]))
     name = f"{r.kind}/{r.name}/{doc.pdf.name}"
     res = Result(name, heads)
+    res.notes += why
     _style(project, r, doc, name, doc_kind, force, res)
     drafts = project / "drafts"
     drafts.mkdir(exist_ok=True)
