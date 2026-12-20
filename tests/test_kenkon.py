@@ -4340,3 +4340,16 @@ def test_outline_prefill_schedule_team_place(sample):
     assert "| 住所 | 栃木県宇都宮市御幸ヶ原町81-14 |" in place
     led.data["体制"] = {}
     assert "[要確認：主任技術者]" in "\n".join(outline.prefill("業務組織計画", p, led))
+
+
+def test_outline_prefill_safety_contact_other(sample):
+    """「安全管理」は第1132条の要点、「連絡体制」は発注者・受注者の表、「その他」は第1131条・第1132条・第1136条の事項。"""
+    from kenkon import outline
+    p = sample("design")
+    led = ledger.load(p)
+    safety = "\n".join(outline.prefill("安全管理", p, led))
+    assert "第1132条" in safety and "事故報告書" in safety and "[要確認：この業務の現地作業に応じた安全対策" in safety
+    contact = "\n".join(outline.prefill("連絡体制（緊急時含む）", p, led))
+    assert "| 受注者 | 株式会社ダイミック |" in contact and "[要確認：緊急時" in contact
+    other = "\n".join(outline.prefill("その他", p, led))
+    assert "個人情報の取扱い（第1131条）" in other and "行政情報流出防止対策（第1136条）" in other
