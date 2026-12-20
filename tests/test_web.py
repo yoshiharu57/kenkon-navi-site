@@ -650,11 +650,14 @@ def test_hikari_keeps_table_tokens(web):
     csrf = _csrf(taro)
     taro.post("/projects", data={"csrf": csrf, "number": "R8-010", "name": "印", "kind": "設計"})
     folder = "R8-010_印"
-    tpl = "# 第2章 設計条件\n\n## 2.1 設計条件\n\n〔設計条件〕\n\n[要確認：条件の考え方を書く]\n"
+    tpl = ("# 第2章 設計条件\n\n## 2.1 設計条件\n\n〔設計条件〕\n\n## 2.2 考え方\n\n"
+           "[要確認：この節の本文を今回の業務台帳と資料から書く。書き方・表の形は参考報告書 参考A「報告書.pdf」p.3 を参考にし、数値・名称・結論は写さない]\n")
     taro.post(f"/p/{folder}/upload", data={"csrf": csrf, "area": "drafts"}, files={"files": ("報告書_第2章_設計条件.md", tpl.encode())})
     r = taro.get(f"/p/{folder}/hikari", params={"doc": "fill"})
     prompt = html.unescape(re.search(r'<textarea id="prompt"[^>]*>(.*?)</textarea>', r.text, re.S).group(1))
     assert "ひな形・下書きにある印は1行のまま残し" in prompt and "〔確認種一覧〕" in prompt
+    # ひな形にある印の表（Word にするときの表）を参考として入れる
+    assert "## 表の差し込みの中身" in prompt and "### 〔設計条件〕" in prompt and "drafts/設計条件.csv）がない" in prompt
     answer = "# 第2章 設計条件\n\n## 2.1 設計条件\n\n設計速度は 40km/h とする。\n"
     r = taro.post(f"/p/{folder}/hikari/save", data={"csrf": csrf, "name": "報告書_第2章_設計条件.md", "text": answer, "overwrite": "1"},
                   follow_redirects=False)

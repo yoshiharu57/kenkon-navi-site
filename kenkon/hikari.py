@@ -262,6 +262,20 @@ def fill_tokens(text: str, data: dict | Ledger) -> str:
     return text
 
 
+def table_previews(project: Path, template_text: str, limit: int = 20000) -> str:
+    """ひな形にある表の差し込みの印ごとに、Word にするときの表（光AIが本文で値に触れるときの参考）。"""
+    from . import review_plan
+    from .tables import _FOUND
+    out = []
+    for token in dict.fromkeys(_FOUND.findall(template_text)):
+        try:
+            out += [f"### {token}", review_plan.expand_all(token, Path(project)).strip(), ""]
+        except Exception:  # 記録の誤りは各コマンドで知らせる
+            continue
+    text = "\n".join(out)
+    return text[:limit]
+
+
 def lost_tokens(before: str, after: str) -> list[str]:
     """ひな形・前の下書きにあった表の差し込みの印のうち、光AIの回答で消えたもの。"""
     from .tables import _FOUND
@@ -357,7 +371,7 @@ def hint_pages(project: str | Path, template_text: str, limit: int = 12_000) -> 
 
 def build_prompt(data: dict, doc: str, masked: bool = True, request: str = "",
                  attach_name: str = "", attach_text: str = "",
-                 template_name: str = "", template_text: str = "") -> tuple[str, list[str]]:
+                 template_name: str = "", template_text: str = "", tables_text: str = "") -> tuple[str, list[str]]:
     """指示文と注意事項を返す。template_*：ひな形を埋めるとき（doc="fill"）のひな形の下書き。"""
     if doc not in DOCS:
         raise ValueError(f"書類の種類が正しくありません: {doc}")
@@ -396,6 +410,10 @@ def build_prompt(data: dict, doc: str, masked: bool = True, request: str = "",
                          "見出しが変わっていないか、[要確認] の残りを確かめてください。")
         else:
             notes.insert(0, "ひな形を選んでいません。「参考報告書の章立てから報告書の下書きのひな形を作る」で作ったひな形（drafts/）を選んでください。")
+        if tables_text.strip():
+            parts += ["## 表の差し込みの中身（建コンナビが記録から作る表。参考）",
+                      "ひな形の印は Word にするときこの表になる。印はそのまま残し、表を本文に書き写さない。本文で触れるときは、この表の値をそのまま使う（数え直さない）。",
+                      "-----表ここから-----", hide(tables_text.strip()), "-----表ここまで-----", ""]
         parts += ["以上の情報だけを使って、ひな形の [要確認] を埋めた Markdown 全体を出力してください。"]
     else:
         parts += [f"以上の情報だけを使って「{spec['title']}」の下書きを {spec.get('format', 'Markdown')} で出力してください。"]

@@ -898,7 +898,8 @@ def hikari_page(request: Request, folder: str, doc: str = "plan", attach: str = 
     try:
         prompt, notes = hikari.build_prompt(led.data, doc, masked=masked, request=ask,
                                             attach_name=Path(attach).name if attach else auto_name, attach_text=attach_text,
-                                            template_name=tpl if tpl_text else "", template_text=tpl_text)
+                                            template_name=tpl if tpl_text else "", template_text=tpl_text,
+                                            tables_text=hikari.table_previews(p, tpl_text) if tpl_text else "")
     except ValueError as e:
         raise NotAllowed(str(e))
     title = hikari.DOCS[doc]["title"]
