@@ -4497,3 +4497,18 @@ def test_bridge_report_tables(sample):
     assert "| III | II | II→III（上がった） |" in row
     assert "点検した橋：1橋（III 1橋）" in text and "[要確認" not in text
     assert "| 1 | サンプル橋 | G1桁端部 | 腐食片の浮き | たたき落とし | 令和8年10月15日 | 浮きなし | 不要 |" in text
+    # 諸元・点検履歴・補修履歴（点検データの「前回点検」と「履歴」）
+    assert outline.prefill("1. 橋梁緒元", p, led)[0] == bridgetables.SPECS
+    assert outline.prefill("2. 点検・調査履歴", p, led)[0] == bridgetables.INSPECTIONS
+    assert outline.prefill("3. 補修・補強履歴", p, led)[0] == bridgetables.REPAIRS
+    text = review_plan.expand_all(f"{bridgetables.SPECS}\n\n{bridgetables.INSPECTIONS}\n\n{bridgetables.REPAIRS}\n", p)
+    assert "| サンプル橋 | 町道サンプル線 | 架空県架空市 | 昭和53年度 | 24.5m | 7.0m | 鋼単純鈑桁橋 | 河川 | 指定無し | 水道管 |" in text
+    assert "| サンプル橋 | 点検 | 令和3年10月20日 | 定期点検（健全性の診断の区分 II） | 前回の点検調書 |" in text
+    assert "| サンプル橋 | 補修 | 平成24年度 | 伸縮装置の取替え | 架空の補修工事の記録 |" in text
+    src = (p / "bridge" / "inspection.yaml").read_text(encoding="utf-8")
+    (p / "bridge" / "inspection.yaml").write_text(src.replace("  - {区分: 補修", "  - {区分: 塗装"), encoding="utf-8")
+    with pytest.raises(bridge.BridgeError, match="区分は 点検 / 調査 / 補修 / 補強"):
+        bridge.load(p / "bridge" / "inspection.yaml")
+    (p / "bridge" / "inspection.yaml").write_text(src.replace("履歴:\n  - {区分: 補修", "履歴: []\n#  - {区分: 補修"), encoding="utf-8")
+    text = review_plan.expand_all(bridgetables.REPAIRS, p)
+    assert "| サンプル橋 | [要確認：補修・補強の履歴" in text

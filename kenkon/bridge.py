@@ -134,6 +134,7 @@ class Inspection:
     warnings: list[str] = field(default_factory=list)
     mlit: object = None  # 国交省様式の出力結果（bridge_mlit.MlitResult）
     previous: dict = field(default_factory=dict)  # 前回点検（実施年月日・健全性の診断の区分）
+    history: list[dict] = field(default_factory=list)  # 点検・調査、補修・補強の履歴（区分・年度・内容。任意）
 
     def bridge_evaluation_draft(self) -> dict[str, str | None]:
         """橋（全体として）の評価案。記入がなければ、参考として構成要素の最も厳しい評価を示す。"""
@@ -142,6 +143,28 @@ class Inspection:
             vals = [c.evaluation.get(s) for c in self.components if c.evaluation.get(s)]
             out[s] = max(vals) if vals else None  # "C" > "B" > "A"
         return out
+
+
+HISTORY_KINDS = ("点検", "調査", "補修", "補強")
+
+
+def _history(raw) -> list[dict]:
+    """「履歴」（点検・調査、補修・補強の記録）。各行は 区分・年度・内容（・資料）。"""
+    if raw in (None, ""):
+        return []
+    if not isinstance(raw, list):
+        raise BridgeError("「履歴」は 区分・年度・内容 を書いた行の並びにします")
+    out = []
+    for i, r in enumerate(raw, 1):
+        if not isinstance(r, dict):
+            raise BridgeError(f"履歴{i}: 区分・年度・内容 を書きます")
+        row = {k: str(r.get(k) if r.get(k) is not None else "").strip() for k in ("区分", "年度", "内容", "資料")}
+        if not any(row.values()):
+            continue
+        if row["区分"] and not any(k in row["区分"] for k in HISTORY_KINDS):
+            raise BridgeError(f"履歴{i}: 区分は {' / '.join(HISTORY_KINDS)} のいずれかです（{row['区分']}）")
+        out.append(row)
+    return out
 
 
 def load(path: str | Path) -> Inspection:
@@ -230,6 +253,7 @@ def load(path: str | Path) -> Inspection:
         soundness_draft=soundness, reason=str(doc.get("区分の理由（案）") or ""),
         measures=str(doc.get("措置の方針（案）") or ""), final=doc.get("診断（技術者記入）") or {}, warnings=warnings,
         previous=doc.get("前回点検") if isinstance(doc.get("前回点検"), dict) else {},
+        history=_history(doc.get("履歴")),
     )
     prev = insp.previous.get("健全性の診断の区分")
     if prev not in (None, "") and _try_soundness(prev) is None:

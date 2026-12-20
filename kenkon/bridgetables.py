@@ -3,7 +3,8 @@
 報告書の章の下書きに 〔橋梁点検結果一覧〕 と書くと、Word にするとき点検データ（bridge/*.yaml）から作った
 橋ごとの一覧（橋梁名・路線名・橋長・架設年度・定期点検実施年月日・健全性の診断の区分・前回の区分）に置き換わる。
 〔第三者被害の記録〕 は drafts/第三者被害の記録.csv の記録（部位・状態・応急措置・措置後の状態・次回点検までの
-措置の要否）の表に置き換わる。
+措置の要否）の表に置き換わる。〔橋梁諸元〕 は点検データの諸元、〔点検・調査履歴〕〔補修・補強履歴〕 は点検データの
+「前回点検」と「履歴」（区分・年度・内容・資料。台帳・貸与資料から技術者が写す）の表に置き換わる。
 
 - 健全性の診断の区分は「診断（技術者記入）」の区分と確定者があるものだけを書く。確定していない橋は
   [要確認] にする（区分（案）は報告書に書かない。区分は技術者が決める）。
@@ -16,7 +17,11 @@ from pathlib import Path
 
 RESULTS = "〔橋梁点検結果一覧〕"
 THIRDPARTY = "〔第三者被害の記録〕"
-TOKENS = (RESULTS, THIRDPARTY)
+SPECS = "〔橋梁諸元〕"
+INSPECTIONS = "〔点検・調査履歴〕"
+REPAIRS = "〔補修・補強履歴〕"
+TOKENS = (RESULTS, THIRDPARTY, SPECS, INSPECTIONS, REPAIRS)
+SPEC_FIELDS = ("橋梁名", "路線名", "所在地", "架設年度", "橋長", "幅員", "橋梁形式", "路下条件", "緊急輸送道路", "占用物件")
 
 
 def _cell(v) -> str:
@@ -70,6 +75,72 @@ def results_markdown(project: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _bridges(project: Path):
+    from . import bridge
+    out, broken = [], []
+    for f in bridge.data_files(project):
+        try:
+            insp = bridge.load(f)
+        except Exception:
+            broken.append(f.name)
+            continue
+        name = str(insp.bridge.get("橋梁名") or "").strip()
+        if name and name != bridge.PLACEHOLDER:
+            out.append(insp)
+    return out, broken
+
+
+_NO_DATA = "[要確認：点検データ（bridge/*.yaml）がない。「点検調書と国交省の点検記録様式1〜3を作る」で作ってから Word にする]"
+
+
+def specs_markdown(project: Path) -> str:
+    from .bridge import wareki_fiscal_year
+    items, broken = _bridges(project)
+    if not items:
+        return _NO_DATA
+    lines = ["| " + " | ".join(SPEC_FIELDS) + " |", "|" + "---|" * len(SPEC_FIELDS)]
+    for insp in items:
+        b = insp.bridge
+        vals = [wareki_fiscal_year(b.get(k, "")) if k == "架設年度" else b.get(k, "") for k in SPEC_FIELDS]
+        lines.append("| " + " | ".join(_cell(v) or "[要確認]" for v in vals) + " |")
+    lines += ["", "（点検データ（bridge/*.yaml）の諸元。様式1と同じ値）"]
+    if broken:
+        lines += ["", f"[要確認：読めない点検データがある（{'、'.join(broken)}）]"]
+    return "\n".join(lines) + "\n"
+
+
+def history_markdown(project: Path, kinds: tuple[str, ...]) -> str:
+    from .bridge import _try_soundness, _wareki_text
+    items, broken = _bridges(project)
+    if not items:
+        return _NO_DATA
+    what = "・".join(kinds)
+    lines = ["| 橋梁名 | 区分 | 年度 | 内容 | 資料 |", "|---|---|---|---|---|"]
+    for insp in items:
+        name = insp.bridge.get("橋梁名")
+        rows = [r for r in insp.history if any(k in r["区分"] for k in kinds)]
+        prev = insp.previous or {}
+        if "点検" in kinds and (prev.get("実施年月日") or prev.get("健全性の診断の区分")):
+            day = str(prev.get("実施年月日") or "")
+            sound = _try_soundness(prev.get("健全性の診断の区分"))
+            if not any(r["区分"].startswith("点検") and day[:4] and r["年度"].startswith(day[:4]) for r in rows):
+                rows.insert(0, {"区分": "点検", "年度": _wareki_text(day) if day else "[要確認]",
+                                "内容": "定期点検" + (f"（健全性の診断の区分 {sound}）" if sound else ""), "資料": "前回の点検調書"})
+        if not rows:
+            lines.append(f"| {_cell(name)} | [要確認：{what}の履歴（台帳・貸与資料で確かめ、点検データの「履歴」に書く。なければ「なし」）] |  |  |  |")
+            continue
+        for r in rows:
+            year = r["年度"]
+            if year and year.isdigit() and len(year) == 4:
+                from .bridge import wareki_fiscal_year
+                year = wareki_fiscal_year(year)
+            lines.append("| " + " | ".join(_cell(v) for v in (name, r["区分"], year, r["内容"], r["資料"])) + " |")
+    lines += ["", f"（点検データの「前回点検」と「履歴」。{what}の履歴は台帳・貸与資料から技術者が写す）"]
+    if broken:
+        lines += ["", f"[要確認：読めない点検データがある（{'、'.join(broken)}）]"]
+    return "\n".join(lines) + "\n"
+
+
 def thirdparty_markdown(project: Path) -> str:
     from . import thirdparty
     from .bridge import _wareki_text
@@ -92,9 +163,15 @@ def thirdparty_markdown(project: Path) -> str:
 
 
 def expand(text: str, project: Path) -> str:
-    """下書きの 〔橋梁点検結果一覧〕〔第三者被害の記録〕 を表に置き換える。"""
+    """下書きの 〔橋梁点検結果一覧〕〔第三者被害の記録〕〔橋梁諸元〕〔点検・調査履歴〕〔補修・補強履歴〕 を表に置き換える。"""
     if RESULTS in text:
         text = text.replace(RESULTS, results_markdown(Path(project)).rstrip("\n"))
     if THIRDPARTY in text:
         text = text.replace(THIRDPARTY, thirdparty_markdown(Path(project)).rstrip("\n"))
+    if SPECS in text:
+        text = text.replace(SPECS, specs_markdown(Path(project)).rstrip("\n"))
+    if INSPECTIONS in text:
+        text = text.replace(INSPECTIONS, history_markdown(Path(project), ("点検", "調査")).rstrip("\n"))
+    if REPAIRS in text:
+        text = text.replace(REPAIRS, history_markdown(Path(project), ("補修", "補強")).rstrip("\n"))
     return text
