@@ -84,9 +84,9 @@ def expand(text: str, project: Path) -> str:
 
 def expand_all(text: str, project: Path) -> str:
     """Word にするときの差し込み（〔業務工程表〕〔照査計画〕、橋梁点検の表、〔設計条件〕〔調査条件〕）。"""
-    from . import bridgetables, conditions, schedule
+    from . import basis, bridgetables, conditions, schedule
     text = expand(schedule.expand(text, Path(project)), Path(project))
-    return conditions.expand(bridgetables.expand(text, Path(project)), Path(project))
+    return basis.expand(conditions.expand(bridgetables.expand(text, Path(project)), Path(project)), Path(project))
 
 
 PENDING = re.compile(r"\[要確認[^\]]*\]")
@@ -125,6 +125,7 @@ TABLE_SOURCES = {
     "〔第三者被害の記録〕": ("drafts/第三者被害の記録.csv",),
     "〔設計条件": ("drafts/設計条件.csv",),
     "〔調査条件": ("drafts/調査条件.csv",),
+    "〔使用する技術基準〕": ("drafts/使用する技術基準.csv", "ledger.json"),
 }
 
 

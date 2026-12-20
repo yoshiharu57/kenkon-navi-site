@@ -219,6 +219,8 @@ def run(project_dir: str | Path, draft: bool = True) -> Result:
         write_list(path, items)
     plan = plancheck.find_plan(project)
     plan_text = plan.read_text(encoding="utf-8", errors="replace") if plan else None
+    if plan_text and TOKEN in plan_text:   # 〔使用する技術基準〕 は Word にするとき一覧の表になる
+        plan_text = plan_text.replace(TOKEN, "\n".join(x.name for x in items))
     notes = check(items, names, plan_text)
     out = write_excel(items, notes, led, project / "output" / OUT_NAME, draft, plan_text)
     return Result(out, items, len(added), notes, plan)
@@ -233,3 +235,35 @@ def open_count(project: Path) -> int | None:
         return sum(1 for x in read_list(path) if x.state != APPROVED)
     except (OSError, UnicodeDecodeError, csv.Error, ValueError):
         return None
+
+
+# ---- 業務計画書・報告書の 〔使用する技術基準〕 ----
+
+TOKEN = "〔使用する技術基準〕"
+
+
+def markdown(project: Path, led=None) -> str:
+    """使用する技術基準の表（基準名・版・発行者・使う作業）。一覧がなければ業務台帳の適用基準から。承諾は一覧で管理する。"""
+    from . import ledger
+    project = Path(project)
+    path = project / "drafts" / LIST_NAME
+    items = read_list(path) if path.is_file() else []
+    src = f"drafts/{LIST_NAME}"
+    if not items:
+        led = led if led is not None else ledger.load(project)
+        items = [Standard(n) for n in ledger_names(led)]
+        src = "業務台帳の適用基準"
+    if not items:
+        return "[要確認：使用する技術基準（業務台帳の適用基準・特記仕様書）]"
+    lines = ["| No. | 基準名・版 | 発行者 | 使う作業 |", "|---|---|---|---|"]
+    for n, x in enumerate(items, 1):
+        cells = (n, x.name, x.issuer, x.use)
+        lines.append("| " + " | ".join(str(c).replace("|", "／").replace("\n", " ") for c in cells) + " |")
+    lines += ["", f"（{src}から。使用にあたっては事前に監督職員の承諾を得る（{BASIS}）。承諾は「使用する技術基準の一覧を作る」で記録する）"]
+    return "\n".join(lines) + "\n"
+
+
+def expand(text: str, project: Path, led=None) -> str:
+    if TOKEN not in text:
+        return text
+    return text.replace(TOKEN, markdown(Path(project), led).rstrip("\n"))

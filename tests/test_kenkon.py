@@ -4581,3 +4581,21 @@ def test_progress_counts_table_placeholders(sample):
     later = (p / "output" / f"{report.default_title(led)}.docx").stat().st_mtime + 10
     os.utime(p / "drafts" / conditions.LIST_NAME, (later, later))
     assert step().status == progress.CHECK and "作り直して" in step().detail
+
+
+def test_basis_table(sample):
+    from kenkon import basis, outline, review_plan
+    p = sample("design")
+    led = ledger.load(p)
+    assert outline.prefill("使用する主な図書及び基準", p, led)[0] == basis.TOKEN
+    names = basis.ledger_names(led)
+    text = review_plan.expand_all(basis.TOKEN, p)
+    assert f"| 1 | {names[0]} |  |  |" in text and "業務台帳の適用基準から" in text
+    basis.write_list(p / "drafts" / basis.LIST_NAME, [basis.Standard("架空の設計要領（令和5年3月）", "架空県", "設計計算", approved="2026-06-20")])
+    text = review_plan.expand_all(basis.TOKEN, p)
+    assert "| 1 | 架空の設計要領（令和5年3月） | 架空県 | 設計計算 |" in text and "drafts/使用する技術基準.csvから" in text
+    # 業務計画書の下書きが 〔使用する技術基準〕 なら、一覧の名前は計画書にあるものとして見る
+    (p / "drafts").mkdir(exist_ok=True)
+    (p / "drafts" / "業務計画書.md").write_text(f"# 業務計画書\n\n## 使用する主な図書及び基準\n\n{basis.TOKEN}\n", encoding="utf-8")
+    res = basis.run(p)
+    assert not any(n.startswith("業務計画書の下書きに名前が見当たらない") for n in res.notes)
