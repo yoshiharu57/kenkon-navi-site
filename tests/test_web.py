@@ -624,3 +624,18 @@ def test_hikari_fill_auto_attach_hint_pages(web):
     prompt = html.unescape(re.search(r'<textarea id="prompt"[^>]*>(.*?)</textarea>', r.text, re.S).group(1))
     assert "## 資料：手がかりのページ（特記仕様書 p.2）" in prompt and "崩壊の状況と土砂生産に関する諸元を調査する。" in prompt
     assert "第１条 適用" not in prompt          # 手がかりのページだけ
+
+
+def test_tables_button(web):
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-009", "name": "表", "kind": "設計"})
+    folder = "R8-009_表"
+    assert "表の差し込みを確かめる" in taro.get(f"/p/{folder}").text
+    p = store.projects_dir() / folder
+    (p / "drafts").mkdir(exist_ok=True)
+    (p / "drafts" / "業務計画書.md").write_text("# 業務計画書\n\n〔業務工程表〕\n", encoding="utf-8")
+    r = taro.post(f"/p/{folder}/run/tables", data={"csrf": csrf}, follow_redirects=False)
+    assert r.status_code == 303 and "error" not in r.headers["location"]
+    assert "〔業務工程表〕" in (p / "output" / "表の差し込みの確認.md").read_text(encoding="utf-8")

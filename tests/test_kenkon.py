@@ -4663,3 +4663,22 @@ def test_meetings_table(sample):
     (p / "drafts" / "業務計画書.md").write_text(f"# 業務計画書\n\n## 打合せ計画\n\n{schedule.MEETINGS_TOKEN}\n", encoding="utf-8")
     rows = {r.name: r for r in plancheck.run(p).rows}
     assert rows["打合せの回数（業務台帳と同じか）"].state == plancheck.FOUND
+
+
+def test_tables_preview(sample):
+    from kenkon import tables
+    p = sample("design")
+    (p / "drafts").mkdir(exist_ok=True)
+    (p / "drafts" / "報告書_第1章_概要.md").write_text("# 第1章 概要\n\n〔業務項目〕\n\n〔設計条件：樋管〕\n", encoding="utf-8")
+    (p / "drafts" / "業務計画書.md").write_text("# 業務計画書\n\n〔業務項目〕\n\n〔打合せ計画〕\n", encoding="utf-8")
+    res = tables.run(p)
+    by = {u.token: u for u in res.uses}
+    assert list(by) == ["〔業務項目〕", "〔打合せ計画〕", "〔設計条件：樋管〕"]
+    assert set(by["〔業務項目〕"].files) == {"drafts/業務計画書.md", "drafts/報告書_第1章_概要.md"} and by["〔業務項目〕"].pending == 0
+    assert by["〔設計条件：樋管〕"].pending == 1 and "設計条件の一覧" in by["〔設計条件：樋管〕"].source
+    avail = [t for t, _, _ in res.available]
+    assert "〔使用する技術基準〕" in avail and "〔設計条件〕" not in avail and "〔橋梁点検結果一覧〕" not in avail   # 設計業務には橋の印を出さない
+    text = res.path.read_text(encoding="utf-8")
+    assert text.startswith("# 表の差し込みの確認") and "| 1 | 道路詳細設計 | 0.8 | km | 2車線 |" in text
+    from kenkon import delivery
+    assert "表の差し込みの確認" not in delivery.template(p, ledger.load(p).data)   # 成果品の候補にしない

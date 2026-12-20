@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import outline, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import outline, tables, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 
 
@@ -329,6 +329,15 @@ def cmd_wordstyle(a):
     for w in res.notes:
         print(f"  書式: {w}")
     print(f"  {'報告書をまとめる（report）' if a.doc == '報告書' else '名前に「計画書」を含む下書きを Word にする（docx）'}ときにこの書式を使います")
+
+
+def cmd_tables(a):
+    res = tables.run(_project(a.project))
+    for u in res.uses:
+        print(f"  {u.token}（{'、'.join(u.files)}）：[要確認] {u.pending}件　もと：{u.source}")
+    if not res.uses:
+        print("  下書きに表の差し込みの印はありません")
+    print(f"表の差し込みの確認を出力しました: {res.path}（印 {len(res.uses)}種類、表から出る [要確認] {res.pending}件）")
 
 
 def cmd_basis(a):
@@ -831,6 +840,10 @@ def main(argv=None):
     s.add_argument("--month", help="報告月（YYYY-MM）。省略時は今月（履行期間の外なら最初か最後の月）")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_monthly)
+
+    s = sub.add_parser("tables", help="下書きの表の差し込み（〔設計条件〕〔業務工程表〕など）が Word でどんな表になるかを確かめる")
+    s.add_argument("project")
+    s.set_defaults(func=cmd_tables)
 
     s = sub.add_parser("basis", help="使用する技術基準の一覧と監督職員の承諾の記録（共通仕様書 第1201条）を作る")
     s.add_argument("project")

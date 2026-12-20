@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, outline, agenda, articles, kinds, deliverables, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, outline, tables, agenda, articles, kinds, deliverables, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -804,6 +804,12 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         return (f"{res.path.name} を作成しました（{res.base['区分']}（{res.base['日付']}）から変わった項目 {len(res.diffs)}、"
                 f"確認事項 {len(res.notes)}件）。変更業務計画書を提出したとき・不要と判断したときは "
                 f"drafts/{planchange.LIST_NAME} に書いてから、もう一度押してください")
+    if action == "tables":
+        res = tables.run(p)
+        if not res.uses:
+            return f"{res.path.name} を作成しました。下書きに表の差し込みの印はありません（使える印の一覧を書きました）"
+        return (f"{res.path.name} を作成しました（印 {len(res.uses)}種類、表から出る [要確認] {res.pending}件）。"
+                "表の値を直すときは、もとの記録（業務台帳・工程データ・設計条件の一覧など）を直してください")
     if action == "basis":
         res = basis.run(p, draft=not final)
         added = f"一覧（drafts/{basis.LIST_NAME}）に業務台帳の適用基準 {res.added}件を追加しました。" if res.added else ""
