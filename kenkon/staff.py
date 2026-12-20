@@ -394,3 +394,57 @@ def ensure_roster(root: Path) -> bool:
         return False
     write_roster(path, [])
     return True
+
+
+# ---- 業務計画書の 〔業務組織計画〕 ----
+
+TOKEN = "〔業務組織計画〕"
+
+
+def quals_of(project: Path, today: date | None = None) -> dict[str, list[Qual]]:
+    """技術者名簿（業務フォルダの置き場所の 技術者名簿.csv）の氏名ごとの、有効期限内の資格。"""
+    path = roster_path(Path(project).parent)
+    if not path.is_file():
+        return {}
+    today = today or date.today()
+    out: dict[str, list[Qual]] = {}
+    for q in read_roster(path):
+        if q.expiry and q.expiry < today:
+            continue
+        out.setdefault(_key(q.name), []).append(q)
+    return out
+
+
+def _qual_text(q: Qual) -> str:
+    return q.qual + (f"（{q.field}）" if q.field and q.field not in q.qual else "")
+
+
+def markdown(project: Path, led=None, today: date | None = None) -> str:
+    """業務組織計画の表（役割・氏名・資格）。氏名は業務台帳の体制、資格は技術者名簿（有効期限内）から写す。"""
+    from . import ledger
+    project = Path(project)
+    led = led if led is not None else ledger.load(project)
+    quals = quals_of(project, today)
+    rows = team(led)
+    have = {r for r, _ in rows}
+    lines = ["| 役割 | 氏名 | 資格 |", "|---|---|---|"]
+    for role in ROLES:
+        if role not in have:
+            lines.append(f"| {role} | [要確認：{role}（業務台帳の体制）] |  |")
+    for role, name in rows:
+        qs = quals.get(_key(name), [])
+        if role in ("主任技術者", "照査技術者"):   # 第1107条に挙げる資格を先に
+            qs = sorted(qs, key=lambda q: q.kind is None)
+        text = "、".join(dict.fromkeys(_qual_text(q) for q in qs)) or "[要確認：資格（技術者名簿にない）]"
+        lines.append(f"| {role} | {name} | {text} |")
+    order = {r: i for i, r in enumerate(ROLES)}
+    head, body = lines[:2], lines[2:]
+    body.sort(key=lambda l: order.get(l.split(" | ")[0].lstrip("| ").strip(), 9))
+    return "\n".join(head + body + ["", f"（氏名は業務台帳の体制、資格は技術者名簿（{ROSTER_NAME}。有効期限内のもの）から写した。"
+                                           "資格が業務内容に応じたものかは技術者が判断する（共通仕様書 第1107条〜第1109条））"]) + "\n"
+
+
+def expand(text: str, project: Path, led=None) -> str:
+    if TOKEN not in text:
+        return text
+    return text.replace(TOKEN, markdown(Path(project), led).rstrip("\n"))

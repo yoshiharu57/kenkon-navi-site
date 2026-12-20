@@ -4334,12 +4334,27 @@ def test_outline_prefill_schedule_team_place(sample):
     assert outline.prefill("業務工程", p, led)[0] == "〔業務工程表〕"
     sc = outline.prefill("照査計画", p, led)
     assert "照査技術者（〔照査技術者〕）" in sc[0] and "〔照査計画〕" in sc
-    team = "\n".join(outline.prefill("担当技術者", p, led))
-    assert "| 主任技術者 | 〔主任技術者〕 |" in team and "| 担当技術者 | 〔担当技術者1〕 |" in team
+    assert outline.prefill("担当技術者", p, led)[0] == "〔業務組織計画〕"
     place = "\n".join(outline.prefill("業務場所", p, led))
     assert "| 住所 | 栃木県宇都宮市御幸ヶ原町81-14 |" in place
+    # 〔業務組織計画〕：氏名は業務台帳の体制、資格は技術者名簿（有効期限内）
+    from kenkon import plancheck, review_plan, staff
+    staff.write_roster(p.parent / staff.ROSTER_NAME, [
+        staff.Qual("建設 太郎", "技術士", "建設部門", "", ""),
+        staff.Qual("建設太郎", "RCCM", "道路", "", "2020-03-31"),          # 期限切れは出さない
+        staff.Qual("照査 花子", "ＲＣＣＭ", "道路", "", "2099-03-31")])
+    table = staff.markdown(p, led)
+    assert "| 主任技術者 | 建設 太郎 | 技術士（建設部門） |" in table and "RCCM" not in table
+    assert "| 照査技術者 | 照査 花子 | ＲＣＣＭ（道路） |" in table
+    assert "| 担当技術者 | 担当 一郎 | [要確認：資格（技術者名簿にない）] |" in table
     led.data["体制"] = {}
-    assert "[要確認：主任技術者]" in "\n".join(outline.prefill("業務組織計画", p, led))
+    assert "| 主任技術者 | [要確認：主任技術者（業務台帳の体制）] |" in staff.markdown(p, led)
+    # 業務計画書の記載事項の確認では、〔業務組織計画〕 を台帳の氏名の表として見る
+    (p / "drafts").mkdir(exist_ok=True)
+    (p / "drafts" / "業務計画書.md").write_text("# 業務計画書\n\n## 業務組織計画\n\n〔業務組織計画〕\n", encoding="utf-8")
+    rows = {r.name: r for r in plancheck.run(p).rows}
+    assert rows["業務組織計画の氏名（業務台帳の体制と同じか）"].state == plancheck.FOUND
+    assert "〔業務組織計画〕" not in review_plan.expand_all("〔業務組織計画〕", p)
 
 
 def test_outline_prefill_safety_contact_other(sample):

@@ -286,7 +286,8 @@ def run(project_dir: str | Path) -> Result:
     if plan is None:
         raise PlanCheckError("業務計画書の下書き（drafts/ のファイル名に「計画書」を含む .md）がありません。"
                              "先に plan-writer（光AIの「業務計画書」）で下書きを作ってください")
-    text = fill_tokens(plan.read_text(encoding="utf-8-sig"), led)
+    from . import staff
+    text = staff.expand(fill_tokens(plan.read_text(encoding="utf-8-sig"), led), project, led)   # 〔業務組織計画〕 は業務台帳の体制の表になる
     rows = check(text, led, project)
     pending = _PENDING.findall(text)
     notes = [f"[要確認] が {len(pending)}件 残っています（例：{pending[0][:40]}）"] if pending else []

@@ -456,19 +456,9 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
         who = "〔照査技術者〕" if str(team.get("照査技術者") or "").strip() else "[要確認：照査技術者]"
         return [f"照査は照査技術者（{who}）が、照査チェックリストにより段階ごとに行う。", "", "〔照査計画〕", "",
                 "（Word にするとき、照査チェックリストと工程データから作った照査計画の表（段階・時期・主な照査項目）に置き換わる）", ""]
-    if t in ("業務組織計画", "担当技術者", "実施体制", "業務組織", "技術者"):
-        team = get("体制") or {}
-        rows = []
-        for role in ("主任技術者", "照査技術者"):
-            v = str(team.get(role) or "").strip()
-            rows.append((role, f"〔{role}〕" if v and not v.startswith("[") else f"[要確認：{role}]"))
-        for i, v in enumerate(team.get("担当技術者") or [], 1):
-            if str(v).strip():
-                rows.append(("担当技術者", f"〔担当技術者{i}〕"))
-        if not any("担当技術者" == r for r, _ in rows):
-            rows.append(("担当技術者", "[要確認：担当技術者]"))
-        return (["| 役割 | 氏名 | 資格 |", "|---|---|---|"] + [f"| {r} | {n} | [要確認：資格（技術者名簿）] |" for r, n in rows]
-                + ["", "（業務台帳の体制から写した。資格は技術者名簿で確かめる）", ""])
+    if t in ("業務組織計画", "担当技術者", "実施体制", "業務組織", "技術者", "業務組織計画・担当技術者"):
+        return ["〔業務組織計画〕", "",
+                "（Word にするとき、業務台帳の体制（氏名）と技術者名簿（資格）から作った表に置き換わる）", ""]
     spec = "栃木県業務委託共通仕様書（令和2年度版、令和3年4月一部改訂）"
     if t in ("安全管理", "安全等の確保", "安全対策", "安全管理計画"):
         return [f"屋外で行う作業は、{spec} 第1132条により、次のとおり安全を確保する。", "",

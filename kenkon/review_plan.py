@@ -84,10 +84,10 @@ def expand(text: str, project: Path) -> str:
 
 def expand_all(text: str, project: Path) -> str:
     """Word にするときの差し込み（〔業務工程表〕〔照査計画〕、橋梁点検の表、〔設計条件〕〔調査条件〕）。"""
-    from . import basis, bridgetables, conditions, delivery, schedule
+    from . import basis, bridgetables, conditions, delivery, schedule, staff
     project = Path(project)
     text = expand(schedule.expand(text, project), project)
-    for mod in (bridgetables, conditions, basis, delivery):
+    for mod in (bridgetables, conditions, basis, delivery, staff):
         text = mod.expand(text, project)
     return text
 
@@ -130,6 +130,7 @@ TABLE_SOURCES = {
     "〔調査条件": ("drafts/調査条件.csv",),
     "〔使用する技術基準〕": ("drafts/使用する技術基準.csv", "ledger.json"),
     "〔成果品〕": ("delivery/成果品.yaml", "ledger.json"),
+    "〔業務組織計画〕": ("ledger.json", "../技術者名簿.csv"),
 }
 
 
@@ -137,7 +138,11 @@ def table_sources(project: Path, texts: list[str]) -> list[Path]:
     """下書きにある表の差し込みの、もとになる記録のファイル（記録が Word より新しければ作り直す目安）。"""
     project = Path(project)
     globs = {g for token, gs in TABLE_SOURCES.items() if any(token in t for t in texts) for g in gs}
-    return sorted({f for g in globs for f in project.glob(g) if f.is_file() and not f.name.startswith(("~$", "."))})
+    found = set()
+    for g in globs:
+        base, pat = (project.parent, g[3:]) if g.startswith("../") else (project, g)   # 業務フォルダの置き場所の技術者名簿
+        found |= {f for f in base.glob(pat) if f.is_file() and not f.name.startswith(("~$", "."))}
+    return sorted(found)
 
 
 def table_pending(project: Path, text: str, led=None) -> int:
