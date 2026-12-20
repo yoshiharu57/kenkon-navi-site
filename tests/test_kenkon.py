@@ -4387,3 +4387,28 @@ def test_progress_report_and_plan_pending(sample):
     rep = next(v for k, v in st.items() if k.endswith("（Word）") and "計画書" not in k)
     assert "2章のうち 1章は書き終わり、[要確認] が 2件 残っています（多い章：第2章 2件）" in rep.detail
     assert "[要確認] 1件" in st["業務計画書（Word）"].detail
+
+
+def test_reference_merge_split_pdfs(tmp_path, monkeypatch):
+    """容量のため分けて入れた「報告書_1.pdf」「報告書_2.pdf」は、順につないで「報告書.pdf」にして読む（元は _分割/ へ）。
+    1 から順にそろっていなければつながない。"""
+    from pypdf import PdfReader, PdfWriter
+    from kenkon import pdftext, references
+    d = references.ensure_root(tmp_path) / "設計" / "参考Z"
+    d.mkdir(parents=True)
+
+    def pdf(name, n):
+        w = PdfWriter()
+        for _ in range(n):
+            w.add_blank_page(width=100, height=100)
+        with (d / name).open("wb") as fp:
+            w.write(fp)
+    pdf("報告書_1.pdf", 2)
+    pdf("報告書_3.pdf", 1)
+    assert references.merge_parts(d) == []            # 2 がないのでつながない
+    pdf("報告書_2.pdf", 3)
+    notes = references.merge_parts(d)
+    assert "報告書_1.pdf・報告書_2.pdf・報告書_3.pdf を順につないで 報告書.pdf にしました" in notes[0]
+    assert len(PdfReader(str(d / "報告書.pdf")).pages) == 6
+    assert [p.name for p in pdftext.sources(d, references.TEXT_DIR)] == ["報告書.pdf"]    # _分割/ は読まない
+    assert sorted(p.name for p in (d / pdftext.PARTS_DIR).iterdir()) == ["報告書_1.pdf", "報告書_2.pdf", "報告書_3.pdf"]

@@ -43,7 +43,9 @@ README_NAME = "はじめに.txt"
 README = """参考報告書の置き場所
 
 業務の種類（設計・橋梁点検・環境調査）のフォルダの中に、参考にする業務ごとのフォルダを作り、
-その業務の報告書・業務計画書の PDF・Word（.docx）・Excel（.xlsx）を入れてください（1つの種類に 1〜2 業務が目安）。
+その業務の報告書・業務計画書の PDF・Word（.docx）・Excel（.xlsx）を入れてください（業務の種類ごとに、いろいろな設計種別があってよい。
+ひな形を作るときは今回の業務に近いものを選ぶ）。容量が大きい PDF は「報告書_1.pdf」「報告書_2.pdf」…と分けて入れると、
+読み込むときに順につないで「報告書.pdf」にします（元のファイルは _分割/ に移します）。
 古い形式（.doc・.xls）は、Word・Excel で開いて .docx・.xlsx か PDF で保存し直してください。
 
   例：設計/令和5年度 道路詳細設計（参考A）/報告書.pdf
@@ -435,11 +437,48 @@ def _safe(text: str) -> str:
     return re.sub(r'[\\/:*?"<>|\s]+', "_", text).strip("_")[:40]
 
 
+_PART = re.compile(r"^(?P<base>.+?)[_\-－ 　]?(?:その|part|Part|PART)?(?P<n>[0-9０-９]{1,2})$")
+
+
+def merge_parts(d: Path) -> list[str]:
+    """「報告書_1.pdf」「報告書_2.pdf」…（容量のため分けて入れた PDF）を順につないで「報告書.pdf」にし、
+    元のファイルは _分割/ に移す。つないだときの説明の一覧。"""
+    from .pdftext import PARTS_DIR
+    groups: dict[str, list[tuple[int, Path]]] = {}
+    for f in sorted(d.glob("*.pdf")) + sorted(d.glob("*.PDF")):
+        m = _PART.match(f.stem)
+        if m:
+            groups.setdefault(m.group("base").rstrip("_-－ 　"), []).append((_num(m.group("n")), f))
+    notes = []
+    for base, parts in groups.items():
+        parts.sort()
+        nums = [n for n, _ in parts]
+        if len(parts) < 2 or nums != list(range(1, len(parts) + 1)):
+            continue          # 1 から順にそろっていなければつながない（足りない分を待つ）
+        out = d / f"{base}.pdf"
+        if out.exists():
+            notes.append(f"{base}.pdf が既にあるので、分けたファイル（{'・'.join(f.name for _, f in parts)}）はつないでいません")
+            continue
+        from pypdf import PdfWriter
+        w = PdfWriter()
+        for _, f in parts:
+            w.append(str(f))
+        with out.open("wb") as fp:
+            w.write(fp)
+        (d / PARTS_DIR).mkdir(exist_ok=True)
+        for _, f in parts:
+            f.replace(d / PARTS_DIR / f.name)
+        notes.append(f"分けて入れた {'・'.join(f.name for _, f in parts)} を順につないで {out.name} にしました"
+                     f"（元のファイルは {PARTS_DIR}/ に移しました）")
+    return notes
+
+
 def prepare(projects: str | Path, force: bool = False) -> Result:
     from . import pdftext
     r = ensure_root(projects)
     res = Result(r, [])
     for kind, d in ref_dirs(projects):
+        res.notes += [f"{kind}/{d.name}：{n}" for n in merge_parts(d)]
         ref = Ref(kind, d.name, d)
         pdfs = pdftext.sources(d, TEXT_DIR)
         for old in pdftext.old_formats(d, TEXT_DIR):
@@ -497,7 +536,7 @@ def prepare(projects: str | Path, force: bool = False) -> Result:
     for k in KINDS:
         n = sum(1 for x in res.refs if x.kind == k)
         if n > 2:
-            res.notes.append(f"{k}：参考報告書が {n}業務あります（1〜2 業務が目安。似た業務だけにすると下書きがそろいやすい）")
+            res.notes.append(f"{k}：参考報告書が {n}業務あります（ひな形を作るときは、業務名の種別と特記仕様書の業務内容が今回の業務に近いものを選びます）")
     return res
 
 

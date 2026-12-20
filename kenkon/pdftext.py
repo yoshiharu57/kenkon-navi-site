@@ -18,6 +18,7 @@ from pathlib import Path
 from pypdf import PdfReader
 
 SUFFIXES = (".pdf", ".docx", ".xlsx")
+PARTS_DIR = "_分割"   # 分けて入れた PDF をつないだあと、元の分けたファイルを置くフォルダ（読み込まない）
 OLD_SUFFIXES = (".doc", ".xls")
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _CHAPTER_TEXT = re.compile(r"^\s*(?:第\s*[0-9０-９一二三四五六七八九十]+\s*章|[0-9０-９]+\s*[.．\s　])")
@@ -184,13 +185,15 @@ def sources(folder: str | Path, skip: str = "_text") -> list[Path]:
     """フォルダの中の PDF・Word・Excel（取り出した文字のフォルダと、Office の一時ファイル ~$ は除く）。"""
     folder = Path(folder)
     return sorted(p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in SUFFIXES
-                  and skip not in p.relative_to(folder).parts and not p.name.startswith(("~$", ".")))
+                  and skip not in p.relative_to(folder).parts and PARTS_DIR not in p.relative_to(folder).parts
+                  and not p.name.startswith(("~$", ".")))
 
 
 def old_formats(folder: str | Path, skip: str = "_text") -> list[Path]:
     folder = Path(folder)
     return sorted(p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in OLD_SUFFIXES
-                  and skip not in p.relative_to(folder).parts and not p.name.startswith(("~$", ".")))
+                  and skip not in p.relative_to(folder).parts and PARTS_DIR not in p.relative_to(folder).parts
+                  and not p.name.startswith(("~$", ".")))
 
 
 def extract_dir(input_dir: str | Path, out_dir: str | Path) -> list[tuple[Path, list[int]]]:
