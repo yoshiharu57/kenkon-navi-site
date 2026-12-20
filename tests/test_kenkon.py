@@ -4208,3 +4208,21 @@ def test_work_items_circled_numbers(sample):
         "===== 特記仕様書.pdf p.1 =====\n第３条 業務内容\n（１）道路詳細設計（Ｂ）\n  ① 設計計画及び施工計画\n   ② 現地踏査\n"
         "第４条 赤黄チェックの実施\n① 成果品をとりまとめるにあたって、設計図を確認する。\n", encoding="utf-8")
     assert outline.work_items(p)[0] == ["道路詳細設計（Ｂ）", "設計計画及び施工計画", "現地踏査"]
+
+
+def test_work_items_katakana_and_changed_spec(sample):
+    """「ア．設計計画及び施工計画」のようなカタカナの項目。変更の特記仕様書があればそちらを先に読む。"""
+    from kenkon import outline, references
+    p = sample("design")
+    t = p / "input" / "_text"
+    t.mkdir(parents=True, exist_ok=True)
+    spec = "===== {n} p.1 =====\n第３条 業務内容\n（１）道路詳細設計（Ｂ）\n  ア．設計計画及び施工計画\n   イ．現地踏査\n{extra}第４条 赤黄チェックの実施\n"
+    (t / "特記仕様書.txt").write_text(spec.format(n="特記仕様書.pdf", extra=""), encoding="utf-8")
+    (t / "特記仕様書_変更.txt").write_text(spec.format(n="特記仕様書_変更.pdf", extra="   ウ．路線選定\n"), encoding="utf-8")
+    items, name = outline.work_items(p)
+    assert name == "特記仕様書_変更.txt" and items == ["道路詳細設計（Ｂ）", "設計計画及び施工計画", "現地踏査", "路線選定"]
+    # 本文に見出しのない「第３編」（扉が画像）を1つ飛ばして章に分ける
+    text = ("===== a.pdf p.1 =====\n表紙\n===== a.pdf p.2 =====\n第１編　業務概要\n本文\n===== a.pdf p.3 =====\n第２編　現地踏査\n本文\n"
+            "===== a.pdf p.4 =====\n函渠の本文\n===== a.pdf p.5 =====\n第４編　数量計算書\n本文\n")
+    chs, _ = references.chapters(text)
+    assert [(c.no, c.title) for c in chs] == [(1, "業務概要"), (2, "現地踏査"), (4, "数量計算書")]

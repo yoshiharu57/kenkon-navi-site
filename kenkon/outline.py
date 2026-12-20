@@ -250,7 +250,7 @@ def _numbered(chain, found, tables):
 
 # ---- 特記仕様書の業務内容との対比（目安） ----
 _ARTICLE = re.compile(r"^\s*第\s*[0-9０-９]+\s*条")
-_ITEM = re.compile(r"^\s*(?:[0-9０-９]{1,2}[\s　.．]|[（(][0-9０-９]{1,2}[）)]|[①-⑳])[\s　]*(?P<title>[^\s　0-9０-９].*)$")
+_ITEM = re.compile(r"^\s*(?:[0-9０-９]{1,2}[\s　.．]|[（(][0-9０-９]{1,2}[）)]|[①-⑳]|[ア-ン][.．])[\s　]*(?P<title>[^\s　0-9０-９].*)$")
 _SKIP_ITEMS = ("報告書作成", "図面作成", "打合せ協議", "既存資料", "照査・報告書作成")
 # どの業務にもある章（業務内容の項目と言葉が合わなくても対比に出さない）
 _COMMON_CHAPTERS = ("設計計画", "資料調査", "現地", "施工計画", "数量計算", "照査", "打合せ", "チェックリスト", "概算工事費", "用地", "その他", "参考資料", "業務概要", "記録簿")
@@ -270,7 +270,8 @@ def work_items(project: Path) -> tuple[list[str], str]:
     """特記仕様書（input/_text の名前に「特記」を含むもの）の業務内容の項目名と、読んだファイル名。
     「第n条（業務内容）」の中の「１ 設計計画」「（１）計画準備」と、「第n章 業務内容」の中の各条の題名（「第１条（計画準備）」）。"""
     t = Path(project) / "input" / "_text"
-    files = sorted(t.glob("*特記*.txt")) if t.is_dir() else []
+    # 変更の特記仕様書があればそれを先に読む（変更で業務内容が増えることがある）
+    files = sorted(t.glob("*特記*.txt"), key=lambda f: (0 if "変更" in f.name else 1, f.name)) if t.is_dir() else []
     for f in files:
         lines = f.read_text(encoding="utf-8").splitlines()
         items, inside, in_chapter = [], False, False

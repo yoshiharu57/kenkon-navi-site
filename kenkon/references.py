@@ -83,7 +83,7 @@ _GENERIC = re.compile(r"河川$|^(?:左岸|右岸|左右岸)?(?:上流|下流)?(
                       r"|^(?:版|斜|現|既存|既設|架|管内|各種|他|両|床板|床版|溝|考|当|同|新設|旧)橋$|側橋$|実施橋$|管内橋$"
                       r"|^梁|^土木事務所$|都市$|^(?:町村|郡市|幹川|支沢|本沢|渓流沢|木橋|徒橋|桟道橋|吊橋)$"
                       r"|(?:特別|施設|集中|計画|指定|保全|対象|周辺|上流|下流|流域|危険|警戒)地区$|区域|^[ノ]|^号沢$|^草地区$"
-                      r"|(?:側|部|工区|^各|^当該|^前後|^主要)交差点$|^(?:発注|管理|担当|所管|関係)(?:土木)?事務所$|業務委託"
+                      r"|(?:側|部|工区|^各|^当該|^前後|^主要|付近|対象)交差点$|^水管橋$|^市[一-龥々ヶ]{3,}$|^(?:発注|管理|担当|所管|関係)(?:土木)?事務所$|業務委託"
                       r"|^(?:平面|立体|起点|終点|計画|既設|新設|信号)交差点$|(?:桁|箱桁|範囲)橋$|農村$|^沿川$|風致地区$|完了地区$"
                       r"|^(?:年度|横断|縦断|各|全|当|同|本)市$")
 _COVER_PLACE = re.compile(r"^[一-龥々ヶ]{1,4}[市町村][一-龥々ヶノ]{2,6}$")
@@ -97,8 +97,8 @@ def _proper(prefix: str) -> bool:
 
 
 _PERSON = re.compile(r"(?:管理技術者|主任技術者|照査技術者|担当技術者)[ \t　：:]*(?P<name>[一-龥々]{1,4}[ 　]?[一-龥々]{1,4})(?![一-龥々])")
-_NOT_NAME = ("氏名", "資格", "所属", "技術", "部門", "登録", "番号", "経歴", "配置", "業務", "担当", "照査", "管理")
-_PREFIX = re.compile(r"^[一-龥々]*?(?:河川|県道|市道|町道|村道|国道|地方道|県|病院|形式|水系)(?=[一-龥々]{2})")
+_NOT_NAME = ("役割", "氏名", "資格", "所属", "技術", "部門", "登録", "番号", "経歴", "配置", "業務", "担当", "照査", "管理")
+_PREFIX = re.compile(r"^(?:既設|新設|現況|計画)?[一-龥々]*?(?:河川|県道|市道|町道|村道|国道|地方道|県|病院|形式|水系)(?=[一-龥々]{2})|^(?:既設|新設|現況|計画)(?=[一-龥々]{2})")
 
 
 @dataclass
@@ -269,10 +269,13 @@ def _headings(pg: list[tuple[int, list[str]]], pattern: re.Pattern, start: int |
                     found.append((k, page, n, title))
     # 1, 2, 3 … と順に並ぶものを前から拾う
     chain, want = [], (start if start is not None else (found[0][2] if found else 1))
-    for h in found:
+    for j, h in enumerate(found):
         if h[2] == want:
             chain.append(h)
             want += 1
+        elif chain and h[2] == want + 1 and not any(x[2] == want for x in found[j + 1:]):
+            chain.append(h)        # 扉のページが画像で本文に見出しのない「第５編」を1つ飛ばす
+            want += 2
     return chain
 
 
@@ -361,6 +364,7 @@ def candidates(text: str, first_page: str = "", allowed: list[str] | None = None
             break
         cover.append(re.sub(r"\s+", "", ln))
     for i, s in enumerate(cover):
+        s = re.sub(r"(?<=[)）])一般$", "", s)   # 「…（道路調査）一般」（次の行の「一般県道」のかけら）
         s = re.sub(r"(?:業務)?報告書$|業務計画書$", "", s) if s.endswith(("委託報告書", "委託業務報告書", "委託業務計画書")) else s
         if 6 <= len(s) <= 60 and (s.endswith(("業務委託", "業務")) or "業務委託" in s):
             nxt = cover[i + 1] if i + 1 < len(cover) else ""
