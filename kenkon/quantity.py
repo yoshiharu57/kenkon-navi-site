@@ -414,3 +414,46 @@ def run(project_dir: str | Path, draft: bool = True) -> list[Path]:
         out, _ = write_summary(title, files, project / "output" / SUMMARY_NAME, draft)
         outputs.append(out)
     return outputs
+
+
+# ---- 報告書の 〔数量集計表〕 ----
+
+TOKEN = "〔数量集計表〕"
+
+
+def _num(v: Decimal, digits: int) -> str:
+    return f"{round_half_up(v, digits):,.{digits}f}"
+
+
+def summary_markdown(project: Path) -> str:
+    """数量集計表（工種・種別・規格・単位・区間ごとの数量・合計）。数量は数量計算データからプログラムで計算した値。"""
+    project = Path(project)
+    paths = sorted((project / "quantities").glob("*.yaml"))
+    if not paths:
+        return "[要確認：数量計算データ（quantities/*.yaml）がない。「数量計算書を作る」の前に数量計算データを作る]"
+    files = []
+    try:
+        for y in paths:
+            files.append((y.name, load(y)[1]))
+    except QuantityError as e:
+        return f"[要確認：数量計算データを読めない（{e}）]"
+    sections, rows, notes = summarize(files)
+    show = sections if sections != [NO_SECTION] else []
+    lines = ["| No. | 工種 | 種別 | 規格 | 単位 | " + "".join(f"{s} | " for s in show) + "合計 |",
+             "|" + "---|" * (6 + len(show))]
+    prev = None
+    for i, r in enumerate(rows, 1):
+        cells = [str(i), r["工種"] if r["工種"] != prev else "", r["種別"], r["規格"], r["単位"],
+                 *[_num(r["区間"][s], r["桁"]) if s in r["区間"] else "" for s in show], _num(r["合計"], r["桁"])]
+        prev = r["工種"]
+        lines.append("| " + " | ".join(c.replace("|", "／") for c in cells) + " |")
+    lines += ["", f"（数量計算データ（quantities/ の {len(files)}ファイル）の数量（丸め後）をプログラムで合計した。"
+                  "計算式・根拠図面は数量計算書による）"]
+    lines += [f"[要確認：{n}]" for n in notes]
+    return "\n".join(lines) + "\n"
+
+
+def expand(text: str, project: Path, led=None) -> str:
+    if TOKEN not in text:
+        return text
+    return text.replace(TOKEN, summary_markdown(Path(project)).rstrip("\n"))

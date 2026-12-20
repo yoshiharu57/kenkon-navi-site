@@ -494,6 +494,10 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
                                (r"補修・?補強履歴|補修履歴", "〔補修・補強履歴〕", "点検データの「履歴」（補修・補強。台帳・貸与資料から写す）の表")):
         if bridge_job and re.search(words, t):
             return [token, "", f"（Word にするとき、{what}に置き換わる）", ""]
+    if re.search(r"数量(?:総括|集計)表?|工事数量|概算数量|数量表$", t) and not binder_of(t):
+        return ["〔数量集計表〕", "",
+                "（Word にするとき、数量計算データ（quantities/*.yaml）からプログラムで集計した数量集計表に置き換わる。"
+                "数量を本文に書き写さない）", ""]
     env_job = get("業務区分") == "環境調査"
     for words, token, what in ((r"^確認種(?:一覧|リスト|目録)$|^確認種の一覧$|^出現種(?:一覧|リスト)$", "〔確認種一覧〕", "確認記録の確認種の一覧（地点は出さない）"),
                                (r"確認種数|出現種数", "〔確認種数〕", "確認記録から数えた分類群・時期ごとの確認種数"),

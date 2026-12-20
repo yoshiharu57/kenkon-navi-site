@@ -4706,3 +4706,20 @@ def test_env_report_tables(sample):
     # 重要種の一覧の表を公開版に入れても、位置の手がかりは出ない
     (p / "drafts" / "報告書_第3章_公開.md").write_text("# 第3章\n\n" + review_plan.expand_all(envtables.IMPORTANT, p), encoding="utf-8")
     assert not sensitive.run(p).public_hits
+
+
+def test_quantity_summary_table(sample, tmp_path):
+    from kenkon import outline, quantity, review_plan
+    p = sample("design")
+    led = ledger.load(p)
+    assert outline.prefill("工事数量総括表", p, led)[0] == quantity.TOKEN
+    assert outline.prefill("数量計算書", p, led) is None or quantity.TOKEN not in outline.prefill("数量計算書", p, led)[0]
+    text = review_plan.expand_all(quantity.TOKEN, p)
+    # Excel の数量集計表と同じ値（プログラムで集計）
+    sections, rows, _ = quantity.summarize([(y.name, quantity.load(y)[1]) for y in sorted((p / "quantities").glob("*.yaml"))])
+    for r in rows:
+        assert f"| {r['種別']} | {r['規格']} | {r['単位']} |" in text and quantity._num(r["合計"], r["桁"]) + " |" in text
+    assert "| 第1工区 | 第2工区 | 合計 |" in text and "[要確認" not in text
+    empty = tmp_path / "空"
+    (empty / "quantities").mkdir(parents=True)
+    assert "数量計算データ（quantities/*.yaml）がない" in quantity.summary_markdown(empty)
