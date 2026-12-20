@@ -111,3 +111,35 @@ def final_guard(text: str, raw: str) -> None:
         raise ValueError(f"[要確認] が {n}件 残っているため、下書き表示を外せません"
                          + (f"（うち表の差し込み（〔業務工程表〕〔設計条件〕〔橋梁点検結果一覧〕など）から {extra}件。もとの記録を書くと消えます）"
                             if extra > 0 else ""))
+
+
+# 表の差し込みの印 → 表のもとになる記録（プロジェクトからの glob）
+TABLE_SOURCES = {
+    "〔業務工程表〕": ("schedule/*.yaml",),
+    "〔照査計画〕": ("schedule/*.yaml", "review/*.xlsx", "drafts/照査項目_追加.yaml"),
+    "〔橋梁点検結果一覧〕": ("bridge/*.yaml",),
+    "〔橋梁諸元〕": ("bridge/*.yaml",),
+    "〔点検・調査履歴〕": ("bridge/*.yaml",),
+    "〔補修・補強履歴〕": ("bridge/*.yaml",),
+    "〔損傷一覧〕": ("bridge/*.yaml",),
+    "〔第三者被害の記録〕": ("drafts/第三者被害の記録.csv",),
+    "〔設計条件": ("drafts/設計条件.csv",),
+    "〔調査条件": ("drafts/調査条件.csv",),
+}
+
+
+def table_sources(project: Path, texts: list[str]) -> list[Path]:
+    """下書きにある表の差し込みの、もとになる記録のファイル（記録が Word より新しければ作り直す目安）。"""
+    project = Path(project)
+    globs = {g for token, gs in TABLE_SOURCES.items() if any(token in t for t in texts) for g in gs}
+    return sorted({f for g in globs for f in project.glob(g) if f.is_file() and not f.name.startswith(("~$", "."))})
+
+
+def table_pending(project: Path, text: str, led=None) -> int:
+    """Word にするとき表の差し込み・台帳の値から出る [要確認] の件数（下書きの文にあるものは除く）。"""
+    if "〔" not in text:
+        return 0
+    try:
+        return max(0, pending(render(text, Path(project), led)) - pending(text))
+    except Exception:  # 記録の誤りは各コマンドで知らせる
+        return 0

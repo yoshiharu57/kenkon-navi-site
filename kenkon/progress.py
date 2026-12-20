@@ -83,14 +83,29 @@ BUTTONS = {
 }
 
 
-def _pending(paths: list[Path]) -> int:
+def _pending(paths: list[Path], project: Path | None = None, led=None) -> int:
+    """[要確認] の件数。project があれば、Word にするとき表の差し込みから出るものも数える。"""
+    from . import review_plan
     n = 0
     for f in paths:
         try:
-            n += len(re.findall(r"\[要確認[^\]]*\]", f.read_text(encoding="utf-8")))
+            text = f.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        n += len(re.findall(r"\[要確認[^\]]*\]", text))
+        if project is not None:
+            n += review_plan.table_pending(project, text, led)
+    return n
+
+
+def _texts(paths: list[Path]) -> list[str]:
+    out = []
+    for f in paths:
+        try:
+            out.append(f.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError):
             pass
-    return n
+    return out
 
 
 def _has_references(p: Path, led) -> bool:
@@ -212,13 +227,14 @@ def steps(project: Path, led) -> list[Step]:
     plan_doc = _files(out, "*計画書*.docx")
     refs = _has_references(p, led)
     if plan_doc:
-        st = _made(plan_doc, plan_md, "業務計画書（Word）", "docx")
-        pend = _pending(plan_md)
+        from . import review_plan
+        st = _made(plan_doc, plan_md + review_plan.table_sources(p, _texts(plan_md)), "業務計画書（Word）", "docx")
+        pend = _pending(plan_md, p, led)
         if st.status == DONE and pend:
             st.status, st.detail = CHECK, f"下書きに [要確認] が {pend}件 残っています"
         s.append(st)
     elif plan_md:
-        pend = _pending(plan_md)
+        pend = _pending(plan_md, p, led)
         s.append(Step("業務計画書（Word）", CHECK, f"下書きはあるが Word にしていません（[要確認] {pend}件）" if pend
                       else "下書きはあるが Word にしていません", "docx"))
     else:
@@ -329,13 +345,18 @@ def steps(project: Path, led) -> list[Step]:
     chs = report.chapters(p)
     name = report.default_title(led)
     if chs:
-        st = _made(_files(out, f"{name}.docx"), [c.path for c in chs], f"{name}（Word）", "report")
-        pend = sum(c.pending for c in chs)
+        from . import review_plan
+        texts = _texts([c.path for c in chs])
+        st = _made(_files(out, f"{name}.docx"), [c.path for c in chs] + review_plan.table_sources(p, texts), f"{name}（Word）", "report")
+        tables = [review_plan.table_pending(p, t, led) for t in texts]
+        each = [c.pending + k for c, k in zip(chs, tables)]
+        pend = sum(each)
         if pend:
-            most = sorted((c for c in chs if c.pending), key=lambda c: -c.pending)[:3]
-            left = "、".join(f"第{c.no}章 {c.pending}件" for c in most)
-            done_ch = sum(1 for c in chs if not c.pending)
-            msg = f"章の下書き {len(chs)}章のうち {done_ch}章は書き終わり、[要確認] が {pend}件 残っています（多い章：{left}）"
+            most = sorted((x for x in zip(chs, each) if x[1]), key=lambda x: -x[1])[:3]
+            left = "、".join(f"第{c.no}章 {k}件" for c, k in most)
+            done_ch = sum(1 for k in each if not k)
+            msg = (f"章の下書き {len(chs)}章のうち {done_ch}章は書き終わり、[要確認] が {pend}件 残っています（多い章：{left}"
+                   + (f"。うち表の差し込みから {sum(tables)}件：もとの記録を書くと消える" if sum(tables) else "") + "）")
             if st.status == DONE:
                 st.status, st.detail = CHECK, msg
             elif st.status == TODO:

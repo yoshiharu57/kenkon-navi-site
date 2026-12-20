@@ -4561,3 +4561,23 @@ def test_final_guard_counts_table_placeholders(sample):
     with pytest.raises(SystemExit, match="下書き表示を外せません"):
         cli.main(["docx", str(p), "drafts/メモ.md", "--final"])
     assert not (p / "output" / "メモ.docx").exists()
+
+
+def test_progress_counts_table_placeholders(sample):
+    import os
+    from kenkon import conditions, report
+    p = sample("design")
+    (p / "drafts").mkdir(exist_ok=True)
+    (p / "drafts" / "報告書_第1章_設計条件.md").write_text("# 第1章 設計条件\n\n〔設計条件〕\n", encoding="utf-8")
+    led = ledger.load(p)
+    step = lambda: next(x for x in progress.steps(p, ledger.load(p)) if x.action == "report")  # noqa: E731
+    st = step()
+    assert "[要確認] が 1件" in st.detail and "うち表の差し込みから 1件" in st.detail
+    conditions.write_list(p / "drafts" / conditions.LIST_NAME, [
+        conditions.Condition(conditions.CONDITION, "設計速度", "40km/h", "道路構造令 第20条", conditions.SHOWN, "", "2026-06-20")])
+    report.run(p)
+    assert step().status == progress.DONE
+    # Word を作ったあとで表のもとの記録（設計条件の一覧）が新しくなれば作り直す
+    later = (p / "output" / f"{report.default_title(led)}.docx").stat().st_mtime + 10
+    os.utime(p / "drafts" / conditions.LIST_NAME, (later, later))
+    assert step().status == progress.CHECK and "作り直して" in step().detail

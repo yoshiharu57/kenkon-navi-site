@@ -105,13 +105,11 @@ def check(project: Path, chs: list[Chapter]) -> list[str]:
             notes.append(f"{c.path.name}: 最初の行が「# 」の見出し（章の題名）ではありません。目次に章が出ません")
         if c.pending:
             notes.append(f"{c.path.name}: [要確認] が {c.pending}件 残っています")
-        text = c.path.read_text(encoding="utf-8")
-        if "〔" in text:
-            from . import review_plan
-            extra = review_plan.pending(review_plan.render(text, Path(project))) - review_plan.pending(text)
-            if extra > 0:
-                notes.append(f"{c.path.name}: Word にするとき、表の差し込み（〔設計条件〕〔橋梁点検結果一覧〕など）から [要確認] が {extra}件 出ます"
-                             "（承諾日・診断の区分などもとの記録を書くと消えます）")
+        from . import review_plan
+        extra = review_plan.table_pending(Path(project), c.path.read_text(encoding="utf-8"))
+        if extra:
+            notes.append(f"{c.path.name}: Word にするとき、表の差し込み（〔設計条件〕〔橋梁点検結果一覧〕など）から [要確認] が {extra}件 出ます"
+                         "（承諾日・診断の区分などもとの記録を書くと消えます）")
     return notes
 
 
