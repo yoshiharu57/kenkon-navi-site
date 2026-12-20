@@ -440,6 +440,33 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
             if not vals:
                 return None
             return [f"- {v}" for v in vals] + ["", f"（{src}から写した）", ""]
+    if t in ("業務工程", "業務工程表", "工程計画"):
+        return ["〔業務工程表〕", "", "（Word にするとき、工程データ（schedule/工程表.yaml。「業務工程表を作る」で作る）から作った工程表に置き換わる）", ""]
+    if t in ("照査計画", "照査の計画"):
+        team = get("体制") or {}
+        who = "〔照査技術者〕" if str(team.get("照査技術者") or "").strip() else "[要確認：照査技術者]"
+        return [f"照査は照査技術者（{who}）が、照査チェックリストにより段階ごとに行う。", "", "〔照査計画〕", "",
+                "（Word にするとき、照査チェックリストと工程データから作った照査計画の表（段階・時期・主な照査項目）に置き換わる）", ""]
+    if t in ("業務組織計画", "担当技術者", "実施体制", "業務組織", "技術者"):
+        team = get("体制") or {}
+        rows = []
+        for role in ("主任技術者", "照査技術者"):
+            v = str(team.get(role) or "").strip()
+            rows.append((role, f"〔{role}〕" if v and not v.startswith("[") else f"[要確認：{role}]"))
+        for i, v in enumerate(team.get("担当技術者") or [], 1):
+            if str(v).strip():
+                rows.append(("担当技術者", f"〔担当技術者{i}〕"))
+        if not any("担当技術者" == r for r, _ in rows):
+            rows.append(("担当技術者", "[要確認：担当技術者]"))
+        return (["| 役割 | 氏名 | 資格 |", "|---|---|---|"] + [f"| {r} | {n} | [要確認：資格（技術者名簿）] |" for r, n in rows]
+                + ["", "（業務台帳の体制から写した。資格は技術者名簿で確かめる）", ""])
+    if t in ("業務場所", "作業場所"):
+        from .docx_writer import company_info
+        info = company_info()
+        if not info.get("会社名"):
+            return None
+        return ["| 項目 | 内容 |", "|---|---|", f"| 会社名 | {info.get('会社名')} |",
+                f"| 住所 | {info.get('住所') or '[要確認：住所]'} |", "", "（会社情報（standards/company/company.json）から写した）", ""]
     if t in ("打合せ計画", "打合せ協議"):
         m = get("打合せ") or {}
         if not m.get("回数") and not m.get("時期"):
@@ -806,7 +833,7 @@ def _finish(drafts: Path, res: Result, name: str, doc, others: list[str], what: 
         rec.write_text(text.rstrip() + "\n" + entry + "\n", encoding="utf-8")
 
     if res.filled:
-        res.notes.append(f"業務の目的・業務概要・業務項目・貸与資料・成果品・打合せ・基準などの {res.filled}節を、"
+        res.notes.append(f"業務の目的・業務概要・業務項目・貸与資料・成果品・打合せ・基準・工程・照査計画・体制などの {res.filled}節を、"
                          "特記仕様書と業務台帳から写して埋めました（写しただけ。技術者が確かめる）")
     n_sec = sum(1 for h in heads if h.level > 1)
     if not n_sec:

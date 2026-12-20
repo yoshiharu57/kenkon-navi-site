@@ -4323,3 +4323,20 @@ def test_outline_prefill_from_spec_and_ledger(sample, monkeypatch):
     assert "## 1.5 位置図\n\n[要確認：この節の本文を" in ch1              # 写せない節はこれまでどおり
     assert res.filled == 4 and any("4節を、特記仕様書と業務台帳から写して埋めました" in n for n in res.notes)
     assert outline.prefill("位置図", p, led) is None
+
+
+def test_outline_prefill_schedule_team_place(sample):
+    """「業務工程」は〔業務工程表〕、「照査計画」は照査技術者と〔照査計画〕、「担当技術者」は体制の表、「業務場所」は会社の住所。"""
+    from kenkon import outline
+    p = sample("design")
+    led = ledger.load(p)
+    led.data["体制"] = {"主任技術者": "建設 太郎", "照査技術者": "照査 花子", "担当技術者": ["担当 一郎"]}
+    assert outline.prefill("業務工程", p, led)[0] == "〔業務工程表〕"
+    sc = outline.prefill("照査計画", p, led)
+    assert "照査技術者（〔照査技術者〕）" in sc[0] and "〔照査計画〕" in sc
+    team = "\n".join(outline.prefill("担当技術者", p, led))
+    assert "| 主任技術者 | 〔主任技術者〕 |" in team and "| 担当技術者 | 〔担当技術者1〕 |" in team
+    place = "\n".join(outline.prefill("業務場所", p, led))
+    assert "| 住所 | 栃木県宇都宮市御幸ヶ原町81-14 |" in place
+    led.data["体制"] = {}
+    assert "[要確認：主任技術者]" in "\n".join(outline.prefill("業務組織計画", p, led))
