@@ -4599,3 +4599,23 @@ def test_basis_table(sample):
     (p / "drafts" / "業務計画書.md").write_text(f"# 業務計画書\n\n## 使用する主な図書及び基準\n\n{basis.TOKEN}\n", encoding="utf-8")
     res = basis.run(p)
     assert not any(n.startswith("業務計画書の下書きに名前が見当たらない") for n in res.notes)
+
+
+def test_deliverables_table(sample):
+    from kenkon import delivery, outline, review_plan
+    p = sample("design")
+    led = ledger.load(p)
+    assert outline.prefill("成果品の内容、部数", p, led)[0] == delivery.TOKEN
+    text = review_plan.expand_all(delivery.TOKEN, p)
+    assert "| 1 | 報告書 | [要確認：部数（特記仕様書）] |  |" in text and "業務台帳の成果品から" in text
+    (p / "output").mkdir(exist_ok=True)
+    for name in ("写真台帳.xlsx", "照査報告書.docx"):
+        (p / "output" / name).write_bytes(b"x")
+    data = dict(led.data, 成果品=["報告書", "現地写真", "照査の記録"])
+    tpl = delivery.template(p, data)
+    assert "      - output/写真台帳.xlsx" in tpl and "      - output/照査報告書.docx" in tpl   # 写真・照査の言い換え
+    (p / "delivery").mkdir(exist_ok=True)
+    (p / "delivery" / "成果品.yaml").write_text("成果品:\n  - {名称: 報告書, 部数: 2部, ファイル: [output/報告書.docx]}\n"
+                                               "  - {名称: 電子媒体, 部数: 1式, ファイル: [], 備考: CD-R}\n", encoding="utf-8")
+    text = review_plan.expand_all(delivery.TOKEN, p)
+    assert "| 1 | 報告書 | 2部 |  |" in text and "| 2 | 電子媒体 | 1式 | CD-R |" in text and "[要確認" not in text

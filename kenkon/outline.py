@@ -434,7 +434,6 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
                 + ["", f"（業務項目は特記仕様書（{Path(name).stem}）の業務内容の項目。単位・数量は設計書で確かめる）", ""])
     lists = {
         ("貸与資料", "借用資料"): ("貸与資料", "業務台帳の貸与資料"),
-        ("成果品の内容、部数", "成果品の内容・部数", "成果品"): ("成果品", "業務台帳の成果品"),
     }
     for names, (key, src) in lists.items():
         if t in names:
@@ -442,6 +441,9 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
             if not vals:
                 return None
             return [f"- {v}" for v in vals] + ["", f"（{src}から写した）", ""]
+    if t in ("成果品の内容、部数", "成果品の内容・部数", "成果品", "成果品の内容", "成果品一覧", "提出成果品"):
+        return ["〔成果品〕", "",
+                "（Word にするとき、成果品の構成（delivery/成果品.yaml）、なければ業務台帳の成果品の表に置き換わる。部数は特記仕様書による）", ""]
     if t in ("使用する主な図書及び基準", "使用する主な図書および基準", "使用した主な図書及び基準", "使用する主な図書基準",
              "使用する技術基準", "適用基準", "使用基準", "準拠基準", "参考図書及び基準"):
         return ["〔使用する技術基準〕", "",

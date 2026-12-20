@@ -28,7 +28,8 @@ PENDING = re.compile(r"\[要確認[^\]]*\]")
 # 台帳の成果品名 → output/ のファイル名に含まれる語（ひな形を作るときの候補。技術者が確かめる）
 ALIASES = {
     "報告書": ("報告書",), "設計図": ("設計図", "図面"), "数量計算書": ("数量計算書", "数量集計表"),
-    "点検調書": ("点検記録様式",), "点検記録": ("点検記録様式",),  # 点検調書_*.xlsx は社内の作業用（案を含む） "写真": ("写真台帳",), "照査": ("照査報告書",),
+    # 点検調書_*.xlsx は社内の作業用（案を含む）なので、点検記録様式を候補にする
+    "点検調書": ("点検記録様式",), "点検記録": ("点検記録様式",), "写真": ("写真台帳",), "照査": ("照査報告書",),
     "確認種": ("確認種リスト",), "工程": ("業務工程表",),
 }
 _SKIP = ("照査チェックリスト", "照査チェック結果", LIST_NAME.split(".")[0], "成果品_", "電子納品_")
@@ -248,3 +249,38 @@ def run(project_dir: str | Path) -> Result:
     title = str(led.get("業務名") or project.name)
     list_path = write_list(items, title, project / "output" / LIST_NAME, zip_path.name if ok else None)
     return Result(items, list_path, zip_path if ok else None, created)
+
+
+# ---- 業務計画書・報告書の 〔成果品〕 ----
+
+TOKEN = "〔成果品〕"
+
+
+def markdown(project: Path, led=None) -> str:
+    """成果品の内容・部数の表。成果品の構成（delivery/成果品.yaml）があればそれ、なければ業務台帳の成果品。部数は書いたものだけ。"""
+    from . import ledger
+    project = Path(project)
+    rows, src = [], "業務台帳の成果品"
+    if (project / FILE).is_file():
+        try:
+            rows = [(it.name, it.copies, it.note) for it in load(project)]
+            src = FILE.as_posix()
+        except DeliveryError:
+            rows = []
+    if not rows:
+        led = led if led is not None else ledger.load(project)
+        rows = [(str(n).strip(), "", "") for n in led.get("成果品") or [] if str(n).strip()]
+    if not rows:
+        return "[要確認：成果品の内容・部数（特記仕様書）]"
+    lines = ["| No. | 成果品 | 部数 | 備考 |", "|---|---|---|---|"]
+    for n, (name, copies, note) in enumerate(rows, 1):
+        cells = (n, name, copies.strip() or "[要確認：部数（特記仕様書）]", note)
+        lines.append("| " + " | ".join(str(c).replace("|", "／").replace("\n", " ") for c in cells) + " |")
+    lines += ["", f"（{src}から。成果品の内容・部数は特記仕様書による（共通仕様書 第1117条））"]
+    return "\n".join(lines) + "\n"
+
+
+def expand(text: str, project: Path, led=None) -> str:
+    if TOKEN not in text:
+        return text
+    return text.replace(TOKEN, markdown(Path(project), led).rstrip("\n"))
