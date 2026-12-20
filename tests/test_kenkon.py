@@ -4682,3 +4682,27 @@ def test_tables_preview(sample):
     assert text.startswith("# 表の差し込みの確認") and "| 1 | 道路詳細設計 | 0.8 | km | 2車線 |" in text
     from kenkon import delivery
     assert "表の差し込みの確認" not in delivery.template(p, ledger.load(p).data)   # 成果品の候補にしない
+
+
+def test_env_report_tables(sample):
+    from kenkon import envplan, envtables, outline, review_plan, sensitive
+    p = sample("env")
+    led = ledger.load(p)
+    assert outline.prefill("確認種一覧", p, led)[0] == envtables.SPECIES
+    assert outline.prefill("重要種", p, led)[0] == envtables.IMPORTANT
+    assert outline.prefill("調査計画", p, led)[0] == envtables.PLAN
+    assert outline.prefill("確認種一覧", p, ledger.load(sample("design"))) is None
+    text = review_plan.expand_all("\n\n".join(envtables.TOKENS), p)
+    assert "| 1 | 魚類 | オイカワ | Opsariichthys platypus | 春季・夏季 |  |" in text   # 表記ゆれ（おいかわ）をそろえる
+    assert "| 4 | 底生動物 | サンプルトンボ |" in text and "| 3 | 魚類 | ホトケドジョウ | Lefua echigonia | 夏季 | ○ |" in text
+    assert "| 魚類 | 1 | 3 | 1 | 3 |" in text and "| 合計 | 1 | 4 | 1 | 4 |" in text
+    assert "| 1 | 魚類 | ホトケドジョウ | Lefua echigonia | 夏季 | 絶滅危惧ⅠB類 | 絶滅危惧Ⅱ類 |  |" in text
+    assert "St.2" not in text   # 重要種の確認地点を出さない
+    assert "drafts/調査計画.csv）がない" in text
+    envplan.write_plan(p / "drafts" / envplan.LIST_NAME, [envplan.Plan("魚類", "夏季", "2026-07-01", "2026-07-31", "St.1、St.2", "投網・タモ網",
+                                                                       "各地点1日", "2026-07-15")])
+    text = review_plan.expand_all(envtables.PLAN, p)
+    assert "| 魚類 | 夏季 | 令和8年7月1日〜令和8年7月31日 | St.1、St.2 | 投網・タモ網 | 各地点1日 | 令和8年7月15日 |" in text
+    # 重要種の一覧の表を公開版に入れても、位置の手がかりは出ない
+    (p / "drafts" / "報告書_第3章_公開.md").write_text("# 第3章\n\n" + review_plan.expand_all(envtables.IMPORTANT, p), encoding="utf-8")
+    assert not sensitive.run(p).public_hits
