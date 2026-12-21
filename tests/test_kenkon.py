@@ -5034,6 +5034,8 @@ def test_chapter_one_only_in_toc_and_core_near():
     assert outline._near("下部工詳細設計", "下部工設計計算書") and not outline._near("橋梁詳細設計", "上部工設計計算書")
     got = references.candidates("江田 一之那珂川警察署。久那川橋と久那川橋。農道橋。", "", ["江田 一之"])
     assert "一之那珂川" not in got and "農道橋" not in got and "久那川橋" in got
+    got = references.candidates("主要地方道宇都宮今市線と主要地方道宇都宮今市線。", "", [])
+    assert not any(w.startswith("方道") for w in got)   # 「地方道」のかけら
 
 
 def test_toc_dotted_continuation_and_numbered_chapter_sections():
