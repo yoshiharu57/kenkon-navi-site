@@ -354,9 +354,18 @@ def work_items(project: Path) -> tuple[list[str], str]:
     return [], ""
 
 
+def _core(t: str) -> str:
+    """「下部工詳細設計」「下部工設計計算書」の「下部工」（詳細・設計・計算書などの言葉を除いた芯）。"""
+    return re.sub(r"詳細|予備|概略|設計|計算書|計算|の検討|検討|書$", "", t)
+
+
 def _near(a: str, b: str, n: int = 4) -> bool:
-    """どちらかがもう一方を含むか、n 文字以上続けて同じところがあるか（「新技術等の活用の検討」と「新技術の活用の検討」）。"""
+    """どちらかがもう一方を含むか、n 文字以上続けて同じところがあるか（「新技術等の活用の検討」と「新技術の活用の検討」）。
+    「下部工詳細設計」と「下部工設計計算書」のように、詳細・設計・計算書などを除いた芯（3文字以上）が同じときも近いとする。"""
     if a in b or (len(b) >= 3 and b in a):
+        return True
+    ca, cb = _core(a), _core(b)
+    if len(ca) >= 3 and ca == cb:
         return True
     short, long_ = (a, b) if len(a) <= len(b) else (b, a)
     return len(short) >= n and any(short[i:i + n] in long_ for i in range(len(short) - n + 1))

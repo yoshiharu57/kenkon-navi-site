@@ -87,7 +87,7 @@ _GENERIC = re.compile(r"河川$|^(?:左岸|右岸|左右岸)?(?:上流|下流)?(
                       r"|(?:特別|施設|集中|計画|指定|保全|対象|周辺|上流|下流|流域|危険|警戒)地区$|区域|^[ノ]|^号沢$|^草地区$"
                       r"|(?:側|部|工区|^各|^当該|^前後|^主要|付近|対象)交差点$|^水管橋$|^市[一-龥々ヶ]{3,}$|^(?:発注|管理|担当|所管|関係)(?:土木)?事務所$|業務委託"
                       r"|^(?:平面|立体|起点|終点|計画|既設|新設|信号)交差点$|(?:桁|箱桁|範囲)橋$|農村$|^沿川$|風致地区$|完了地区$"
-                      r"|(?:工|床板|床版|方向|架設後|架設|最小|最大|特殊|角|架)橋$|^[直適案本]橋$|市市$|町町$"
+                      r"|(?:工|床板|床版|方向|架設後|架設|最小|最大|特殊|角|架)橋$|^[直適案本一二三]橋$|市市$|町町$|^農道橋$"
                       r"|^(?:年度|横断|縦断|各|全|当|同|本)市$"
                       r"|^管理橋$|(?:出力|積算|東部|西部|南部|北部|中部|市街|周辺|計画|受益)地区$|^本体川$|^(?:取水|頭首|可動|固定|既設|新設|本|子)堰$")
 _COVER_PLACE = re.compile(r"^[一-龥々ヶ]{1,4}[市町村][一-龥々ヶノ]{2,6}(?:[ⅠⅡⅢⅣⅤ]期|[0-9０-９]+期)?$")
@@ -214,11 +214,13 @@ def _toc_pages(pg: list[tuple[int, list[str]]]) -> set[int]:
     return out
 
 
-def _hen(pg: list[tuple[int, list[str]]]) -> list[tuple[int, int, int, str]]:
-    """「第n編」の見出し。本文に「第１編」の見出しがなく目次にだけあるとき（第１編が目次の次から始まる報告書）は補う。"""
-    heads = _headings(pg, _HEN, start=None)
+def _hen(pg: list[tuple[int, list[str]]], pattern: re.Pattern | None = None) -> list[tuple[int, int, int, str]]:
+    """「第n編」（pattern を渡せば「第n章」など）の見出し。本文に「第１編」の見出しがなく目次にだけあるとき
+    （第１編が目次の次から始まる報告書）は補う。"""
+    _HEN_ = pattern or _HEN
+    heads = _headings(pg, _HEN_, start=None)
     if not heads or heads[0][2] == 1:
-        chain = _headings(pg, _HEN)
+        chain = _headings(pg, _HEN_)
         return chain if len(chain) >= 2 else []
     if heads[0][2] != 2 or len(heads) < 2:
         return []
@@ -230,7 +232,7 @@ def _hen(pg: list[tuple[int, list[str]]]) -> list[tuple[int, int, int, str]]:
         for ln in lines:
             k += 1
             if toc:
-                m = _HEN.match(_TOC_LINE.split(ln)[0].rstrip(" -－‐…・.")) if _TOC_LINE.search(ln) else _HEN.match(ln)
+                m = _HEN_.match(_TOC_LINE.split(ln)[0].rstrip(" -－‐…・.")) if _TOC_LINE.search(ln) else _HEN_.match(ln)
                 if m and _num(m.group("no")) == 1 and not title:
                     title = (m.group("title") or "").strip()
             elif first is None and ln.strip() and k < heads[0][0] and tocs and page > min(tocs):
@@ -297,7 +299,7 @@ def chapters(text: str) -> tuple[list[Chapter], list[list[str]]]:
     # 分け方の候補（上から順に優先）。報告書の終わりに綴じた概要書などにだけある「第n章」に引っぱられないよう、
     # 最初の見出しが報告書の前の3割にある分け方を先に使う
     tries = [("編", False, lambda: _hen(pg)),                                   # 「第１編 …」
-             ("章", False, lambda: _headings(pg, _CHAPTER)),                     # 「第１章 …」
+             ("章", False, lambda: _hen(pg, _CHAPTER)),                         # 「第１章 …」（第１章が目次にだけあるときは補う）
              ("章", False, lambda: _headings(pg, _SECTION_MARK)),                # 「§１．計画準備」
              ("章", True, lambda: _headings(_divider(pg), _NUMBERED))]           # 章の扉のページの「１．業務概要」
     found = []
@@ -413,8 +415,12 @@ def candidates(text: str, first_page: str = "", allowed: list[str] | None = None
     seen, out = set(), []
     pool = set(words)
     ok = {re.sub(r"\s+", "", a) for a in (allowed or [])}
+    # 写してよい氏名の名（「江田 一之」の「一之」）から始まる候補は、氏名と次の言葉がつながったかけら（「一之那珂川」）
+    given = {a.split()[-1] for a in (allowed or []) if len(a.split()) == 2 and len(a.split()[-1]) >= 2}
     for w in words:
         if re.sub(r"\s+", "", w) in own or re.sub(r"\s+", "", w) in ok:
+            continue
+        if any(w.startswith(g) and len(w) > len(g) for g in given):
             continue
         if len(w) > 2 and w[0] in "地現各同本当号管" and w[1:] in pool:
             continue      # 「（現）地熊ノ草一号沢」のような前の字がついたかけら

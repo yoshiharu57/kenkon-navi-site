@@ -5021,3 +5021,16 @@ def test_hen_with_subnumbers_and_bare_section_marks():
     assert [(h.number, h.title) for h in secs] == [("§1", "大座標"), ("§2", "ラインの設定")]
     got = references.candidates("新柳原橋の架設後橋と斜角橋、上部工橋は新柳原橋である。足利市市", "", [])
     assert "新柳原橋" in got and not {"架設後橋", "斜角橋", "上部工橋", "足利市市"} & set(got)
+
+
+def test_chapter_one_only_in_toc_and_core_near():
+    """第１章の見出しが目次にだけあるときは補う。業務内容の「下部工詳細設計」は見出しの「下部工設計計算書」と近い。
+    写してよい氏名の名から始まるかけら（「一之那珂川」）は候補にしない。"""
+    from kenkon import outline, references
+    pg = [(1, ["表紙"]), (2, ["目次", "第１章　設計概要書 …… 1-", "第２章　設計計画 …… 2-", "第３章　線形計算書 …… 3-"]),
+          (3, ["１．業務概要", "本文"]), (4, ["第２章　設計計画"]), (5, ["本文"]), (6, ["第３章　線形計算書"])]
+    heads = references._hen(pg, references._CHAPTER)
+    assert [(h[2], h[3]) for h in heads] == [(1, "設計概要書"), (2, "設計計画"), (3, "線形計算書")]
+    assert outline._near("下部工詳細設計", "下部工設計計算書") and not outline._near("橋梁詳細設計", "上部工設計計算書")
+    got = references.candidates("江田 一之那珂川警察署。久那川橋と久那川橋。農道橋。", "", ["江田 一之"])
+    assert "一之那珂川" not in got and "農道橋" not in got and "久那川橋" in got
