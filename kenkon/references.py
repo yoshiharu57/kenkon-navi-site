@@ -37,6 +37,7 @@ KINDS = ledger_mod.BUSINESS_TYPES
 TEXT_DIR = "_text"
 INDEX_NAME = "目次.md"
 WORDS_NAME = "写さない言葉.txt"
+REVIEW_NAME = "写さない言葉_見直し.json"   # 写さない言葉を技術者が見直した記録（見直した人・日付・そのときの言葉）
 ALLOWED_NAME = "写してよい言葉.txt"   # _参考報告書/ の直下。社内の技術者の氏名など、どの参考報告書でも写さない言葉の候補にしない
 README_NAME = "はじめに.txt"
 
@@ -494,6 +495,36 @@ def merge_parts(d: Path) -> list[str]:
     return notes
 
 
+def _words_key(d: Path) -> str:
+    import hashlib
+    return hashlib.sha256("\n".join(read_words(d / WORDS_NAME)).encode("utf-8")).hexdigest()
+
+
+def mark_reviewed(d: str | Path, by: str, day: str | None = None) -> dict:
+    """写さない言葉を技術者が見直したことを記録する（見直した人・日付・そのときの言葉）。"""
+    from datetime import date
+    d = Path(d)
+    if not (d / WORDS_NAME).exists():
+        raise FileNotFoundError(f"{d.name}：{WORDS_NAME} がありません（先に読み込む）")
+    if not str(by or "").strip():
+        raise ValueError("見直した人の氏名を書いてください")
+    rec = {"見直した人": str(by).strip(), "日付": day or date.today().isoformat(),
+           "言葉の数": len(read_words(d / WORDS_NAME)), "言葉": _words_key(d)}
+    (d / REVIEW_NAME).write_text(json.dumps(rec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return rec
+
+
+def review_status(d: str | Path) -> dict:
+    """写さない言葉の見直しの状態。reviewed：見直した後に言葉が変わっていない。changed：見直した後に言葉が変わった。"""
+    d = Path(d)
+    try:
+        rec = json.loads((d / REVIEW_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"reviewed": False, "changed": False, "by": "", "date": ""}
+    same = (d / WORDS_NAME).exists() and rec.get("言葉") == _words_key(d)
+    return {"reviewed": same, "changed": not same, "by": str(rec.get("見直した人") or ""), "date": str(rec.get("日付") or "")}
+
+
 def prepare(projects: str | Path, force: bool = False) -> Result:
     from . import pdftext
     r = ensure_root(projects)
@@ -554,6 +585,12 @@ def prepare(projects: str | Path, force: bool = False) -> Result:
         ref.words = read_words(words_path)
         (d / INDEX_NAME).write_text(_index(ref), encoding="utf-8")
         res.refs.append(ref)
+    todo = [f"{x.kind}/{x.name}" + ("（見直した後に言葉が変わった）" if review_status(x.path)["changed"] else "")
+            for x in res.refs if (x.path / WORDS_NAME).exists() and not review_status(x.path)["reviewed"]]
+    if todo:
+        res.notes.append("写さない言葉をまだ見直していない参考報告書：" + "、".join(todo)
+                         + "（技術者が見直して、画面の「写さない言葉を見直す」で「見直した」にして保存する。"
+                         "コマンドは kenkon references --reviewed <種類/参考業務> --by <氏名>）")
     for k in KINDS:
         n = sum(1 for x in res.refs if x.kind == k)
         if n > 2:
@@ -767,5 +804,5 @@ def summary(projects: str | Path) -> list[dict]:
         stale = not idx.exists() or any(p.stat().st_mtime > idx.stat().st_mtime for p in srcs)
         out.append({"kind": kind, "name": d.name, "pdfs": pdfs, "words": len(read_words(d / WORDS_NAME)),
                     "index": idx.read_text(encoding="utf-8") if idx.exists() else "", "stale": stale,
-                    "has_words": (d / WORDS_NAME).exists()})
+                    "has_words": (d / WORDS_NAME).exists(), "review": review_status(d)})
     return out

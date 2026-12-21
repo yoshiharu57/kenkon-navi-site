@@ -1158,12 +1158,13 @@ def references_words(request: Request, kind: str, name: str):
     if not d.is_dir():
         raise NotAllowed("参考報告書が見つかりません")
     text = path.read_text(encoding="utf-8-sig") if path.exists() else ""
-    return templates.TemplateResponse(request, "reference_words.html", _ctx(request, kind=kind, name=d.name, text=text))
+    return templates.TemplateResponse(request, "reference_words.html", _ctx(request, kind=kind, name=d.name, text=text,
+                                                                            review=references.review_status(d)))
 
 
 @app.post("/references/words")
 def references_words_save(request: Request, csrf: str = Form(""), kind: str = Form(...), name: str = Form(...),
-                          text: str = Form("")):
+                          text: str = Form(""), reviewed: str = Form("")):
     _check_csrf(request, csrf)
     me = _admin(request)
     d = _ref_dir(kind, name)
@@ -1171,6 +1172,11 @@ def references_words_save(request: Request, csrf: str = Form(""), kind: str = Fo
         raise NotAllowed("参考報告書が見つかりません")
     (d / references.WORDS_NAME).write_text(text.replace("\r\n", "\n").strip("\n") + "\n", encoding="utf-8-sig")
     store.audit(me, "写さない言葉の編集", detail=f"{kind}/{d.name}", ip=_ip(request))
+    if reviewed:
+        who = str(store.load_users().get(me, {}).get("表示名") or me)
+        references.mark_reviewed(d, who)
+        store.audit(me, "写さない言葉の見直し", detail=f"{kind}/{d.name}", ip=_ip(request))
+        return _redirect("/references", f"{kind}／{d.name} の写さない言葉を保存し、見直し済みにしました")
     return _redirect("/references", f"{kind}／{d.name} の写さない言葉を保存しました")
 
 

@@ -5117,3 +5117,26 @@ def test_toc_binders_adds_bound_chapters_only_in_toc(tmp_path):
                                                             references.Chapter(2, "道路予備設計", 3, 3, "", "編")])
     got = outline.toc_binders(SimpleNamespace(path=ref), doc)
     assert [(c.no, c.title, c.unit) for c in got] == [(3, "打合せ記録簿", "編"), (4, "照査記録", "編")]
+
+
+def test_reference_words_review(tmp_path, capsys):
+    """写さない言葉を見直したと記録し、後で言葉が変わったら知らせる（references --reviewed）。"""
+    import pytest
+    from kenkon import cli, references
+    d = references.root(tmp_path) / "設計" / "架空設計_サンプル1"
+    d.mkdir(parents=True)
+    assert not references.review_status(d)["reviewed"]
+    with pytest.raises(FileNotFoundError):
+        references.mark_reviewed(d, "試験 太郎")
+    (d / references.WORDS_NAME).write_text("# 説明\n架空川\n", encoding="utf-8-sig")
+    with pytest.raises(SystemExit):
+        cli.main(["references", "--root", str(tmp_path), "--reviewed", "設計/架空設計_サンプル1"])   # 氏名がない
+    cli.main(["references", "--root", str(tmp_path), "--reviewed", "設計/架空設計_サンプル1", "--by", "試験 太郎"])
+    assert "試験 太郎 が見直したと記録しました" in capsys.readouterr().out
+    st = references.review_status(d)
+    assert st["reviewed"] and st["by"] == "試験 太郎"
+    (d / references.WORDS_NAME).write_text("# 説明は変えてもよい\n架空川\n", encoding="utf-8-sig")
+    assert references.review_status(d)["reviewed"]       # 説明の行だけの変更は見直しのやり直しにしない
+    (d / references.WORDS_NAME).write_text("架空川\n架空町\n", encoding="utf-8-sig")
+    st = references.review_status(d)
+    assert not st["reviewed"] and st["changed"]

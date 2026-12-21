@@ -29,7 +29,7 @@
 {% set items = refs | selectattr('kind', 'equalto', k) | list %}
 {% for r in items %}
 <details {% if r.stale or not r.pdfs %}open{% endif %}>
-  <summary>{{ r.name }}（ファイル {{ r.pdfs | length }}件、写さない言葉 {{ r.words }}）{% if r.pdfs and r.stale %} <span class="msg warn">まだ読み込んでいません</span>{% endif %}</summary>
+  <summary>{{ r.name }}（ファイル {{ r.pdfs | length }}件、写さない言葉 {{ r.words }}）{% if r.has_words %}{% if r.review.reviewed %} <span class="msg ok">見直し済み（{{ r.review.date }} {{ r.review.by }}）</span>{% elif r.review.changed %} <span class="msg warn">見直した後に言葉が変わった</span>{% else %} <span class="msg warn">写さない言葉は未見直し</span>{% endif %}{% endif %}{% if r.pdfs and r.stale %} <span class="msg warn">まだ読み込んでいません</span>{% endif %}</summary>
   <ul>
   {% for f in r.pdfs %}
     <li>{{ f }}{% if is_admin %}

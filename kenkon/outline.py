@@ -1060,6 +1060,10 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
     name = f"{r.kind}/{r.name}/{doc.pdf.name}"
     res = Result(name, heads)
     res.notes += why
+    rv = references.review_status(r.path)
+    if (r.path / references.WORDS_NAME).exists() and not rv["reviewed"]:
+        res.notes.append(f"参考報告書（{r.kind}/{r.name}）の写さない言葉は" + ("見直した後に変わり、まだ見直していません" if rv["changed"] else "まだ技術者が見直していません")
+                         + "。見出しを伏せる言葉（業務名・地名・氏名）が足りないことがあります（管理者が画面の「参考報告書」で見直す）")
     _style(project, r, doc, name, doc_kind, force, res)
     drafts = project / "drafts"
     drafts.mkdir(exist_ok=True)

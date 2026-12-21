@@ -4,9 +4,11 @@
 <p><a href="/references">← 参考報告書に戻る</a></p>
 <h1>写さない言葉（{{ kind }}／{{ name }}）</h1>
 <p class="note">1行に1つ。# で始まる行は説明。下書きにこの言葉が残っていると、整合チェックが知らせる（いまの業務の台帳と input/ の資料にもある言葉は知らせない）。プログラムが拾った候補なので、足りない言葉（地名・施設名・氏名・業務番号など）を足し、写してもよい一般的な言葉は消す。</p>
+<p>{% if review.reviewed %}<span class="msg ok">見直し済み（{{ review.date }} {{ review.by }}）</span>{% elif review.changed %}<span class="msg warn">見直した後（{{ review.date }} {{ review.by }}）に言葉が変わりました。見直して「見直した」にしてください</span>{% else %}<span class="msg warn">まだ見直していません</span>{% endif %}</p>
 <form method="post" action="/references/words" class="stack">
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="name" value="{{ name }}">
   <textarea name="text" rows="24" class="code" spellcheck="false">{{ text }}</textarea>
+  <label class="check"><input type="checkbox" name="reviewed" value="1"> 見直した（ほかの業務の業務名・地名・氏名などが残っていないか、社内の人の氏名が入っていないかを確かめた）</label>
   <button>保存</button>
 </form>
 {% endblock %}
