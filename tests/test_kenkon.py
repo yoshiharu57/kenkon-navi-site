@@ -4991,3 +4991,20 @@ def test_sitework_table(sample):
     text = review_plan.expand_all(recordtables.SITEWORK, p)
     assert "| 令和8年6月20日 | 09:00〜16:00 | No.0〜No.10 | 現地踏査 | 2名 | 有 | 休日等（土曜日） |" in text
     assert "| 令和8年6月22日 | 19:00〜22:00 | 交差点部 | 交通量の確認 | 1名 | 無 | 夜間 |" in text
+
+
+def test_scan_spaced_headings_and_masks():
+    """「1 業務の目的」（点のない番号）の見出し、日付の見出しを伏せる、協議相手の「○○氏」・契約番号を写さない言葉の候補にする。"""
+    from kenkon import outline, references
+    body = ["===== p.3 =====", "第2章 環境調査", "1 作業計画", "1-1 現地踏査", "本文。", "2 現地調査実施概要",
+            "2-1 実施日", "3 月中に実施予定", "2-2 結果概要", "3 オオタカ調査", "3-1 調査項目"]
+    heads, _ = outline.scan(2, body)
+    assert [(h.number, h.title) for h in heads] == [("1.", "作業計画"), ("1-1", "現地踏査"), ("2.", "現地調査実施概要"),
+                                                    ("2-1", "実施日"), ("2-2", "結果概要"), ("3.", "オオタカ調査"), ("3-1", "調査項目")]
+    # 「１．」の形の見出しがある章では、「1 直線」のような表の行を見出しにしない
+    heads, _ = outline.scan(3, ["第3章 線形", "1. 線形計画", "1 直線", "2 円曲線", "2. 縦断計画"])
+    assert [h.title for h in heads] == ["線形計画", "縦断計画"]
+    assert outline._mask("令和8年9月25日", []) == "[要確認：今回の日付]"
+    text = "契約番号 207-012345\n協議には山田氏、川上氏が出席した。\n主要地方道大田原氏\n家線\n"
+    got = references.candidates(text, "契約番号 207-012345\n令和7年度 環境調査業務委託\n", [])
+    assert "207-012345" in got and "山田" in got and "川上" in got and "大田原" not in got

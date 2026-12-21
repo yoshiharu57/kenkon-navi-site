@@ -89,7 +89,10 @@ _GENERIC = re.compile(r"河川$|^(?:左岸|右岸|左右岸)?(?:上流|下流)?(
                       r"|^(?:平面|立体|起点|終点|計画|既設|新設|信号)交差点$|(?:桁|箱桁|範囲)橋$|農村$|^沿川$|風致地区$|完了地区$"
                       r"|^(?:年度|横断|縦断|各|全|当|同|本)市$"
                       r"|^管理橋$|(?:出力|積算|東部|西部|南部|北部|中部|市街|周辺|計画|受益)地区$|^本体川$|^(?:取水|頭首|可動|固定|既設|新設|本|子)堰$")
-_COVER_PLACE = re.compile(r"^[一-龥々ヶ]{1,4}[市町村][一-龥々ヶノ]{2,6}$")
+_COVER_PLACE = re.compile(r"^[一-龥々ヶ]{1,4}[市町村][一-龥々ヶノ]{2,6}(?:[ⅠⅡⅢⅣⅤ]期|[0-9０-９]+期)?$")
+_HONORIFIC = re.compile(r"(?<![一-龥々])([一-龥々]{2,3})[ 　]?氏(?![ 　\t]*\n?[ 　\t]*[一-龥々])")   # 「遠藤氏、野中氏」（協議の相手の氏名）
+_NOT_HONORIFIC = ("同", "両", "各", "上記", "摂", "前記", "後記", "当該")
+_CONTRACT_NO = re.compile(r"(?:契約番号|業務番号|工事番号)[ \t　：:]*([0-9０-９A-Za-zＡ-Ｚ][0-9０-９A-Za-zＡ-Ｚ\-－]{4,})")
 _CHISAKI = re.compile(r"[市町村]([一-龥々ヶ]{2,6}?)(?:地先|地内|外(?![一-龥々ヶ]))")
 _GENERIC_PREFIX = ("既設", "新設", "対象", "当該", "上部", "下部", "本", "各", "全", "同", "仮", "旧", "大", "小", "中小", "その他", "鋼", "単純", "連続", "中空", "箱桁", "合成", "鈑桁", "トラス")
 
@@ -390,6 +393,11 @@ def candidates(text: str, first_page: str = "", allowed: list[str] | None = None
     for m in _CHISAKI.finditer(text):  # 「○○市□□地先」の□□（地先の名前）
         if m.group(1) not in _STOP and not _GENERIC.search(m.group(1)):
             words.append(m.group(1))
+    for m in _CONTRACT_NO.finditer("\n".join(cover) + "\n" + text[:3000]):
+        words.append(m.group(1))   # 表紙の契約番号・業務番号
+    for m in _HONORIFIC.finditer(text):
+        if not m.group(1).startswith(_NOT_HONORIFIC):
+            words.append(m.group(1))   # 専門家・関係者の氏名（「○○氏」）
     for m in _PERSON.finditer(text):
         name = re.sub(r"\s+", " ", m.group("name"))
         if " " in name and min(len(x) for x in name.split(" ")) < 2 and len(name.replace(" ", "")) < 4:

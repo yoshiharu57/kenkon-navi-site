@@ -33,6 +33,8 @@ KINDS = ("報告書", "業務計画書")
 _PAGE = re.compile(r"^===== p\.(\d+) =====$")
 _SECTION = re.compile(r"^\s*(?P<nums>[0-9０-９]{1,2}(?:\s*[.．\-－]\s*[0-9０-９]{1,2}){1,2})[.．]?[\s　]*(?P<title>[^\s0-9０-９.．].{0,34}?)\s*$")
 _NUM_ONLY = re.compile(r"^\s*[0-9０-９]{1,2}\s*[.．\-－]\s*[0-9０-９]{1,2}\s*$")
+_SPACED = re.compile(r"^\s*(?P<no>[0-9０-９]{1,2})[ 　]+(?P<title>[^\s0-9０-９.．\-－].{1,24}?)\s*$")   # 「1 業務の目的」（点のない番号）
+_UNIT_HEAD = re.compile(r"^(?:月|日|年|時|分|秒|回|名|人|箇所|個所|台|枚|本|基|橋|地点|km|m|％|%|割|件|部|章|節|号|期|～|〜|:|：)")
 _PAREN = re.compile(r"^\s*[（(](?P<n>[0-9０-９]{1,2})[）)][\s　]*(?P<title>[^\s0-9０-９].{0,29}?)\s*$")
 _JP = re.compile(r"[ぁ-んァ-ヶ一-龥々]")
 _ROUTE = re.compile(r"(?:一般)?(?:国道|県道|主要地方道|市道|町道|村道)\s*[0-9]+\s*号(?:線)?")
@@ -92,7 +94,7 @@ def table_head(line: str) -> list[str] | None:
 
 def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, list[str]]]]:
     """節・項の見出し（Heading。tables に、その見出しの下にある表の見出しの行）と、章の最初の節より前の表。"""
-    page, found, tables, prev_table, singles, marks = 0, [], [], False, [], []
+    page, found, tables, prev_table, singles, marks, spaced = 0, [], [], False, [], [], []
     for idx, ln in enumerate(body):
         if "｜" in ln:
             if not prev_table:
@@ -127,6 +129,13 @@ def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, 
                     found.append(([int(unicodedata.normalize("NFKC", mp.group("n")))], title, page, idx))
                 continue
             mn = references._NUMBERED.match(ln)
+            if not mn:
+                ms = _SPACED.match(ln)   # 「1 業務の目的」「3 オオタカ調査」（数字の後に単位の字が続く「3 月中に…」は除く）
+                t_ = ms.group("title").strip() if ms else ""
+                if ms and not _UNIT_HEAD.match(t_) and len(t_) >= 3 and "、" not in t_ and _JP.match(t_[0]) \
+                        and not re.search(r"[0-9=]", unicodedata.normalize("NFKC", t_)):
+                    spaced.append((references._num(ms.group("no")), t_, page, idx))
+                continue
             if mn:   # 「１．業務概要」「1. 橋梁緒元」
                 title = mn.group("title").strip()
                 # 数量計算書の「1. 裏込砕石(RC40) t=20cm」のような材料の行（数字・「=」を含む）は見出しにしない
@@ -138,6 +147,8 @@ def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, 
         if not (_JP.match(title[0]) or title[0] in "（(「【") or "。" in title or ("、" in title and len(title) > 15):
             continue
         found.append((_nums(m.group("nums")), title, page, idx))
+    if not singles:   # 「１．業務概要」の形の見出しがない章だけ、「1 業務の目的」の形を使う
+        singles = spaced
     mchain, want = [], 1
     for item in marks:
         if item[0] == want or (mchain and item[0] == want + 1):   # 本文にない「§４」を1つ飛ばしてもよい
@@ -507,7 +518,8 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
     for words, token, what in ((r"^確認種(?:一覧|リスト|目録)$|^確認種の一覧$|^出現種(?:一覧|リスト)$", "〔確認種一覧〕", "確認記録の確認種の一覧（地点は出さない）"),
                                (r"確認種数|出現種数", "〔確認種数〕", "確認記録から数えた分類群・時期ごとの確認種数"),
                                (r"^重要種(?:一覧|リスト|の確認状況|の確認結果)?$|重要な種", "〔重要種一覧〕", "確認記録と重要種リストを照合した重要種の一覧（確認位置は出さない）"),
-                               (r"^調査(?:計画|工程|日程|実施状況|実施日)$|^調査時期(?:及び|・)?(?:調査)?(?:地点|手法)?$", "〔調査計画〕", "調査計画の一覧の表")):
+                               (r"^調査(?:計画|工程|日程|実施状況|実施日)$|^調査時期(?:及び|・)?(?:調査)?(?:地点|手法)?$|^(?:現地)?調査実施(?:概要|状況)$|^実施日$",
+                                "〔調査計画〕", "調査計画の一覧の表（分類群・調査時期・期間・地点・手法・実施日）")):
         if env_job and re.search(words, t):
             return [token, "", f"（Word にするとき、{what}に置き換わる）", ""]
     if bridge_job and re.search(r"損傷(?:状況)?一覧|損傷の(?:状況|一覧)|変状一覧|変状の状況", t):
@@ -653,6 +665,10 @@ def _mask(title: str, words: list[str]) -> str:
     # 値（100m・2083.0m・2個所など）も参考報告書の業務のもの
     if _VALUE.search(unicodedata.normalize("NFKC", title)):
         title = _VALUE.sub("[要確認：今回の値]", unicodedata.normalize("NFKC", title))
+    # 日付（令和8年9月25日・2026年9月など。協議日・調査日の見出し）も参考報告書の業務のもの
+    _date = re.compile(r"(?:令和|平成|R|H)\s*[0-9元]+\s*(?:\([0-9]{4}\))?\s*年\s*[0-9]+\s*月(?:\s*[0-9]+\s*日)?|[0-9]{4}\s*年\s*[0-9]+\s*月(?:\s*[0-9]+\s*日)?")
+    if _date.search(unicodedata.normalize("NFKC", title)):
+        title = _date.sub("[要確認：今回の日付]", unicodedata.normalize("NFKC", title))
     for w in sorted(words, key=len, reverse=True):
         if w and w in title:
             title = title.replace(w, "[要確認：今回の名称]")
