@@ -5074,3 +5074,30 @@ def test_two_line_section_title_and_generic_crossings():
     assert [re.sub(r"\s", "", h.title) for h in heads] == ["計画路線の位置づけ", "周辺状況"]
     got = references.candidates("No.4付近T字交差点、T字交差点、しらさぎ一丁目交差点、一丁目交差点。", "", [])
     assert "字交差点" not in got and "一丁目交差点" not in got
+
+
+def test_marked_dash_items_and_numbered_title():
+    """「§１ 業務概要及び適用基準」の下の「１-１ 業務の目的」を項にし、「§２ ２次選定…」も節にする。"""
+    from kenkon import outline, references
+    body = ["§１ 業務概要及び適用基準", "１-１ 業務の目的", "本文。", "１ - ２ 業務概要", "本文。",
+            "§２　２次選定及び実施案の選定", "本文。", "§３ 概算工費"]
+    heads, _ = outline.scan(3, body)
+    assert [(h.level, h.number, h.title) for h in heads][:4] == [
+        (2, "§1", "業務概要及び適用基準"), (3, "1-1", "業務の目的"), (3, "1-2", "業務概要"), (2, "§2", "２次選定及び実施案の選定")]
+    assert references._SECTION_MARK.match("§２　２次選定").group("title") == "２次選定"
+    for w in ("部現橋", "歩道単独橋", "設橋", "号線交差点", "合成橋", "事業六美町", "北部土地区"):
+        assert references._GENERIC.search(w), w
+
+
+def test_score_uses_reference_folder_name(tmp_path):
+    """表紙の業務名に工種がない参考報告書（「予備設計業務委託 ○○線その22」）は、参考業務の名前の種別とも比べる。"""
+    from types import SimpleNamespace
+    from kenkon import outline, references
+    proj = tmp_path / "R1_試し"
+    proj.mkdir()
+    (proj / "ledger.json").write_text('{"業務番号": "1", "業務名": "道路予備設計業務委託 試行線その1", "業務区分": "設計"}', encoding="utf-8")
+    ref = tmp_path / "_参考報告書" / "設計" / "道路予備設計_サンプル1"
+    (ref / references.TEXT_DIR).mkdir(parents=True)
+    (ref / references.TEXT_DIR / "報告書.txt").write_text("===== 報告書.pdf p.1 =====\n予備設計業務委託 試験線その22\n", encoding="utf-8")
+    pt, why = outline.score(proj, SimpleNamespace(path=ref), SimpleNamespace(pdf=ref / "報告書.pdf"))
+    assert pt >= 2 and "道路予備設計」と「道路予備設計" in why

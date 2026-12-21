@@ -252,7 +252,10 @@ def _marked(mchain, found, singles, tables):
         out.append(Heading(2, f"§{k}", title, page))
         at.append(idx)
         a, b = _run(parens, bounds[j], bounds[j + 1]), _run(singles, bounds[j], bounds[j + 1])
-        use, fmt = (a, "（{}）") if a and (not b or a[0][3] < b[0][3]) else (b, "{}.")
+        # 「§１ 業務概要及び適用基準」の下の「１-１ 業務の目的」「１-２ 業務概要」（§の番号-項の番号）
+        c = _run([(n[1], t, pg, i) for n, t, pg, i in found if len(n) == 2 and n[0] == k], bounds[j], bounds[j + 1])
+        runs = [(x, f) for x, f in ((a, "（{}）"), (b, "{}."), (c, f"{k}-{{}}")) if len(x) >= 2]
+        use, fmt = min(runs, key=lambda r: r[0][0][3]) if runs else ([], "")
         if len(use) < 2:
             continue
         for n, t, pg, i in use:
@@ -766,10 +769,14 @@ def score(project: Path | None, r, d) -> tuple[float, str]:
     except Exception:  # noqa: BLE001
         mine = ""
     theirs = job_type(_ref_title(r, d))
+    # 表紙の業務名に工種がないとき（「予備設計業務委託 ○○線その22」）は、参考業務の名前（「道路予備設計_サンプル1」）の種別とも比べる
+    folder = re.sub(r"_[^_]*$", "", r.path.name) if "_" in r.path.name else ""
     items, _ = work_items(project)
     # 業務名に種別がないとき（「設計業務委託 ○○号その31」）は、業務内容の大きな項目（「電線共同溝予備設計」）とも比べる
     kinds = [mine] + [i for i in items if len(i) >= 4 and i.endswith(("設計", "計画", "調査", "点検"))]
-    like = max(_likeness(_flatn(k), _flatn(theirs)) for k in kinds) if theirs else 0.0
+    like = max((_likeness(_flatn(k), _flatn(t)) for k in kinds for t in (theirs, folder) if t), default=0.0)
+    if folder and theirs and _likeness(_flatn(mine), _flatn(folder)) > _likeness(_flatn(mine), _flatn(theirs)):
+        theirs = folder
     body = _ref_flat(r, d) if items else ""
     hit = sum(1 for i in items if _flatn(i) in body)
     cover = hit / len(items) if items else 0.0
