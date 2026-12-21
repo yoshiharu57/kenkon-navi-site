@@ -484,11 +484,8 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
         return ["〔連絡体制〕", "", "（Word にするとき、業務台帳の発注者・監督職員・主任技術者と会社情報の表に置き換わる）", "",
                 "[要確認：緊急時（事故・災害）の連絡の順番と夜間・休日の連絡先]", ""]
     if t == "その他":
-        return [f"{spec} により、次の事項を守る。", "",
-                "- 個人情報の取扱い（第1131条）：[要確認：個人情報を含む資料の有無と管理の責任者]",
-                "- 安全等の確保（第1132条）：[要確認：現地作業の安全対策]",
-                "- 行政情報流出防止対策（第1136条）：[要確認：情報管理責任者と業務で使うパソコン・記録媒体の管理]",
-                "", "（共通仕様書 第1112条の記載事項「その他」に含める事項。standards/tochigi/common-spec.md の要点から）", ""]
+        return ["〔その他の事項〕", "", "（Word にするとき、個人情報の取扱い・安全等の確保・行政情報流出防止対策・再委託を、"
+                "業務台帳の体制・個人情報管理台帳・再委託の管理表から書いた文に置き換わる）", ""]
     bridge_job = get("業務区分") == "橋梁点検"
     if bridge_job and re.search(r"点検結果(?:一覧|総括)|診断結果(?:一覧|総括)|健全性の診断(?:結果)?一覧", t):
         return ["〔橋梁点検結果一覧〕", "",
@@ -1065,7 +1062,7 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
                 bound = h.level == 1 and pf is not None
                 if h.level == 1 and pf is None:   # 節のない章でも、表の差し込み（〔設計条件〕など）になる題名なら使う
                     pf2 = prefill(h.title, project, led)
-                    pf = pf2 if pf2 and pf2[0].startswith("〔") else None
+                    pf = pf2 if pf2 and pf2[0].startswith("〔") and pf2[0] != "〔その他の事項〕" else None   # 報告書の「その他」の章は計画書の事項にしない
                 if pf:
                     out += pf
                     if bound:

@@ -15,6 +15,7 @@ ITEMS = "〔業務項目〕"
 LOANS = "〔貸与資料〕"
 EQUIPMENT = "〔使用する主な機器〕"
 OVERVIEW = "〔業務概要〕"
+OTHERS = "〔その他の事項〕"
 CONTACT = "〔連絡体制〕"
 
 
@@ -142,9 +143,41 @@ def contact_markdown(project: Path, led=None) -> str:
     return "\n".join(lines + ["", "（業務台帳の発注者・監督職員・体制と会社情報から）"]) + "\n"
 
 
+def others_markdown(project: Path, led=None) -> str:
+    """業務計画書の「その他」：個人情報の取扱い・安全等の確保・行政情報流出防止対策・再委託（共通仕様書）を記録から。"""
+    from . import ledger, privacy, subcontract
+    project = Path(project)
+    led = led if led is not None else ledger.load(project)
+    team = led.get("体制") or {}
+    pm = _real(privacy.manager_of(led))
+    has_pv = (project / "drafts" / privacy.LIST_NAME).is_file()
+    im = _real(team.get("情報管理責任者"))
+    lines = ["栃木県業務委託共通仕様書（令和2年度版、令和3年4月一部改訂）により、次の事項を守る。", ""]
+    if pm:
+        lines.append(f"- 個人情報の取扱い（第1131条）：管理の責任者は {pm} とし、個人情報を含む資料は個人情報管理台帳で入手から返却等まで管理する。")
+    elif has_pv:
+        lines.append("- 個人情報の取扱い（第1131条）：[要確認：個人情報管理台帳があるが、業務台帳の体制に管理の責任者がない]")
+    else:
+        lines.append("- 個人情報の取扱い（第1131条）：[要確認：個人情報を含む資料の有無と管理の責任者]")
+    lines.append("- 安全等の確保（第1132条）：屋外で行う作業は、安全管理に書いたとおり安全を確保する。")
+    lines.append("- 行政情報流出防止対策（第1136条）：" + (f"情報管理責任者は {im} とし、業務で使うパソコン・記録媒体は使用する主な機器に書いたものとする。"
+                                                       if im else "[要確認：情報管理責任者（業務台帳の体制）と業務で使うパソコン・記録媒体の管理]"))
+    spath = project / "drafts" / subcontract.LIST_NAME
+    subs = subcontract.load(spath, []) if spath.is_file() else []
+    if subs:
+        lines.append("- 再委託（第1128条）：" + "、".join(f"{_cell(x.what)}（{_cell(x.partner)}）" for x in subs)
+                     + "。軽微な部分以外は発注者の承諾を得てから行う。")
+    else:
+        lines.append("- 再委託（第1128条）：[要確認：再委託の有無。ないときは「再委託は行わない」と書く]")
+    lines += ["", "（業務台帳の体制・個人情報管理台帳・再委託の管理表から）"]
+    return "\n".join(lines) + "\n"
+
+
 def expand(text: str, project: Path, led=None) -> str:
     if ITEMS in text:
         text = text.replace(ITEMS, items_markdown(Path(project), led).rstrip("\n"))
+    if OTHERS in text:
+        text = text.replace(OTHERS, others_markdown(Path(project), led).rstrip("\n"))
     if OVERVIEW in text:
         text = text.replace(OVERVIEW, overview_markdown(Path(project), led).rstrip("\n"))
     if CONTACT in text:

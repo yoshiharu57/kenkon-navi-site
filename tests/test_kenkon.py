@@ -4387,8 +4387,14 @@ def test_outline_prefill_safety_contact_other(sample):
     assert contact.startswith("〔連絡体制〕") and "[要確認：緊急時" in contact
     from kenkon import plantables
     assert "| 受注者 | 株式会社ダイミック | 主任技術者 " in plantables.contact_markdown(p, led)
-    other = "\n".join(outline.prefill("その他", p, led))
-    assert "個人情報の取扱い（第1131条）" in other and "行政情報流出防止対策（第1136条）" in other
+    assert outline.prefill("その他", p, led)[0] == "〔その他の事項〕"
+    from kenkon import plantables
+    other = plantables.others_markdown(p, led)
+    assert "個人情報の取扱い（第1131条）：[要確認" in other and "行政情報流出防止対策（第1136条）：[要確認" in other
+    assert "再委託（第1128条）：[要確認" in other
+    led.data["体制"] = dict(led.data.get("体制") or {}, 情報管理責任者="情報 一郎", 個人情報管理責任者="個人 花子")
+    other = plantables.others_markdown(p, led)
+    assert "管理の責任者は 個人 花子" in other and "情報管理責任者は 情報 一郎" in other
 
 
 def test_outline_hints_from_input(sample):

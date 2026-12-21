@@ -147,6 +147,7 @@ TABLE_SOURCES = {
     "〔業務項目〕": ("ledger.json",),
     "〔業務概要〕": ("ledger.json",),
     "〔連絡体制〕": ("ledger.json",),
+    "〔その他の事項〕": ("ledger.json", "drafts/個人情報管理台帳.csv", "drafts/再委託.csv"),
     "〔貸与資料〕": ("ledger.json", "drafts/貸与資料管理簿.csv"),
     "〔使用する主な機器〕": ("drafts/情報管理_機器.csv", "drafts/設計条件.csv", "drafts/調査条件.csv"),
     "〔確認種一覧〕": ("env/observations.csv",),
