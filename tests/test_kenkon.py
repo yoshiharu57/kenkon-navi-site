@@ -5101,3 +5101,19 @@ def test_score_uses_reference_folder_name(tmp_path):
     (ref / references.TEXT_DIR / "報告書.txt").write_text("===== 報告書.pdf p.1 =====\n予備設計業務委託 試験線その22\n", encoding="utf-8")
     pt, why = outline.score(proj, SimpleNamespace(path=ref), SimpleNamespace(pdf=ref / "報告書.pdf"))
     assert pt >= 2 and "道路予備設計」と「道路予備設計" in why
+
+
+def test_toc_binders_adds_bound_chapters_only_in_toc(tmp_path):
+    """目次にあって PDF に入っていない後ろの綴じる章（「第５編 打合せ記録簿」）を足す。中身のわからない章は足さない。"""
+    from types import SimpleNamespace
+    from kenkon import outline, references
+    ref = tmp_path / "道路予備設計_サンプル1"
+    (ref / references.TEXT_DIR).mkdir(parents=True)
+    toc = ["目　次", "第１編 設計概要------------1-1", "第２編 道路予備設計--------2-1",
+           "第３編 打合せ記録簿--------3-1", "第４編 照査記録------------4-1", "第５編 付図--------5-1"]
+    text = "===== 報告書.pdf p.1 =====\n" + "\n".join(toc) + "\n===== 報告書.pdf p.2 =====\n第１編 設計概要\n本文。\n"
+    (ref / references.TEXT_DIR / "報告書.txt").write_text(text, encoding="utf-8")
+    doc = SimpleNamespace(pdf=ref / "報告書.pdf", chapters=[references.Chapter(1, "設計概要", 2, 2, "", "編"),
+                                                            references.Chapter(2, "道路予備設計", 3, 3, "", "編")])
+    got = outline.toc_binders(SimpleNamespace(path=ref), doc)
+    assert [(c.no, c.title, c.unit) for c in got] == [(3, "打合せ記録簿", "編"), (4, "照査記録", "編")]

@@ -972,6 +972,37 @@ def _ref_headings(r, doc) -> list[Heading]:
     return heads
 
 
+def toc_binders(r, doc) -> list:
+    """参考報告書の目次にあって、PDF に入っていない後ろの綴じる章（「第５編 打合せ記録簿」「第６編 照査記録」）。
+    本文の最後の章より後の番号で、綴じる章（binder_of）に当たるものだけ（ほかの章は中身がわからないので足さない）。"""
+    from . import pdftext
+    if not doc.chapters:
+        return []
+    last, unit = doc.chapters[-1].no, doc.chapters[-1].unit
+    pattern = references._HEN if unit == "編" else references._CHAPTER
+    txt = r.path / references.TEXT_DIR / (pdftext.text_stem(doc.pdf) + ".txt")
+    try:
+        pg = references.pages(txt.read_text(encoding="utf-8"))
+    except OSError:
+        return []
+    tocs = references._toc_pages(pg)
+    found: dict[int, str] = {}
+    for page, lines in pg:
+        if page not in tocs:
+            continue
+        for ln in lines:
+            head = references._TOC_LINE.split(ln)[0].rstrip(" -－‐…・.") if references._TOC_LINE.search(ln) else ln
+            m = pattern.match(head)
+            if m and (m.group("title") or "").strip() and ("sub" not in pattern.groupindex or not m.group("sub")):
+                n = references._num(m.group("no"))
+                found.setdefault(n, references._tidy_title(m.group("title").strip()))
+    out, n = [], last + 1
+    while n in found and binder_of(found[n]) is not None:
+        out.append(references.Chapter(n, found[n], 0, 0, "", unit))
+        n += 1
+    return out
+
+
 def _flat(title: str) -> str:
     return re.sub(r"[\s　・、（）()]+", "", re.sub(r"\[要確認[^\]]*\]", "", title))
 
@@ -1057,6 +1088,12 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
         res.notes.append(f"綴じる章の中の見出し {len(heads) - len(kept)}個（綴じた資料の見出し）は使いませんでした")
         heads[:] = kept
         res.headings = heads
+    extra_chs = toc_binders(r, doc)
+    if extra_chs:
+        heads += [Heading(1, f"第{c.no}{c.unit}", c.title, 0) for c in extra_chs]
+        res.headings = heads
+        res.notes.append("参考報告書の目次にあって PDF に入っていない綴じる章（"
+                         + "・".join(f"第{c.no}{c.unit} {c.title}" for c in extra_chs) + "）を章立てに足しました")
 
     # 章立て
     lines = ["# 報告書の章立て（案）", "",
@@ -1092,7 +1129,7 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
         if h.level == 1:
             current = groups.setdefault(h.number, [])
         current.append(h)
-    for ch in doc.chapters:
+    for ch in list(doc.chapters) + extra_chs:
         mine = groups.get(f"第{ch.no}{ch.unit}", [])
         title = mine[0].title
         out = [f"# 第{ch.no}{ch.unit} {title}", ""]
@@ -1138,7 +1175,7 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
     if force:
         # 作り直したとき、新しい章立てにない古い章の下書き（前の参考報告書の第6章など）は drafts/_前のひな形/ に移す
         from .report import chapters as _chs
-        now = {ch.no for ch in doc.chapters}
+        now = {ch.no for ch in list(doc.chapters) + extra_chs}
         old = [c.path for c in _chs(project) if c.no not in now]
         if old:
             keep = drafts / OLD_DIR
