@@ -209,6 +209,8 @@ def _toc_pages(pg: list[tuple[int, list[str]]]) -> set[int]:
             prev = True
         elif prev and sum(1 for ln in lines if _HEN.match(ln) or _CHAPTER.match(ln)) >= 2 and len(lines) < 60:
             out.add(page)
+        elif prev and sum(1 for ln in lines if _TOC_LINE.search(ln)) >= max(5, len([x for x in lines if x.strip()]) // 4):
+            out.add(page)   # 題名が画像で点線だけが残った目次の続きのページ
         else:
             prev = False
     return out
@@ -277,7 +279,7 @@ def _headings(pg: list[tuple[int, list[str]]], pattern: re.Pattern, start: int |
                     title = re.sub(r"[\s　]*[（(][^）)]*[）)]?\s*$", "", title) or title
                 if title and re.match(r"[0-9０-９.．第]", title):
                     continue  # 「第 5 章 2.2.3」「第5章 第2節」のような本文中の引用は見出しではない
-                if n and "。" not in title and not ("、" in title and len(title) > 15):  # 「成果品の内容、部数」のような短い見出しはよい
+                if n and "。" not in title and not ("、" in title and len(title) > 20):  # 「成果品の内容、部数」「付替用、管理用及び工事用道路計画」のような見出しはよい
                     found.append((k, page, n, title))
     # 1, 2, 3 … と順に並ぶものを前から拾う
     chain, want = [], (start if start is not None else (found[0][2] if found else 1))

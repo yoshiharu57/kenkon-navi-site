@@ -168,8 +168,11 @@ def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, 
             chain.append(item)
             want += 1
     first_sec = next((i for n, _, _, i in found if n == [no, 1]), None)
-    if len(chain) >= 2 and (first_sec is None or chain[0][3] < first_sec) and any(
-            n == [chain[1][0], 1] and i > chain[1][3] for n, _, _, i in found):
+    if len(chain) >= 2 and (first_sec is None or chain[0][3] < first_sec) and (any(
+            n == [chain[1][0], 1] and i > chain[1][3] for n, _, _, i in found) or (len(chain) >= 3 and any(
+            n == [chain[0][0], 1] and chain[0][3] < i < chain[1][3] for n, _, _, i in found) and not any(
+            len(n) == 2 and n[0] == chain[0][0] and i > chain[1][3] for n, _, _, i in found))):
+        # 「１．業務概要」の下の「１-１…１-３」がすべて「２．位置図」より前にあるときも（「２．」以下に項がない報告書）
         # 節の番号が章の番号でなく「１．業務概要」の番号のとき（「１．業務概要」の下に「１-１ 業務の目的」）：
         # 「１．」を節、「１-１」を項にする
         return _numbered(chain, found, tables)
@@ -271,7 +274,7 @@ def _numbered(chain, found, tables):
 
 # ---- 特記仕様書の業務内容との対比（目安） ----
 _ARTICLE = re.compile(r"^\s*第\s*[0-9０-９]+\s*条")
-_ITEM = re.compile(r"^\s*(?:[0-9０-９]{1,2}[\s　.．]|[（(][0-9０-９]{1,2}[）)]|[①-⑳]|[ア-ン][.．])[\s　]*(?P<title>[^\s　0-9０-９].*)$")
+_ITEM = re.compile(r"^\s*(?:[0-9０-９]{1,2}[\s　.．]|[（(][0-9０-９]{1,2}[）)]|[0-9０-９]{1,2}[）)]|[①-⑳]|[ア-ン][.．])[\s　]*(?P<title>[^\s　0-9０-９].*)$")
 _SKIP_ITEMS = ("報告書作成", "図面作成", "打合せ協議", "既存資料", "照査・報告書作成")
 # どの業務にもある章（業務内容の項目と言葉が合わなくても対比に出さない）
 _COMMON_CHAPTERS = ("設計計画", "資料調査", "現地", "施工計画", "数量計算", "照査", "打合せ", "チェックリスト", "概算工事費", "用地", "その他", "参考資料", "業務概要", "記録簿")
@@ -300,7 +303,7 @@ def work_items(project: Path) -> tuple[list[str], str]:
         def add(title: str) -> None:
             title = re.sub(r"[ＬL]\s*[＝=].*$", "", title)
             if 2 <= len(title) <= 20 and _JP.match(title[0]) and not re.search(r"[、。]", title):
-                if title not in items and title not in _SKIP_ITEMS:
+                if title not in items and title not in _SKIP_ITEMS and title not in ("設計内容", "業務の内容", "業務内容"):
                     items.append(title)
 
         caption, art = "", ""
@@ -328,7 +331,7 @@ def work_items(project: Path) -> tuple[list[str], str]:
                 caption = re.sub(r"[\s　]", "", mcap.group(1))   # 条の前の行の見出し「（業務内容）」
                 continue
             if _ARTICLE.match(ln):
-                inside = "業務内容" in ln or "業務内容" in caption or in_chapter
+                inside = bool(re.search(r"業務の?内容", ln + caption)) or in_chapter   # 「第３条（業務の内容）」も
                 caption = ""
                 ma = _ART_TITLE.match(ln)
                 art = ma.group("title") if ma else ""

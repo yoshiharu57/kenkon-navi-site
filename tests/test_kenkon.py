@@ -5034,3 +5034,31 @@ def test_chapter_one_only_in_toc_and_core_near():
     assert outline._near("下部工詳細設計", "下部工設計計算書") and not outline._near("橋梁詳細設計", "上部工設計計算書")
     got = references.candidates("江田 一之那珂川警察署。久那川橋と久那川橋。農道橋。", "", ["江田 一之"])
     assert "一之那珂川" not in got and "農道橋" not in got and "久那川橋" in got
+
+
+def test_toc_dotted_continuation_and_numbered_chapter_sections():
+    """題名が画像で点線だけ残った目次の続きのページは目次とみなす。「１．業務概要」の下に「１-１…」があり、
+    「２．位置図」以下に項がない章も「１．」を節・「１-１」を項にする。読点を含む見出し（20文字まで）も章にする。"""
+    from kenkon import outline, references
+    dots = ["………………………… -"] * 8 + ["概算工事費……… -", "5.", "130"]
+    pg = [(1, ["表紙"]), (2, ["＜目次＞", "第１章 業務概要 …… 1", "第２章 計画 …… 2"]), (3, dots + ["第９章　施工計画"]),
+          (4, ["第１章 業務概要"]), (5, ["本文"]), (6, ["第２章 付替用、管理用及び工事用道路計画"]), (7, ["本文"])]
+    assert 3 in references._toc_pages(pg)
+    assert [(h[2], h[3]) for h in references._hen(pg, references._CHAPTER)] == [(1, "業務概要"), (2, "付替用、管理用及び工事用道路計画")]
+    body = ["第1章 業務概要", "１．業務概要", "１-１ 業務の目的", "１-２ 業務概要", "２．位置図", "３．業務のフローチャート", "４．業務工程"]
+    heads, _ = outline.scan(1, body)
+    assert [(h.number, h.title) for h in heads] == [("1.", "業務概要"), ("1-1", "業務の目的"), ("1-2", "業務概要"),
+                                                    ("2.", "位置図"), ("3.", "業務のフローチャート"), ("4.", "業務工程")]
+
+
+def test_work_items_article_with_no(sample):
+    """「第３条（業務の内容）」の「１）砂防堰堤 １基」も業務内容の項目として読む。"""
+    from kenkon import outline
+    p = sample("design")
+    t = p / "input" / "_text"
+    t.mkdir(parents=True, exist_ok=True)
+    for f in t.glob("*特記*.txt"):
+        f.unlink()
+    (t / "特記仕様書.txt").write_text("第３条（業務の内容）\n業務の内容は次のとおりとする。\n １ 設計内容\n１）砂防堰堤 １基\n"
+                                      "２）付替用道路 １箇所\n第４条（疑義）\n", encoding="utf-8")
+    assert outline.work_items(p)[0] == ["砂防堰堤", "付替用道路"]
