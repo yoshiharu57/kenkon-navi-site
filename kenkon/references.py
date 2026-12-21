@@ -352,6 +352,52 @@ def chapters(text: str) -> tuple[list[Chapter], list[list[str]]]:
     return out, bodies
 
 
+_ALLOWED_HEAD = ("# 写してよい言葉（どの参考報告書でも「写さない言葉」の候補にしない言葉。1行に1つ。# で始まる行は説明）\n"
+                 "# 社内の技術者の氏名など。技術者名簿（projects/技術者名簿.csv）の氏名も候補にしない。\n")
+
+
+def _norm(w: str) -> str:
+    return re.sub(r"[\s　]+", "", w)
+
+
+def drop_allowed(projects: str | Path, words: list[str]) -> dict[str, list[str]]:
+    """写してよい言葉を、各参考報告書の写さない言葉から消す（言葉がまったく同じ行だけ。「高橋」を消しても「高橋東堰」は残す）。
+    {"種類/参考業務": 消した言葉} を返す。"""
+    keys = {_norm(w) for w in words if _norm(w)}
+    out: dict[str, list[str]] = {}
+    for kind, d in ref_dirs(projects):
+        path = d / WORDS_NAME
+        if not path.exists() or not keys:
+            continue
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+        keep, gone = [], []
+        for ln in lines:
+            if ln.strip() and not ln.strip().startswith("#") and _norm(ln) in keys:
+                gone.append(ln.strip())
+            else:
+                keep.append(ln)
+        if gone:
+            path.write_text("\n".join(keep).rstrip("\n") + "\n", encoding="utf-8-sig")
+            out[f"{kind}/{d.name}"] = gone
+    return out
+
+
+def add_allowed(projects: str | Path, words: list[str]) -> tuple[list[str], dict[str, list[str]]]:
+    """写してよい言葉（_参考報告書/写してよい言葉.txt）に足し、各参考報告書の写さない言葉から消す。（足した言葉, 消した言葉）。"""
+    path = ensure_root(projects) / ALLOWED_NAME
+    text = path.read_text(encoding="utf-8-sig") if path.exists() else _ALLOWED_HEAD
+    have = {_norm(w) for w in read_words(path)}
+    added = []
+    for w in words:
+        w = re.sub(r"[\s　]+", " ", str(w)).strip()
+        if w and not w.startswith("#") and _norm(w) not in have:
+            added.append(w)
+            have.add(_norm(w))
+    if added:
+        path.write_text(text.rstrip("\n") + "\n" + "\n".join(added) + "\n", encoding="utf-8-sig")
+    return added, drop_allowed(projects, words)
+
+
 def allowed_words(projects: str | Path) -> list[str]:
     """写さない言葉の候補にしない言葉：_参考報告書/写してよい言葉.txt と、技術者名簿（projects/技術者名簿.csv）の氏名・姓。"""
     out = list(read_words(Path(projects) / ROOT_NAME / ALLOWED_NAME))

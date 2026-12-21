@@ -1180,6 +1180,29 @@ def references_words_save(request: Request, csrf: str = Form(""), kind: str = Fo
     return _redirect("/references", f"{kind}／{d.name} の写さない言葉を保存しました")
 
 
+@app.get("/references/allowed", response_class=HTMLResponse)
+def references_allowed(request: Request):
+    _admin(request)
+    path = references.ensure_root(store.projects_dir()) / references.ALLOWED_NAME
+    text = path.read_text(encoding="utf-8-sig") if path.exists() else references._ALLOWED_HEAD
+    return templates.TemplateResponse(request, "reference_allowed.html", _ctx(request, text=text))
+
+
+@app.post("/references/allowed")
+def references_allowed_save(request: Request, csrf: str = Form(""), text: str = Form(""), drop: str = Form("")):
+    _check_csrf(request, csrf)
+    me = _admin(request)
+    path = references.ensure_root(store.projects_dir()) / references.ALLOWED_NAME
+    path.write_text(text.replace("\r\n", "\n").strip("\n") + "\n", encoding="utf-8-sig")
+    store.audit(me, "写してよい言葉の編集", ip=_ip(request))
+    msg = "写してよい言葉を保存しました"
+    if drop:
+        gone = references.drop_allowed(store.projects_dir(), references.read_words(path))
+        if gone:
+            msg += "。写さない言葉から消した言葉：" + "／".join(f"{k}：{'、'.join(ws)}" for k, ws in gone.items())
+    return _redirect("/references", msg)
+
+
 # ---- 管理者 ----
 
 def _admin(request: Request) -> str:

@@ -5140,3 +5140,21 @@ def test_reference_words_review(tmp_path, capsys):
     (d / references.WORDS_NAME).write_text("架空川\n架空町\n", encoding="utf-8-sig")
     st = references.review_status(d)
     assert not st["reviewed"] and st["changed"]
+
+
+def test_add_allowed_words_drops_from_reference_words(tmp_path, capsys):
+    """写してよい言葉に足すと、各参考報告書の写さない言葉の同じ言葉の行を消す（「高橋」で「高橋東堰」は消さない）。"""
+    from kenkon import cli, references
+    d = references.root(tmp_path) / "設計" / "架空設計_サンプル1"
+    d.mkdir(parents=True)
+    (d / references.WORDS_NAME).write_text("# 説明\n試験 一郎\n高橋\n高橋東堰\n架空川\n", encoding="utf-8-sig")
+    references.mark_reviewed(d, "試験 次郎")
+    cli.main(["references", "--root", str(tmp_path), "--allow", "試験　一郎", "--allow", "高橋"])
+    out = capsys.readouterr().out
+    assert "2語を足しました" in out and "試験 一郎、高橋 を消しました" in out
+    assert references.read_words(d / references.WORDS_NAME) == ["高橋東堰", "架空川"]
+    allowed = references.read_words(references.root(tmp_path) / references.ALLOWED_NAME)
+    assert allowed == ["試験 一郎", "高橋"]
+    assert references.review_status(d)["changed"]           # 見直した後に言葉が変わった
+    added, gone = references.add_allowed(tmp_path, ["高橋"])  # 2度目は足さない
+    assert added == [] and gone == {}

@@ -485,6 +485,12 @@ def test_references_page(web):
     assert references.review_status(d)["reviewed"]
     (d / references.WORDS_NAME).write_text("架空川大橋\n架空町\n", encoding="utf-8-sig")
     assert "見直した後に言葉が変わった" in admin.get("/references").text
+    # 写してよい言葉（社内の技術者の氏名など）
+    assert taro.get("/references/allowed").status_code == 403
+    assert "写してよい言葉" in admin.get("/references/allowed").text
+    r = admin.post("/references/allowed", data={"csrf": csrf, "text": "# 説明\r\n架空町\r\n", "drop": "1"}, follow_redirects=True)
+    assert "写してよい言葉を保存しました" in r.text and "架空町" in r.text
+    assert references.read_words(d / references.WORDS_NAME) == ["架空川大橋"]
     # 削除（PDF・参考報告書）
     r = admin.post("/references/delete", data={"csrf": csrf, "kind": "設計", "name": name, "file": "報告書.pdf"}, follow_redirects=True)
     assert "報告書.pdf を削除しました" in r.text and not (d / "報告書.pdf").exists()
@@ -494,7 +500,7 @@ def test_references_page(web):
     # 業務一覧には出ない
     assert "_参考報告書" not in taro.get("/").text
     acts = [a["操作"] for a in store.read_audit(20)]
-    assert "参考報告書の読み込み" in acts and "写さない言葉の編集" in acts and "参考報告書の削除" in acts and "写さない言葉の見直し" in acts
+    assert "参考報告書の読み込み" in acts and "写さない言葉の編集" in acts and "参考報告書の削除" in acts and "写さない言葉の見直し" in acts and "写してよい言葉の編集" in acts
 
 
 def test_articles_page(web):

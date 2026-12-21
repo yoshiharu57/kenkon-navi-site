@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}写してよい言葉 - 建コンナビ{% endblock %}
+{% block body %}
+<p><a href="/references">← 参考報告書に戻る</a></p>
+<h1>写してよい言葉</h1>
+<p class="note">社内の技術者の氏名など、どの参考報告書でも「写さない言葉」の候補にしない言葉。1行に1つ。# で始まる行は説明。技術者名簿の氏名も候補にしない。ここにある言葉は、下書きに残っていても整合チェックが知らせない。</p>
+<form method="post" action="/references/allowed" class="stack">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <textarea name="text" rows="24" class="code" spellcheck="false">{{ text }}</textarea>
+  <label class="check"><input type="checkbox" name="drop" value="1" checked> 各参考報告書の写さない言葉から、まったく同じ言葉の行を消す（「高橋」を消しても「高橋東堰」は残る。見直し済みの参考報告書は見直し直しを知らせる）</label>
+  <button>保存</button>
+</form>
+{% endblock %}

@@ -92,6 +92,14 @@ def cmd_references(a):
     root = Path(a.root)
     if not root.is_dir():
         sys.exit(f"フォルダがありません: {root}")
+    if a.allow:
+        added, gone = references.add_allowed(root, a.allow)
+        print(f"写してよい言葉に {len(added)}語を足しました" + (f"（{'、'.join(added)}）" if added else "（すべて既にあります）"))
+        for k, ws in gone.items():
+            print(f"  {k}：写さない言葉から {'、'.join(ws)} を消しました（見直し済みだったものは、見直し直しを知らせます）")
+        if not gone:
+            print("  写さない言葉に同じ言葉はありませんでした")
+        return
     if a.reviewed:
         kind, _, name = a.reviewed.replace("／", "/").partition("/")
         d = references.root(root) / kind / name
@@ -699,6 +707,7 @@ def main(argv=None):
     s.add_argument("--force", action="store_true", help="文字を取り出し直す（PDF を差し替えたときは自動で取り出し直す）")
     s.add_argument("--reviewed", default="", help="写さない言葉を見直したと記録する参考報告書（種類/参考業務）。--by に見直した人")
     s.add_argument("--by", default="", help="--reviewed のときの見直した人の氏名")
+    s.add_argument("--allow", action="append", default=[], help="写してよい言葉（社内の技術者の氏名など）に足し、各参考報告書の写さない言葉から消す（何度でも指定できる）")
     s.set_defaults(func=cmd_references)
 
     s = sub.add_parser("staff", help="技術者の配置（業務ごとの体制）と資格の有効期限の一覧を作る（共通仕様書 第1107条〜第1109条）")
