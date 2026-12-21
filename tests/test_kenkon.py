@@ -5158,3 +5158,12 @@ def test_add_allowed_words_drops_from_reference_words(tmp_path, capsys):
     assert references.review_status(d)["changed"]           # 見直した後に言葉が変わった
     added, gone = references.add_allowed(tmp_path, ["高橋"])  # 2度目は足さない
     assert added == [] and gone == {}
+
+
+def test_marked_items_keep_reference_separator():
+    """§の下の項の番号は参考報告書の区切りのまま（「3.1 縦断設計」は「3.1」、「１-１ 業務の目的」は「1-1」）。"""
+    from kenkon import outline
+    heads, _ = outline.scan(3, ["§１．設計条件", "本文。", "§２.縦横断設計", " 2.1 縦断設計", "本文。", "2.2 横断設計", "本文。", "§３．舗装設計"])
+    assert [(h.number, h.title) for h in heads][1:4] == [("§2", "縦横断設計"), ("2.1", "縦断設計"), ("2.2", "横断設計")]
+    heads, _ = outline.scan(1, ["§１ 概要", "１-１ 業務の目的", "本文。", "１-２ 業務概要", "§２ 条件"])
+    assert [h.number for h in heads][:3] == ["§1", "1-1", "1-2"]

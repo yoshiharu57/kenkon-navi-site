@@ -166,7 +166,7 @@ def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, 
             want = item[0] + 1
     first_sec = next((i for n, _, _, i in found if len(n) == 2 and n[0] == no), None)
     if len(mchain) >= 2 and (first_sec is None or mchain[0][3] < first_sec):
-        return _marked(mchain, found, singles, tables)
+        return _marked(mchain, found, singles, tables, body)
     chain, want = [], 1
     for item in singles:
         if item[0] == want:
@@ -180,7 +180,7 @@ def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, 
         # 「１．業務概要」の下の「１-１…１-３」がすべて「２．位置図」より前にあるときも（「２．」以下に項がない報告書）
         # 節の番号が章の番号でなく「１．業務概要」の番号のとき（「１．業務概要」の下に「１-１ 業務の目的」）：
         # 「１．」を節、「１-１」を項にする
-        return _numbered(chain, found, tables)
+        return _numbered(chain, found, tables, body)
     out, at, sec, sub, paren, lost = [], [], 0, 0, 0, False
     for nums, title, page, idx in found:
         if len(nums) == 2 and nums[0] == no and (nums[1] == sec + 1 or (
@@ -201,7 +201,7 @@ def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, 
             out.append(Heading(3, f"（{paren}）", title, page))
             at.append(idx)
     if not out and len(chain) >= 2:
-        return _numbered(chain, found, tables)
+        return _numbered(chain, found, tables, body)
     if out and len(chain) >= 2:
         # 節の下の「1. 橋梁緒元」「2. 点検・調査履歴」…（項がない節で、1 から順に2つ以上並ぶものだけ）
         secs = [(i, h) for i, h in zip(at, out) if h.level == 2]
@@ -243,7 +243,16 @@ def _run(items, lo, hi):
     return out
 
 
-def _marked(mchain, found, singles, tables):
+def _sep(body: list[str] | None, idxs: list[int]) -> str:
+    """「3.1 縦断設計」「１-１ 業務の目的」の番号の区切り（参考報告書と同じにする。点があれば「.」、なければ「-」）。"""
+    for i in idxs:
+        m = re.match(r"^\s*[0-9０-９]{1,2}\s*([.．\-－])", body[i]) if body and 0 <= i < len(body) else None
+        if m and m.group(1) in ".．":
+            return "."
+    return "-"
+
+
+def _marked(mchain, found, singles, tables, body=None):
     """「§１．設計条件」を節（「§1」）、その下の「（１）…」か「１．…」（先に出てくる方）を項にする。"""
     parens = [(n[0], t, pg, i) for n, t, pg, i in found if len(n) == 1]
     out, at = [], []
@@ -254,7 +263,7 @@ def _marked(mchain, found, singles, tables):
         a, b = _run(parens, bounds[j], bounds[j + 1]), _run(singles, bounds[j], bounds[j + 1])
         # 「§１ 業務概要及び適用基準」の下の「１-１ 業務の目的」「１-２ 業務概要」（§の番号-項の番号）
         c = _run([(n[1], t, pg, i) for n, t, pg, i in found if len(n) == 2 and n[0] == k], bounds[j], bounds[j + 1])
-        runs = [(x, f) for x, f in ((a, "（{}）"), (b, "{}."), (c, f"{k}-{{}}")) if len(x) >= 2]
+        runs = [(x, f) for x, f in ((a, "（{}）"), (b, "{}."), (c, f"{k}{_sep(body, [i for *_, i in c])}{{}}")) if len(x) >= 2]
         use, fmt = min(runs, key=lambda r: r[0][0][3]) if runs else ([], "")
         if len(use) < 2:
             continue
@@ -264,19 +273,22 @@ def _marked(mchain, found, singles, tables):
     return out, _owners(out, at, tables)
 
 
-def _numbered(chain, found, tables):
+def _numbered(chain, found, tables, body=None):
     """「１．業務概要」を節（「1.」）、その下の「１-１ 業務の目的」を項（「1-1」）にする。"""
     out, at = [], []
     bounds = [idx for _, _, _, idx in chain] + [10 ** 9]
     for j, (k, title, page, idx) in enumerate(chain):
         out.append(Heading(2, f"{k}.", title, page))
         at.append(idx)
-        sub = 0
+        sub, items = 0, []
         for nums, t, pg, i in found:
             if bounds[j] < i < bounds[j + 1] and len(nums) == 2 and nums[0] == k and nums[1] == sub + 1:
                 sub = nums[1]
-                out.append(Heading(3, f"{k}-{sub}", t, pg))
-                at.append(i)
+                items.append((sub, t, pg, i))
+        sep = _sep(body, [i for *_, i in items])
+        for sub, t, pg, i in items:
+            out.append(Heading(3, f"{k}{sep}{sub}", t, pg))
+            at.append(i)
     return out, _owners(out, at, tables)
 
 
