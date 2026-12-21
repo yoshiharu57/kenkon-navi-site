@@ -149,6 +149,11 @@ def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, 
                     singles.append((references._num(mn.group("no")), title, page, idx))
             continue
         title = m.group("title").strip()
+        if re.search(r"(?:の|及び|および|と|・|、)$", re.sub(r"[\s　]", "", title)):
+            # 「２－１ 計画路線の」「位置づけ」のように題名が2行に分かれたとき
+            nxt = next((x for x in body[idx + 1:idx + 3] if x.strip()), "").strip()
+            if nxt and len(nxt) <= 12 and _JP.match(nxt[0]) and not re.search(r"[。、0-9０-９]", nxt):
+                title = title + nxt
         if not (_JP.match(title[0]) or title[0] in "（(「【") or "。" in title or ("、" in title and len(title) > 15):
             continue
         found.append((_nums(m.group("nums")), title, page, idx))

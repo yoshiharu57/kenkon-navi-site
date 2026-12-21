@@ -5064,3 +5064,13 @@ def test_work_items_article_with_no(sample):
     (t / "特記仕様書.txt").write_text("第３条（業務の内容）\n業務の内容は次のとおりとする。\n １ 設計内容\n１）砂防堰堤 １基\n"
                                       "２）付替用道路 １箇所\n第４条（疑義）\n", encoding="utf-8")
     assert outline.work_items(p)[0] == ["砂防堰堤", "付替用道路"]
+
+
+def test_two_line_section_title_and_generic_crossings():
+    """「２－１ 計画路線の」「位置づけ」のように2行に分かれた節の題名をつなぐ。「T字交差点」「一丁目交差点」は候補にしない。"""
+    import re
+    from kenkon import outline, references
+    heads, _ = outline.scan(2, ["２．設計区間の現況", "２－１ 計画 路線の", "位置づけ ", "本文。", "２－２ 周辺状況"])
+    assert [re.sub(r"\s", "", h.title) for h in heads] == ["計画路線の位置づけ", "周辺状況"]
+    got = references.candidates("No.4付近T字交差点、T字交差点、しらさぎ一丁目交差点、一丁目交差点。", "", [])
+    assert "字交差点" not in got and "一丁目交差点" not in got
