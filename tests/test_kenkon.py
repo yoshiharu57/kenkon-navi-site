@@ -5008,3 +5008,16 @@ def test_scan_spaced_headings_and_masks():
     text = "契約番号 207-012345\n協議には山田氏、川上氏が出席した。\n主要地方道大田原氏\n家線\n"
     got = references.candidates(text, "契約番号 207-012345\n令和7年度 環境調査業務委託\n", [])
     assert "207-012345" in got and "山田" in got and "川上" in got and "大田原" not in got
+
+
+def test_hen_with_subnumbers_and_bare_section_marks():
+    """「第2-1編 線形計算書（上部工）」「第2-2編 …（下部工）」は1つの編、「§１．」だけの行は次の行を題名にする。一般的な「○○橋」は候補にしない。"""
+    from kenkon import outline, references
+    pg = [(1, ["表紙"]), (2, ["第１編 設計概要"]), (3, ["本文"]), (4, ["第2-1編 線形計算書（上部工）"]), (5, ["本文"]),
+          (6, ["第2-2編 線形計算書（下部工）"]), (7, ["本文"]), (8, ["第３編 上部工設計計算書"]), (9, ["本文"])]
+    heads = references._headings(pg, references._HEN)
+    assert [(h[2], h[3]) for h in heads] == [(1, "設計概要"), (2, "線形計算書"), (3, "上部工設計計算書")]
+    secs, _ = outline.scan(2, ["第2編 線形計算書", "§１．", "大座標", "本文", "§２． ラインの設定"])
+    assert [(h.number, h.title) for h in secs] == [("§1", "大座標"), ("§2", "ラインの設定")]
+    got = references.candidates("新柳原橋の架設後橋と斜角橋、上部工橋は新柳原橋である。足利市市", "", [])
+    assert "新柳原橋" in got and not {"架設後橋", "斜角橋", "上部工橋", "足利市市"} & set(got)

@@ -111,6 +111,11 @@ def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, 
         if references._TOC_LINE.search(ln):
             continue
         mm = references._SECTION_MARK.match(ln)
+        if not mm and re.match(r"^\s*§\s*[0-9０-９]{1,2}\s*[.．、]?\s*$", ln):
+            # 「§１．」だけの行の次の行が題名（「大座標」）
+            nxt = next((x for x in body[idx + 1:idx + 3] if x.strip()), "")
+            if nxt and not _PAGE.match(nxt.strip()) and len(nxt.strip()) <= 30 and "。" not in nxt and not re.match(r"^\s*[§0-9０-９]", nxt):
+                mm = references._SECTION_MARK.match(ln.rstrip() + " " + nxt.strip())
         if mm:   # 編の中の「§１．設計条件」
             marks.append((references._num(mm.group("no")), mm.group("title").strip(), page, idx))
             continue
