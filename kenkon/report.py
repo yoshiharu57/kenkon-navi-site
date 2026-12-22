@@ -46,6 +46,12 @@ class Result:
         return sum(c.pending for c in self.chapters)
 
 
+def written(text: str) -> str:
+    """下書きのうち技術者・AI 担当が書いたところ（まだ書いていないひな形の「- 設計条件：[要確認]」の一覧の行と、
+    [要確認：…] の案内・手がかりの言葉を除く）。言葉の有無で書いたかを見るチェックに使う。"""
+    text = "\n".join(ln for ln in text.splitlines() if not re.search(r"：\s*\[要確認\]\s*$", ln))
+    return re.sub(r"\[要確認[^\]]*\]", "", text)
+
 def _no(text: str) -> int:
     return int(unicodedata.normalize("NFKC", text))
 

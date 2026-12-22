@@ -162,7 +162,8 @@ def _flat(text: str) -> str:
 
 
 def find_words(items: list[Item], drafts: list[Path]) -> dict[str, list[str]]:
-    texts = [(f.name, _flat(f.read_text(encoding="utf-8", errors="replace"))) for f in drafts]
+    from .report import written   # ひな形の [要確認：…] の言葉は書いたものに数えない
+    texts = [(f.name, _flat(written(f.read_text(encoding="utf-8", errors="replace")))) for f in drafts]
     out = {}
     for x in items:
         t = x.topic

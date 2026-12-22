@@ -5322,3 +5322,21 @@ def test_outline_summary_checklist_and_roadwork_ignores_placeholders(tmp_path):
     assert texts and "主要材料" not in texts[0][1] and "第6804条" not in texts[0][1]
     (p / "drafts" / "報告書_第1章_設計概要書.md").write_text("# 第1章 設計概要書\n\n主要材料、工事数量の総括は表-1のとおりである。\n", encoding="utf-8")
     assert "主要材料" in roadwork._texts(p, summary_only=True)[0][1]
+
+
+def test_written_text_ignores_placeholders(tmp_path):
+    """言葉の有無で書いたかを見るチェックは、ひな形の [要確認：…] の案内・手がかりと「- 項目：[要確認]」の一覧の言葉を数えない。"""
+    import json
+    from kenkon import conditions, ledger, report
+    assert report.written("本文。\n- 設計条件：[要確認]\n[要確認：今回の資料の手がかり：特記 p.1「NETIS」]\nNETIS を検討した。") \
+        == "本文。\n\nNETIS を検討した。"
+    p = tmp_path / "R1_試し"
+    (p / "drafts").mkdir(parents=True)
+    (p / "ledger.json").write_text(json.dumps({"業務番号": "1", "業務名": "道路予備設計業務委託 試行線", "業務区分": "設計"},
+                                               ensure_ascii=False), encoding="utf-8")
+    (p / "drafts" / "報告書_第1章_設計.md").write_text("# 第1章\n\n[要確認：今回の資料の手がかり：特記 p.2「新技術（NETIS）の活用」]\n",
+                                                   encoding="utf-8")
+    found = {d.name: d.found for d in conditions.deliverables(p, ledger.load(p))}
+    assert not found["新技術・新工法の活用の検討（NETIS 等）"]
+    (p / "drafts" / "報告書_第1章_設計.md").write_text("# 第1章\n\n新技術（NETIS）の活用を比較した。\n", encoding="utf-8")
+    assert {d.name: d.found for d in conditions.deliverables(p, ledger.load(p))}["新技術・新工法の活用の検討（NETIS 等）"]
