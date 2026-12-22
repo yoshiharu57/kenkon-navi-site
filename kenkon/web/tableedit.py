@@ -1,4 +1,4 @@
-"""記録の表（drafts/ などの CSV）を、画面の表でそのまま書くための読み書き。
+"""記録の表（drafts/・env/・bridge/・photos/ の CSV）を、画面の表でそのまま書くための読み書き。
 
 - 列は CSV の見出しのまま。値は判断せず、書いたとおりに入れる。日付として読めない値は保存したうえで知らせる。
 - まだない記録は、各コマンドの列で空の表を出し、保存したときに作る。
@@ -17,8 +17,8 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-from .. import (basis, changes, conditions, ecodesign, envplan, incidents, infosec, inquiries, liaison, loans, meeting_items, planchange,
-                privacy, repairs, sitework, subcontract, submittals, thirdparty)
+from .. import (basis, bridge, changes, conditions, ecodesign, env, envplan, incidents, infosec, inquiries, liaison, loans, meeting_items, monthly,
+                photobook, planchange, privacy, repairs, sitework, subcontract, submittals, thirdparty)
 
 MAX_ROWS = 2000
 ALL, D, B, E = ("設計", "橋梁点検", "環境調査"), ("設計",), ("橋梁点検",), ("環境調査",)
@@ -34,6 +34,13 @@ class Table:
     action: str               # 書いたあとに押すボタン（progress.BUTTONS のキー）
     kinds: tuple[str, ...] = ALL
     choices: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    area: str = "drafts"
+    reuse: tuple[str, ...] = ()     # 同じ言葉をくり返し書く列。表にある言葉から選べるようにする
+    note: str = ""
+
+    @property
+    def path(self) -> str:
+        return f"{self.area}/{self.name}"
 
 
 TABLES = {t.name: t for t in (
@@ -62,6 +69,14 @@ TABLES = {t.name: t for t in (
     Table(changes.LIST_NAME, "業務内容の変更", changes.COLUMNS, "changes"),
     Table(planchange.LIST_NAME, "変更業務計画書", planchange.COLUMNS, "planchange", ALL, {"区分": ("提出", "不要と判断")}),
     Table(repairs.LIST_NAME, "修補の指示と完了", repairs.COLUMNS, "repairs"),
+    Table(monthly.LIST_NAME, "履行状況（実績の進捗率・実施内容）", monthly.COLUMNS, "monthly", ALL, reuse=("報告月", "作業"),
+          note="報告月は 2026-10 のように書く。月ごとの行は「履行状況報告書を作る」を押すと工程データから入る。実績は技術者が書く。"),
+    Table("observations.csv", "確認記録（確認した種）", env.OBS_COLUMNS, "env", E, area="env", reuse=("調査時期", "地点", "分類群", "和名"),
+          note="和名は、ひらがな・表記のゆれを「確認種リスト・重要種照合を作る」がそろえる。重要種の確認位置は取扱注意。"),
+    Table(bridge.LIST_NAME, "橋梁一覧（諸元・点検予定日）", bridge.LIST_COLUMNS, "bridge", B, {"前回の区分": ("I", "II", "III", "IV")}, area="bridge",
+          reuse=("路線名", "所在地", "管理者名", "橋梁形式"), note="点検調書を作ると、一覧の橋ごとに点検データができる（既にある点検データは書き換えない）。"),
+    Table(photobook.LIST_NAME, "写真の説明（写真台帳）", tuple(photobook.COLUMNS), "photos", area="photos", reuse=("撮影場所",),
+          note="photos/ にある写真の行は「写真台帳を作る」を押すと入る。並べた順に台帳になる。"),
 )}
 # 名前が日・期限で終わっていても、日付を1つだけ書く欄ではないもの
 _NOT_DAY = {"実施日"}
@@ -69,6 +84,25 @@ _NOT_DAY = {"実施日"}
 
 class TableError(ValueError):
     pass
+
+
+def known(rel: str) -> Table | None:
+    """業務フォルダからのパス → 決まった記録の表。"""
+    t = TABLES.get(rel.rsplit("/", 1)[-1])
+    return t if t is not None and t.path == rel else None
+
+
+def choices(table: Table | None, head: list[str], rows: list[list[str]]) -> dict[str, tuple[str, ...]]:
+    """列 → 選べる言葉。くり返し書く列は、表にもう書いてある言葉（多すぎるときは出さない）。"""
+    if table is None:
+        return {}
+    out = dict(table.choices)
+    for n, c in enumerate(head):
+        if c in table.reuse:
+            words = tuple(dict.fromkeys(r[n] for r in rows if r[n]))
+            if len(words) <= 300:
+                out[c] = words
+    return out
 
 
 def is_day(column: str, name: str = "") -> bool:
@@ -89,10 +123,10 @@ def _one_line(v) -> str:
 def read(path: Path) -> tuple[list[str], list[list[str]]]:
     """（見出し, 行）。まだない記録は決まった列で空の表。列の数が合わない行があれば、黙って値を落とさずに TableError。"""
     if not path.is_file():
-        known = TABLES.get(path.name)
-        if known is None or path.parent.name != "drafts":
+        table = known(f"{path.parent.name}/{path.name}")
+        if table is None:
             raise TableError(f"{path.name} がありません")
-        return list(known.columns), []
+        return list(table.columns), []
     raw = path.read_bytes()
     try:
         text = raw.decode("utf-8-sig")

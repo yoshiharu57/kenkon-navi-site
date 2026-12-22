@@ -29,7 +29,7 @@ from fastapi.templating import Jinja2Templates
 
 from .. import __version__, outline, tables, todo, agenda, articles, kinds, deliverables, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
-from . import bridgeedit, quantityedit, scheduleedit, store, tableedit
+from . import bridgeedit, deliveryedit, quantityedit, scheduleedit, store, tableedit
 
 HERE = Path(__file__).resolve().parent
 COOKIE = "kenkon_session"
@@ -577,15 +577,16 @@ def table_page(request: Request, folder: str, path: str):
     if target.suffix.lower() != ".csv":
         raise NotAllowed("表で編集できるのは CSV だけです")
     rel = target.relative_to(p.resolve()).as_posix()
-    known = tableedit.TABLES.get(target.name) if rel == f"drafts/{target.name}" else None
+    known = tableedit.known(rel)
     try:
         head, rows = tableedit.read(target)
     except tableedit.TableError as e:
         return _redirect(f"/p/{quote(folder)}/edit?path={quote(rel)}" if target.is_file() else f"/p/{quote(folder)}", str(e), "err")
-    cols = [{"name": c, "day": tableedit.is_day(c, target.name), "choices": (known.choices if known else {}).get(c, ())} for c in head]
+    words = tableedit.choices(known, head, rows)
+    cols = [{"name": c, "day": tableedit.is_day(c, target.name), "choices": words.get(c, ())} for c in head]
     return templates.TemplateResponse(request, "table.html", _ctx(
         request, folder=folder, path=rel, label=known.label if known else target.name, cols=cols, rows=rows, seen=tableedit.digest(target),
-        exists=target.is_file(), action=known.action if known else "", button=progress.BUTTONS.get(known.action, "") if known else ""))
+        exists=target.is_file(), hint=known.note if known else "", action=known.action if known else "", button=progress.BUTTONS.get(known.action, "") if known else ""))
 
 
 @app.post("/p/{folder}/table")
@@ -608,7 +609,7 @@ def table_save(request: Request, folder: str, csrf: str = Form(""), path: str = 
     level = "ok"
     if bad:
         msg, level = msg + f"。日付として読めない欄があります：{'、'.join(bad[:3])}{' ほか' if len(bad) > 3 else ''}（2026-10-05 のように書く）", "warn"
-    known = tableedit.TABLES.get(target.name) if rel == f"drafts/{target.name}" else None
+    known = tableedit.known(rel)
     if then == "run" and known:       # 書いた記録から、つづけて管理表（Excel）を作り直す
         try:
             made = _run(p, known.action, "", "", False)
@@ -716,10 +717,8 @@ def quantity_save(request: Request, folder: str, csrf: str = Form(""), path: str
     p = _project(request, folder)
     target, rel = _quantity_file(p, path)
     back = f"/p/{quote(folder)}/quantity?path={quote(rel)}"
-    if tableedit.digest(target) != seen:      # 種別の数が変わると書いた欄と合わないので、先に確かめる
-        return _redirect(back, "この数量計算データは、画面を開いたあとに書き換えられています（保存していません）。いまの内容を出したので、書き直してください", "err")
     try:
-        got = quantityedit.clean(json.loads(data), quantityedit.read(target))
+        got = quantityedit.clean(json.loads(data))
     except ValueError:
         return _redirect(back, "画面の内容を受け取れませんでした（保存していません）。開き直してください", "err")
     try:
@@ -733,6 +732,46 @@ def quantity_save(request: Request, folder: str, csrf: str = Form(""), path: str
         store.audit(_user(request), "実行:quantity", folder, made[:300], _ip(request))
         msg += "。" + made
     return _redirect(back, msg, level)
+
+
+def _delivery_view(request: Request, folder: str, p: Path, rows: list[list[str]], seen: str, error: str = ""):
+    checks, unused = deliveryedit.checks(p)
+    return templates.TemplateResponse(request, "delivery.html", _ctx(
+        request, folder=folder, rows=rows, cols=deliveryedit.COLUMNS, seen=seen, error=error, checks=checks, unused=unused,
+        files=deliveryedit.files(p), path=delivery.FILE.as_posix(), exists=(p / delivery.FILE).is_file()))
+
+
+@app.get("/p/{folder}/delivery", response_class=HTMLResponse)
+def delivery_page(request: Request, folder: str):
+    """成果品の構成（名称・部数・ファイル）を画面の表で書く。"""
+    p = _project(request, folder)
+    try:
+        rows = deliveryedit.read(p, ledger.load(p).data)
+    except bridgeedit.NeedText as e:
+        return _redirect(f"/p/{quote(folder)}/edit?path={quote(delivery.FILE.as_posix())}", str(e), "err")
+    return _delivery_view(request, folder, p, rows, tableedit.digest(p / delivery.FILE))
+
+
+@app.post("/p/{folder}/delivery")
+def delivery_save(request: Request, folder: str, csrf: str = Form(""), seen: str = Form(""), data: str = Form(""), then: str = Form("")):
+    _check_csrf(request, csrf)
+    p = _project(request, folder)
+    back = f"/p/{quote(folder)}/delivery"
+    try:
+        rows = deliveryedit.clean(json.loads(data))
+    except ValueError:
+        return _redirect(back, "表を受け取れませんでした（保存していません）。画面を開き直してください", "err")
+    try:
+        n = deliveryedit.save(p, rows, seen)
+    except delivery.DeliveryError as e:       # 書いた内容を消さずに、直すところを知らせる
+        return _delivery_view(request, folder, p, rows, seen, str(e))
+    store.audit(_user(request), "編集", folder, delivery.FILE.as_posix(), _ip(request))
+    msg = f"保存しました（成果品 {n}件）"
+    if then == "run":
+        made = _run(p, "delivery", "", "", False)
+        store.audit(_user(request), "実行:delivery", folder, made[:300], _ip(request))
+        msg += "。" + made[:500]
+    return _redirect(back, msg)
 
 
 def _schedule_view(request: Request, folder: str, p: Path, data: dict, seen: str, error: str = ""):
@@ -779,15 +818,17 @@ def schedule_save(request: Request, folder: str, csrf: str = Form(""), seen: str
 
 def _source_link(folder: str, p: Path, source: str) -> str:
     """もとの記録を直す画面。業務台帳は台帳の画面、記録のファイルがあれば編集の画面。まだなければ業務の画面（作るボタン）。"""
-    m = re.search(r"((?:drafts|schedule|delivery|quantities)/[^\s（）、*]+\.(?:csv|yaml))", source)
+    m = re.search(r"((?:drafts|schedule|delivery|quantities|env|bridge|photos)/[^\s（）、*]+\.(?:csv|yaml))", source)
     if "点検データ" in source:
         first = next(iter(bridge.data_files(p)), None)
         return f"/p/{quote(folder)}/bridge?path={quote(first.relative_to(p).as_posix())}" if first else f"/p/{quote(folder)}"
+    if m and m.group(1) == delivery.FILE.as_posix():
+        return f"/p/{quote(folder)}/delivery"
     if "工程" in source and (m is None or m.group(1) == schedule.FILE.as_posix()):
         return f"/p/{quote(folder)}/schedule"
     if m and (p / m.group(1)).is_file():
         return f"/p/{quote(folder)}/{'table' if m.group(1).endswith('.csv') else 'edit'}?path={quote(m.group(1))}"
-    if m and m.group(1).removeprefix("drafts/") in tableedit.TABLES:      # まだない記録は、空の表から書き始める
+    if m and tableedit.known(m.group(1)):      # まだない記録は、空の表から書き始める
         return f"/p/{quote(folder)}/table?path={quote(m.group(1))}"
     return f"/p/{quote(folder)}/ledger" if "業務台帳" in source else f"/p/{quote(folder)}"
 

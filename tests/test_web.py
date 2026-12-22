@@ -1075,7 +1075,8 @@ def test_quantity_edit_page(web):
     items = quantity.load(f)[1]
     assert items[0].subtotal == quantity.load(src / f.name)[1][0].subtotal + Decimal("62.3")       # 10×2.5^2 − 2×0.1
     assert len(items) == n and (items[-1].kind, items[-1].total) == ("床掘り", quantity.round_half_up(Decimal("50"), items[-1].digits))
-    assert "書き換えられています" in taro.post(url, data={"csrf": csrf, "path": path, "seen": seen, "data": "{}"}, follow_redirects=True).text
+    r = post({"0/規格": "別の人より後の規格"}, seen=seen)                 # 先に書き換えられていても、書いた内容は画面に残す
+    assert "書き換えられています" in r.text and "別の人より後の規格" in r.text and "別の人より後の規格" not in f.read_text(encoding="utf-8")
     assert "受け取れませんでした" in taro.post(url, data={"csrf": csrf, "path": path, "seen": tableedit.digest(f), "data": "{}"}, follow_redirects=True).text
     assert qe._num("0.10") == 0.1 and qe._num("12345678901234567890.5") == "12345678901234567890.5" and qe.parse_values("t:0.30", "") == {"t": 0.3}
     f.write_text("工種一覧:\n  - {工種: 土工, 種別: 掘削, 断面積列: 掘削, 断面表: [{測点: No.0, 追加距離: 0, 掘削: 1, 盛土: 2}]}\n", encoding="utf-8")
@@ -1084,3 +1085,81 @@ def test_quantity_edit_page(web):
     assert "数量計算（quantities/舗装.yaml）" in r.text
     for ng in ("quantities/ない.yaml", "ledger.json", "schedule/工程表.yaml"):
         assert taro.get(url, params={"path": ng}).status_code == 403
+
+
+def test_table_edit_other_areas(web):
+    """確認記録・橋梁一覧・写真台帳・履行状況も画面の表で書ける。くり返す言葉は表から選べる。"""
+    import json
+    from kenkon import bridge, env
+    from kenkon.web import tableedit
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+
+    def start(number, kind):
+        taro.post("/projects", data={"csrf": csrf, "number": number, "name": "架空業務", "kind": kind})
+        return f"{number}_架空業務", store.projects_dir() / f"{number}_架空業務"
+
+    def post(folder, p, path, rows, then=""):
+        return taro.post(f"/p/{folder}/table", data={"csrf": csrf, "path": path, "seen": tableedit.digest(p / path), "data": json.dumps(rows), "then": then},
+                         follow_redirects=True)
+
+    folder, p = start("R8-020", "環境調査")
+    top, path = taro.get(f"/p/{folder}").text, "env/observations.csv"
+    assert "確認記録（確認した種）" in top and "橋梁一覧（諸元" not in top and "履行状況（" in top
+    r = post(folder, p, path, [["春季", "St.1", "魚類", "おいかわ", "", "12", ""], ["春季", "St.2", "魚類", "ギンブナ", "", "3", "網"]], "run")
+    assert "保存しました（2行）" in r.text and '<option value="St.2">' in r.text and (p / "output" / "確認種リスト.xlsx").exists()
+    assert [x.name for x in env.load_observations(p / path)[0]] == ["オイカワ", "ギンブナ"]
+    folder, p = start("R8-021", "橋梁点検")
+    path = f"bridge/{bridge.LIST_NAME}"
+    row = {"No.": "1", "橋梁名": "架空一号橋", "前回点検年月日": "令和3年10月5日", "前回の区分": "II", "点検予定日": "2026/10/5"}
+    r = post(folder, p, path, [[row.get(c, "") for c in bridge.LIST_COLUMNS]], "run")
+    assert (p / "bridge" / "01_架空一号橋.yaml").exists() and bridge.read_list(p / path)[0]["点検予定日"] == "2026-10-05"
+    assert "写真の説明（写真台帳）" in taro.get(f"/p/{folder}/table", params={"path": "photos/写真台帳.csv"}).text
+    assert tableedit.known("env/橋梁一覧.csv") is None and tableedit.known("drafts/observations.csv") is None
+
+
+def test_delivery_edit_page(web):
+    """成果品の構成を画面の表で書く。名称が空欄の行は上の成果品のファイル。書き忘れ・入れ忘れを知らせる。"""
+    import json
+    from kenkon import delivery
+    from kenkon.web import tableedit
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-022", "name": "成果品", "kind": "設計"})
+    folder = "R8-022_成果品"
+    p, url = store.projects_dir() / folder, f"/p/{folder}/delivery"
+    d = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    d["成果品"] = ["報告書", "設計図"]
+    (p / "ledger.json").write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    (p / "delivery").mkdir(exist_ok=True)
+    for n in ("平面図, その1.pdf", "縦断図.pdf", "予備.pdf"):
+        (p / "delivery" / n).write_bytes(b"%PDF-1.4")
+    f = p / delivery.FILE
+    page = taro.get(url).text
+    assert ">設計図</textarea>" in page and '<option value="delivery/縦断図.pdf">' in page and not f.exists()
+
+    def post(rows, seen=None, then=""):
+        return taro.post(url, data={"csrf": csrf, "seen": tableedit.digest(f) if seen is None else seen, "data": json.dumps(rows), "then": then}, follow_redirects=True)
+
+    for bad, why in (([["", "", "delivery/縦断図.pdf", ""]], "名称を書いて"), ([["設計図", "1", "", ""], ["", "2", "delivery/縦断図.pdf", ""]], "名称を書いた行に")):
+        r = post(bad)
+        assert why in r.text and "保存していません" in r.text and "delivery/縦断図.pdf" in r.text and not f.exists()
+    good = [["設計図", "2", "delivery/平面図, その1.pdf", "A1: 二つ折り"], ["", "", "delivery/縦断図.pdf", ""], ["", "", "", ""]]
+    r = post(good)
+    assert "保存しました（成果品 1件）" in r.text and "指摘なし" in r.text and "<li>delivery/予備.pdf</li>" in r.text
+    it = delivery.load(p)[0]
+    assert (it.name, it.copies, it.files, it.note) == ("設計図", "2", ["delivery/平面図, その1.pdf", "delivery/縦断図.pdf"], "A1: 二つ折り")
+    assert f.read_text(encoding="utf-8").startswith("# 成果品の構成")
+    before = delivery.load(p)
+    from kenkon.web import deliveryedit
+    post(deliveryedit.read(p, {}))
+    assert delivery.load(p) == before                                   # そのまま保存しても同じ
+    post(good, then="run")
+    assert list((p / "output").glob("成果品_*.zip"))
+    assert "書き換えられています" in post(good, seen="x").text
+    assert "ファイルがありません" in post([["報告書", "", "output/ない.docx", ""]]).text
+    assert "表を受け取れませんでした" in post({"a": 1}).text
+    f.write_text("成果品:\n  - {名称: 報告書, 担当: 二班}\n", encoding="utf-8")
+    assert "画面の表にない項目" in taro.get(url).text

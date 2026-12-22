@@ -105,3 +105,4 @@ details.part{border:1px solid var(--line);border-radius:8px;padding:8px 14px;mar
 details.part>summary{font-weight:bold;cursor:pointer}
 .check-row{display:flex;gap:8px;align-items:center}
 td.num{text-align:right;white-space:nowrap}
+.delivery th:nth-child(2){width:70px}.delivery th:nth-child(3){width:45%}

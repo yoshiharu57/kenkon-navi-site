@@ -72,10 +72,13 @@ def read(path: Path) -> dict:
     return {"fields": fields, "sheets": sheets, "count": len(items)}
 
 
-def clean(data, now: dict) -> dict:
-    """画面から受け取った内容。形が違えば ValueError。"""
+def clean(data) -> dict:
+    """画面から受け取った内容。形が違えば ValueError。種別の数は表の名前（計算:0…）から数える（開いたあとに増減していても、書いた内容を出し直せる）。"""
     fields, sheets = (data.get("@"), {k: v for k, v in data.items() if k != "@"}) if isinstance(data, dict) else (None, None)
-    if not isinstance(fields, dict) or set(fields) != set(now["fields"]) or set(sheets) != set(now["sheets"]) \
+    count = len(sheets or ()) // 2 - 1
+    want = {"表題", "区間", *(f"{n}/{k}" for n in range(count + 1) for k in (*FIELDS, "消す"))}
+    if not isinstance(fields, dict) or not 0 <= count < MAX_ITEMS or set(fields) != want \
+            or set(sheets) != {f"{k}:{n}" for n in range(count + 1) for k in ("計算", "断面")} \
             or not all(isinstance(v, str) for v in fields.values()):
         raise ValueError("画面の内容を受け取れませんでした")
     for name, rows in sheets.items():
@@ -84,7 +87,7 @@ def clean(data, now: dict) -> dict:
                 isinstance(r, list) and len(r) == w and all(isinstance(c, str) for c in r) for r in rows):
             raise ValueError("画面の内容を受け取れませんでした")
     return {"fields": {k: _one_line(v) for k, v in fields.items()},
-            "sheets": {n: [[_one_line(c) for c in r] for r in rows if any(c.strip() for c in r)] for n, rows in sheets.items()}, "count": now["count"]}
+            "sheets": {n: [[_one_line(c) for c in r] for r in rows if any(c.strip() for c in r)] for n, rows in sheets.items()}, "count": count}
 
 
 def _num(text: str):
