@@ -59,8 +59,8 @@ def render(md: str) -> str:
         fig = IMAGE.fullmatch(s)
         if fig:      # 表の差し込みの確認にある写真（業務の画面の写真の配信から）
             flush()
-            name = fig.group(2).removeprefix("photos/")
-            out.append(f'<figure><img src="photo?file={quote(name)}" alt="" loading="lazy"><figcaption>{_inline(fig.group(1))}</figcaption></figure>')
+            area, name = fig.group(2).split("/", 1)
+            out.append(f'<figure><img src="photo?area={area}&amp;file={quote(name)}" alt="" loading="lazy"><figcaption>{_inline(fig.group(1))}</figcaption></figure>')
             i += 1
             continue
         if s.startswith("|") and i + 1 < len(lines) and re.match(r"^\|?\s*:?-{2,}", lines[i + 1].strip()):

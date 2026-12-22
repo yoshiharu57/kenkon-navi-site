@@ -120,6 +120,9 @@ def final_guard(text: str, raw: str) -> None:
     if left:
         raise ValueError(f"置き換わらない印が残っているため、下書き表示を外せません：{'、'.join(left[:5])}"
                          "（印の名前の書き違いか、業務台帳にない値。「表の差し込みを確かめる」で使える印を確かめる）")
+    from .photofig import ELSEWHERE
+    if ELSEWHERE in text:
+        raise ValueError("ほかの下書きにある図の番号を引いているため、下書き表示を外せません（図をこの下書きに入れるか、章をつないだ報告書で作る）")
     n = pending(text)
     if n:
         extra = n - pending(raw)
@@ -160,6 +163,7 @@ TABLE_SOURCES = {
     "〔関係機関協議〕": ("drafts/関係者との協議.csv",),
     "〔現地作業〕": ("drafts/現地作業.csv",),
     "〔写真": ("photos/写真台帳.csv",),
+    "〔図": ("figures/**/*",),
 }
 
 

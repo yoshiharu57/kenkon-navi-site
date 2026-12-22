@@ -5616,3 +5616,44 @@ def test_photo_tokens(sample):
     assert f"〔写真：{first.file}〕" in tables.find(p) and path in review_plan.table_sources(p, [d.read_text(encoding="utf-8")])
     assert len(todo.collect(p, d, ledger.load(p))) == 2 == review_plan.table_pending(p, d.read_text(encoding="utf-8"))
     assert photofig.direct_numbers(p) == [d.name]
+
+
+def test_figure_tokens(sample):
+    """〔図：…｜題〕 は図と題に、〔図番号：…〕 は番号になる。番号は出てくる順で、章をつないでも通し。"""
+    from io import BytesIO
+    from docx import Document
+    from PIL import Image
+    from kenkon import photobook, photofig, report, review_plan, tables, todo
+    from kenkon.docx_writer import docx_text
+    p = sample("design")
+    d = p / "figures"
+    (d / "平面").mkdir(parents=True)
+    Image.new("RGBA", (3000, 1500), (0, 0, 0, 0)).save(d / "位置図.png")
+    Image.new("RGB", (800, 600), "white").save(d / "平面" / "平面図 1.jpg")
+    (d / "図面.pdf").write_bytes(b"%PDF")
+    assert photofig.figures(p) == ["位置図.png", "平面/平面図 1.jpg"]
+    with Image.open(BytesIO(photobook.line_image(d / "位置図.png"))) as im:      # 透明なところは白。線がにじまない PNG のまま
+        assert im.format == "PNG" and im.size == (2400, 1200) and im.getpixel((5, 5)) == (255, 255, 255)
+    for f in (p / "drafts").glob("報告書_*.md"):
+        f.unlink()
+    one, two = p / "drafts" / "報告書_第1章_概要.md", p / "drafts" / "報告書_第2章_設計.md"
+    one.write_text("# 第1章 概要\n\n位置を〔図番号：位置図.png〕、平面を〔図番号：平面/平面図 1.jpg〕に示す。\n\n〔図：位置図.png｜業務位置図〕\n", encoding="utf-8")
+    two.write_text("# 第2章 設計\n\n〔図：平面/平面図 1.jpg、位置図.png|再掲〕\n", encoding="utf-8")
+    led = ledger.load(p)
+    single = review_plan.render(one.read_text(encoding="utf-8"), p, led)
+    assert "![図1　業務位置図](figures/位置図.png)" in single and photofig.ELSEWHERE in single and not review_plan.pending(single)
+    with pytest.raises(ValueError, match="ほかの下書き"):
+        review_plan.final_guard(single, "")
+    text = docx_text(report.run(p).path)
+    assert "位置を図1、平面を図2に示す。" in text and "図1　業務位置図" in text and "図2　平面図 1" in text and "図1　再掲" in text and "figures/" not in text
+    assert len(Document(str(report.run(p).path)).element.xpath("//pic:pic")) == 3
+    # 前に図を足しても、本文の番号はずれない
+    both = "〔図：平面/平面図 1.jpg〕\n\n" + one.read_text(encoding="utf-8")
+    assert "位置を図2、平面を図1に示す。" in review_plan.render(both, p, led)
+    # 見つからない・PDF・フォルダの外・印だけ・入れていない図は [要確認]
+    for t, why in (("〔図：ない.png〕", "見つからないか読めない"), ("〔図：図面.pdf｜平面図〕", "PNG・JPEG"), ("〔図：../ledger.json〕", "見つからないか"),
+                   ("〔図〕", "題をつける"), ("〔図：〕", "題をつける"), ("〔図番号〕", "題をつける"), ("〔図番号：図面.pdf〕", "下書きに入っていない")):
+        got = review_plan.expand_all(t, p)
+        assert why in got and review_plan.pending(got) == 1 and "![" not in got and not review_plan.leftover(got), t
+    assert "〔図：位置図.png｜業務位置図〕" in tables.find(p) and d / "位置図.png" in review_plan.table_sources(p, ["〔図：a.png〕"])
+    assert not todo.collect(p, one, led)

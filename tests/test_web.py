@@ -1268,8 +1268,14 @@ def test_photos_page(web):
     text = [str(c.value) for r in load_workbook(p / "output" / photobook.OUT_NAME).active.iter_rows() for c in r if c.value]
     assert "全景" in text and "壊れた.jpg" not in text
     assert photobook.sync_list(p)[1] == [] and [r[0] for r in photoedit.read(p)] == [r[0] for r in rows]     # 入れない写真も一覧に残る
+    (p / "figures").mkdir(exist_ok=True)
+    Image.new("RGB", (900, 300), "white").save(p / "figures" / "位置図.png")
+    page = taro.get(f"/p/{folder}").text
+    assert "報告書に入れる図" in page and "〔図：位置図.png｜位置図〕" in page
+    assert Image.open(BytesIO(taro.get(f"/p/{folder}/photo", params={"file": "位置図.png", "area": "figures"}).content)).size == (400, 133)
+    assert taro.get(f"/p/{folder}/photo", params={"file": "a.png", "area": "input"}).status_code == 403
     from kenkon.web.mdview import render
-    assert '<img src="photo?file=%E6%A9%8B%20A/3.jpg"' in render("![写真1　全景<b>](photos/橋 A/3.jpg)") and "<b>" not in render("![<b>](photos/a.jpg)")
+    assert '<img src="photo?area=photos&amp;file=%E6%A9%8B%20A/3.jpg"' in render("![写真1　全景<b>](photos/橋 A/3.jpg)") and "<b>" not in render("![<b>](photos/a.jpg)")
     (p / "drafts" / "報告書_第1章_概要.md").write_text("写真1 に示す。\n", encoding="utf-8")
     assert "番号を直接書いた" not in post(rows, renumber="1").text and "番号を直接書いた" in post(rows[::-1], renumber="1").text
     post(rows, renumber="1")

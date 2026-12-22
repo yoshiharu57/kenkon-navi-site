@@ -191,7 +191,7 @@ def thumbnail(path: Path, size: int) -> bytes:
     from PIL import Image, ImageOps
     with Image.open(path) as im:
         im.draft("RGB", (size, size))       # 大きな JPEG を小さく読んで速くする
-        im = ImageOps.exif_transpose(im).convert("RGB")
+        im = flat(ImageOps.exif_transpose(im))
         im.thumbnail((size, size))
         buf = BytesIO()
         im.save(buf, "JPEG", quality=80)
@@ -218,6 +218,27 @@ def _load_image(path: Path) -> tuple[bytes, tuple[int, int]]:
         buf = BytesIO()
         im.save(buf, "JPEG", quality=85)
         return buf.getvalue(), im.size
+
+
+def flat(im):
+    """透明なところを白にした RGB（そのまま変換すると黒くなる）。"""
+    from PIL import Image
+    if im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info:
+        im = im.convert("RGBA")
+        im = Image.alpha_composite(Image.new("RGBA", im.size, "white"), im)
+    return im.convert("RGB")
+
+
+def line_image(path: Path, size: int = 2400) -> bytes:
+    """報告書に入れる図。線や文字がにじまないように、JPEG でない図は PNG のまま入れる。"""
+    from PIL import Image, ImageOps
+    with Image.open(path) as im:
+        kind = "JPEG" if im.format == "JPEG" else "PNG"
+        im = flat(ImageOps.exif_transpose(im))
+        im.thumbnail((size, size))
+        buf = BytesIO()
+        im.save(buf, kind, **({"quality": 90} if kind == "JPEG" else {"optimize": True}))
+        return buf.getvalue()
 
 
 def _resolve(photos_dir: Path, name: str) -> Path | None:

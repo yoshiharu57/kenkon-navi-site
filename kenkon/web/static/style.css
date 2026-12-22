@@ -119,3 +119,4 @@ figure{margin:12px 0;text-align:center}figure img{max-width:400px;max-height:300
 .form-grid td{border:1px solid #d5d9e2;min-width:26px;height:20px;padding:1px 4px;cursor:pointer;max-width:320px}
 .form-grid td:hover{outline:2px solid var(--navy)}.form-grid td.on{background:#dcebfb}.form-grid td.warn{background:#fdeeb8}
 .sheet tr.new td{background:#eaf5ea}.sheet td.long{min-width:250px}.sheet td.beside{white-space:normal;max-width:260px}
+code.pick{user-select:all}

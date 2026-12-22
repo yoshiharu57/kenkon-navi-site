@@ -316,17 +316,17 @@ def _table(doc: Document, rows: list[list[str]], styled: bool = False) -> None:
 
 def _figures(doc: Document, project: Path, figs: list[tuple[str, str]], font: str | None) -> None:
     """写真と題。1枚なら中央に大きく、続けて2枚以上あれば2枚ずつ横に並べる。"""
-    from .photobook import PHOTO_MAX_PX, thumbnail
+    from .photobook import PHOTO_MAX_PX, line_image, thumbnail
 
     def put(p, title: str, rel: str, caption, box: tuple[float, float]) -> None:
         from PIL import Image
-        base = (project / "photos").resolve()
+        base = (project / rel.split("/", 1)[0]).resolve()
         src = (project / rel).resolve()
         p.alignment = caption.alignment = WD_ALIGN_PARAGRAPH.CENTER
         try:
             if not src.is_relative_to(base):
                 raise ValueError(rel)
-            data = thumbnail(src, PHOTO_MAX_PX)
+            data = line_image(src) if rel.startswith("figures/") else thumbnail(src, PHOTO_MAX_PX)
             with Image.open(BytesIO(data)) as im:
                 w, h = im.size
             k = min(box[0] / w, box[1] / h)
@@ -340,7 +340,7 @@ def _figures(doc: Document, project: Path, figs: list[tuple[str, str]], font: st
     if len(figs) == 1:
         p = doc.add_paragraph()
         p.paragraph_format.keep_with_next = True      # 写真と題を同じページに置く（表では行を分けないので要らない。つけると表全体が次のページへ送られる）
-        put(p, figs[0][0], figs[0][1], doc.add_paragraph(), (min(120, width), 90))
+        put(p, figs[0][0], figs[0][1], doc.add_paragraph(), (width, 170) if figs[0][1].startswith("figures/") else (min(120, width), 90))
         return
     table = doc.add_table(rows=(len(figs) + 1) // 2, cols=2)
     table.alignment = WD_TABLE_ALIGNMENT.CENTER

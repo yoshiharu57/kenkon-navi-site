@@ -39,8 +39,8 @@ _RULES = (
     (WRITE, re.compile(r"^この(?:章|節)(?:の本文)?を今回の業務")),
     (JUDGE, re.compile(r"技術者が(?:確かめ|決め|確定|書く|判断)|かは技術者")),
 )
-_TOKEN = re.compile(r"〔[^〔〕\n]{1,60}〕")
-_MARK = re.compile(r"\[要確認[^\]]*\]|〔[^〔〕\n]{1,60}〕")
+_TOKEN = re.compile(r"〔[^〔〕\n]{1,200}〕")
+_MARK = re.compile(r"\[要確認[^\]]*\]|〔[^〔〕\n]{1,200}〕")
 FILL_IN = ("担当", "予定日", "メモ")
 
 

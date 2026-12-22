@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, outline, tables, todo, agenda, articles, kinds, deliverables, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, outline, tables, todo, agenda, articles, kinds, deliverables, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, photofig, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import bridgeedit, deliveryedit, formedit, mappingedit, photoedit, quantityedit, scheduleedit, store, tableedit
 
@@ -36,6 +36,7 @@ COOKIE = "kenkon_session"
 UPLOAD_AREAS = {
     "input": "発注者資料（特記仕様書・設計書・図面など）",
     "photos": "写真",
+    "figures": "報告書に入れる図（位置図・平面図・グラフなどの画像。PNG・JPEG）",
     "drafts": "下書き（Markdown・メモ）",
     "schedule": "工程データ（YAML）",
     "quantities": "数量計算データ（YAML）",
@@ -401,7 +402,7 @@ def project_page(request: Request, folder: str):
         hikari_docs=hikari.docs_for(led.data.get("業務区分", "")), attachments=_attachments(p),
         members=store.members(p), all_users=[(u, v.get("表示名", u)) for u, v in users.items() if v.get("有効", True)],
         form_defs=forms.available(p, str(led.data.get("業務区分", ""))),
-        mappings=mappingedit.links(p), record_forms=list(formedit.FORMS.values()), record_tables=[t for t in tableedit.TABLES.values() if led.data.get("業務区分") in t.kinds],
+        figures={f"{photofig.FIG_DIR}/{n}": n for n in photofig.figures(p)}, mappings=mappingedit.links(p), record_forms=list(formedit.FORMS.values()), record_tables=[t for t in tableedit.TABLES.values() if led.data.get("業務区分") in t.kinds],
         bridges=[(f.relative_to(p).as_posix(), bridge._bridge_name_of(f) or f.name) for f in bridge.data_files(p)]
         if led.data.get("業務区分") == "橋梁点検" else [],
         quantity_files=[f.name for f in sorted((p / "quantities").glob("*.yaml"))] if led.data.get("業務区分") == "設計" else [],
@@ -931,10 +932,12 @@ def mapping_save(request: Request, folder: str, path: str, csrf: str = Form(""),
 
 
 @app.get("/p/{folder}/photo")
-def photo_image(request: Request, folder: str, file: str, size: int = 400):
-    """photos/ の写真を小さくして見せる。"""
+def photo_image(request: Request, folder: str, file: str, size: int = 400, area: str = "photos"):
+    """photos/ の写真・figures/ の図を小さくして見せる。"""
     p = _project(request, folder)
-    target = _safe_path(p / "photos", file)
+    if area not in ("photos", photofig.FIG_DIR):
+        raise NotAllowed("写真が見つかりません")
+    target = _safe_path(p / area, file)
     if not target.is_file() or target.suffix.lower() not in photobook.IMAGE_SUFFIX:
         raise NotAllowed("写真が見つかりません")
     st, size = target.stat(), 1600 if size > 400 else 400

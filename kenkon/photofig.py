@@ -1,8 +1,10 @@
-"""報告書などに写真を入れる印（〔写真：P001.jpg〕 と 〔写真番号：P001.jpg〕）。
+"""報告書などに写真・図を入れる印（〔写真：P001.jpg〕〔写真番号：P001.jpg〕〔図：位置図.png｜業務位置図〕〔図番号：位置図.png〕）。
 
 - 〔写真：ファイル名〕：Word にするとき、photos/ の写真と「写真3　説明」の題になる。「、」で区切ると2枚ずつ横に並べる。
 - 〔写真番号：ファイル名〕：文の中で「写真3」になる（番号を振り直しても本文とずれない）。
 - 番号・説明は写真一覧（photos/写真台帳.csv）から写す。一覧にない・番号や説明が空のものは [要確認] にする。
+- 〔図：ファイル名｜題〕：figures/ の画像と「図1　題」。題を省くとファイル名になる。番号は、Word にする文の中で出てくる順にふる。
+- 〔図番号：ファイル名〕：文の中で「図1」になる（図を足したり並べ替えたりしても本文とずれない）。
 """
 
 from __future__ import annotations
@@ -19,7 +21,13 @@ TOKEN, NUMBER = "〔写真〕", "〔写真番号〕"
 _FIG = re.compile(r"[ \t　]*〔写真(?:[：:]([^〔〕\n]*))?〕[ \t　]*")
 _NUM = re.compile(r"〔写真番号(?:[：:]([^〔〕\n]*))?〕")
 # Word にする本文の中の写真の行：![写真3　説明](photos/P001.jpg)
-IMAGE = re.compile(r"!\[(.*)\]\((photos/.+)\)")
+IMAGE = re.compile(r"!\[(.*)\]\(((?:photos|figures)/.+)\)")
+FIG_DIR = "figures"
+FIG_TOKEN, FIG_NUMBER = "〔図〕", "〔図番号〕"
+_DRAW = re.compile(r"[ \t　]*〔図(?:[：:]([^〔〕\n]*))?〕[ \t　]*")
+_DRAWNUM = re.compile(r"〔図番号(?:[：:]([^〔〕\n]*))?〕")
+FIG_HOW = "印に図のファイル名と題をつける（例：図：位置図.png｜業務位置図）"
+ELSEWHERE = "図（ほかの下書きにある図。まとめて Word にすると番号が入る）"
 # 下書きに番号を直接書いたところ（「写真3」「写真-3」）
 DIRECT = re.compile(r"写真\s*[-－‐・.．]?\s*[0-9０-９]+")
 HOW = "印に写真のファイル名をつける（例：写真：P001.jpg）"
@@ -48,7 +56,68 @@ def _readable(path: Path) -> bool:
         return False
 
 
+def _name(text: str) -> tuple[str, str]:
+    """「位置図.png｜業務位置図」→ (figures/ からのパス, 題)。"""
+    name, _, title = text.replace("|", "｜").partition("｜")
+    return name.strip().replace("\\", "/").removeprefix(f"{FIG_DIR}/"), title.strip()
+
+
+def _names(text: str) -> list[tuple[str, str]]:
+    return [_name(x) for x in re.split(r"[、,，]", text or "") if _name(x)[0]]
+
+
+def figures(project: Path) -> list[str]:
+    """figures/ にある、報告書に入れられる画像。"""
+    from .photobook import image_files
+    d = Path(project) / FIG_DIR
+    return image_files(d) if d.is_dir() else []
+
+
+def _expand_figures(text: str, project: Path) -> str:
+    from . import photobook
+    root = Path(project) / FIG_DIR
+    order: dict[str, int] = {}
+    for m in _DRAW.finditer(text):       # 番号は出てくる順。同じ図を2回入れたら同じ番号
+        for name, _ in _names(m.group(1)):
+            order.setdefault(name, len(order) + 1)
+
+    def number(m: re.Match) -> str:
+        name = _name(m.group(1) or "")[0]
+        if not name:
+            return f"[要確認：{FIG_HOW}]"
+        if name in order:
+            return f"図{order[name]}"
+        return ELSEWHERE if name in _placed(project) else f"[要確認：図「{name}」が下書きに入っていない（図の印で入れる）]"
+
+    def figure(m: re.Match) -> str:
+        out = []
+        for name, title in _names(m.group(1)):
+            head = f"図{order[name]}　{title or Path(name).stem}"
+            src = photobook._resolve(root, name)
+            if src is None or src.suffix.lower() not in photobook.IMAGE_SUFFIX or not src.is_file() or not _readable(src):
+                out.append(f"{head}　[要確認：{FIG_DIR}/{name} が見つからないか読めない（PNG・JPEG の画像にする）]")
+            else:
+                out.append(f"![{head}]({FIG_DIR}/{name})")
+        return "\n\n" + ("\n".join(out) or f"[要確認：{FIG_HOW}]") + "\n\n"
+
+    return _DRAW.sub(figure, _DRAWNUM.sub(number, text))
+
+
+def _placed(project: Path) -> set[str]:
+    """どれかの下書きに 〔図：…〕 で入れてある図。"""
+    d, out = Path(project) / "drafts", set()
+    for f in sorted(d.glob("*.md")) if d.is_dir() else []:
+        try:
+            text = f.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeDecodeError):
+            continue
+        out |= {name for m in _DRAW.finditer(text) for name, _ in _names(m.group(1))}
+    return out
+
+
 def expand(text: str, project: Path) -> str:
+    if "〔図" in text:
+        text = _expand_figures(text, project)
     if "〔写真" not in text:
         return text
     from . import photobook
