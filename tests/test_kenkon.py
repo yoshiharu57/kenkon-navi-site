@@ -5206,3 +5206,21 @@ def test_outline_contrast_with_standard_items_without_spec(tmp_path):
     (p / "ledger.json").write_text(json.dumps({"業務番号": "1", "業務名": "試し", "業務区分": "設計", "業務内容": []},
                                                ensure_ascii=False), encoding="utf-8")
     assert outline.contrast(p, heads) == ([], [], "")
+
+
+def test_report_chapter_is_not_meeting_minutes(sample):
+    """報告書の章の下書き「報告書_第5章_打合せ記録簿.md」（打合せ記録簿を綴じる章）は打合せ記録簿の下書きに数えない。"""
+    from kenkon import meeting_items, progress
+    p = sample("design")
+    d = p / "drafts"
+    d.mkdir(exist_ok=True)
+    for f in d.glob("*打合せ*.md"):
+        f.unlink()
+    (d / "報告書_第5章_打合せ記録簿.md").write_text("# 第5章 打合せ記録簿\n\n[要確認：綴じる]\n", encoding="utf-8")
+    assert meeting_items.minutes(p) == []
+    from kenkon import ledger
+    st = {x.label: x for x in progress.steps(p, ledger.load(p))}
+    assert st["打合せ記録簿"].detail.startswith("下書き 0件") and st["打合せ記録簿"].status == progress.TODO
+    (d / "打合せ記録簿_第1回.md").write_text("# 打合せ記録簿\n", encoding="utf-8")
+    assert [f.name for f in meeting_items.minutes(p)] == ["打合せ記録簿_第1回.md"]
+    assert meeting_items.is_report_chapter("報告書_第12章_打合せ記録.docx") and not meeting_items.is_report_chapter("打合せ記録簿_報告書.md")

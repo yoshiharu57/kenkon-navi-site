@@ -245,7 +245,8 @@ def _review_plan(c: _Context) -> Auto:
 
 
 def _meetings(c: _Context) -> Auto:
-    files = [n for n, _ in c.docs("打合せ")]
+    from .meeting_items import is_report_chapter
+    files = [n for n, _ in c.docs("打合せ") if not is_report_chapter(n)]   # 報告書の章（打合せ記録簿を綴じる章）は除く
     planned = (c.led.get("打合せ") or {}).get("回数") if isinstance(c.led.get("打合せ"), dict) else None
     if not files:
         return Auto(NG, ["打合せ記録（ファイル名に「打合せ」を含む下書き・Word）が見つかりません"])

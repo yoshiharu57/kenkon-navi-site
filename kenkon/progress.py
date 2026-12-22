@@ -249,12 +249,12 @@ def steps(project: Path, led) -> list[Step]:
     sched = _files(p / "schedule", "*.yaml")
     s.append(_made(_files(out, "業務工程表.xlsx"), sched, "業務工程表", "schedule"))
 
-    meetings = _files(p / "drafts", "*打合せ*.md")
+    meetings = meeting_items.minutes(p)
     planned = (led.get("打合せ") or {}).get("回数")
     s.append(Step("打合せ記録簿", DONE if meetings else TODO,
                   f"下書き {len(meetings)}件" + (f"（台帳の打合せ回数 {planned}回）" if planned else ""), "form"))
 
-    mins = _files(p / "drafts", "*打合せ*.md")
+    mins = meeting_items.minutes(p)
     if not mins:
         s.append(Step("協議・指示事項の処理", NA, "打合せ記録簿の下書きがありません", "meetings"))
     else:
