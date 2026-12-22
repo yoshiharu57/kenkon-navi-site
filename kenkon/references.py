@@ -593,6 +593,28 @@ def person_like(d: str | Path, existing: list[str], allowed: list[str], limit: i
     return sorted(found.values(), key=lambda x: -x["count"])[:limit]
 
 
+def page_text(projects: str | Path, kind: str, name: str, file: str, page: int) -> tuple[list[str], list[int]]:
+    """参考報告書の1ページの文字（行）と、その文書のページ番号の一覧。見つからなければ ([], [])。
+    ひな形の「参考報告書 ○○「報告書.pdf」p.9 を参考に」のページを画面で読むために使う。"""
+    from . import pdftext
+    if kind not in KINDS or "/" in name or "\\" in name or name.startswith(("_", ".")):
+        return [], []
+    d = root(projects) / kind / name
+    src = next((f for f in pdftext.sources(d, TEXT_DIR) if f.name == file), None) if d.is_dir() else None
+    if src is None:
+        return [], []
+    try:
+        pg = pages((d / TEXT_DIR / (pdftext.text_stem(src) + ".txt")).read_text(encoding="utf-8"))
+    except OSError:
+        return [], []
+    return next((lines for n, lines in pg if n == page), []), [n for n, _ in pg]
+
+
+def kind_of_ref(projects: str | Path, name: str) -> str:
+    """参考業務の名前から種類（設計・橋梁点検・環境調査）。見つからなければ空。"""
+    return next((k for k, d in ref_dirs(projects) if d.name == name), "")
+
+
 def word_contexts(d: str | Path, words: list[str], per_word: int = 2) -> dict[str, dict]:
     """写さない言葉の見直し用：言葉ごとに、参考報告書の本文（_text の全文）に出てくる回数と、ページつきの前後の文字（per_word 件まで）。
     空白の入り方が違っても見つける（「田村 潤一」「田村　潤一」）。"""

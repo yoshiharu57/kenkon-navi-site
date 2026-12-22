@@ -440,8 +440,39 @@ def view_page(request: Request, folder: str, path: str):
         editable = True
     except NotAllowed:
         editable = False
-    body = render(target.read_text(encoding="utf-8-sig", errors="replace"))
+    body = _link_reference_pages(render(target.read_text(encoding="utf-8-sig", errors="replace")))
     return templates.TemplateResponse(request, "view.html", _ctx(request, folder=folder, path=rel, body=body, editable=editable))
+
+
+_REF_PAGE = re.compile(r"(参考(?:報告書|の業務計画書)\s*)(?P<name>[^\s「」<>]+)「(?P<file>[^」<>]+)」p\.(?P<page>\d+)")
+
+
+def _link_reference_pages(html: str) -> str:
+    """ひな形の「参考報告書 ○○「報告書.pdf」p.9」を、その参考報告書のページを読む画面へのリンクにする。"""
+    def link(m):
+        kind = references.kind_of_ref(store.projects_dir(), m.group("name"))
+        if not kind:
+            return m.group(0)
+        url = (f"/references/page?kind={quote(kind)}&name={quote(m.group('name'))}&file={quote(m.group('file'))}"
+               f"&page={m.group('page')}")
+        return f'{m.group(1)}<a href="{url}" target="_blank">{m.group("name")}「{m.group("file")}」p.{m.group("page")}</a>'
+    return _REF_PAGE.sub(link, html)
+
+
+@app.get("/references/page", response_class=HTMLResponse)
+def references_page_text(request: Request, kind: str, name: str, file: str, page: int = 1):
+    """参考報告書の1ページの文字を読む（ひな形の参考にするページ）。発注者の成果品なので社内の画面でだけ読む。"""
+    me = _user(request)
+    if not me:
+        return _redirect("/login")
+    lines, nums = references.page_text(store.projects_dir(), kind, name, file, page)
+    if not nums:
+        raise NotAllowed("参考報告書のページが見つかりません（先に「読み込む」）")
+    i = nums.index(page) if page in nums else -1
+    store.audit(me, "参考報告書の閲覧", detail=f"{kind}/{name}/{file} p.{page}", ip=_ip(request))
+    return templates.TemplateResponse(request, "reference_page.html", _ctx(
+        request, kind=kind, name=name, file=file, page=page, lines=lines, found=i >= 0,
+        prev=nums[i - 1] if i > 0 else None, next=nums[i + 1] if 0 <= i < len(nums) - 1 else None, last=nums[-1]))
 
 
 @app.post("/p/{folder}/delete")

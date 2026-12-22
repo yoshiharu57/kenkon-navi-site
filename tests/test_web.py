@@ -751,3 +751,28 @@ def test_markdown_view(web):
     assert "&lt;b&gt;x&lt;/b&gt;" in r.text and "編集</a>" in r.text
     assert taro.get(f"/p/{folder}/view", params={"path": "ledger.json"}).status_code == 403
     assert taro.get(f"/p/{folder}/view", params={"path": "../../etc/passwd.md"}).status_code in (403, 404)
+
+
+def test_reference_page_link_from_template(web):
+    """ひな形の「参考報告書 参考A「報告書.pdf」p.2」を、参考報告書のそのページの文字を読む画面へのリンクにする。"""
+    store, app = web
+    from kenkon import references
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-005", "name": "町道参照線設計", "kind": "設計"})
+    folder = "R8-005_町道参照線設計"
+    d = references.ensure_root(store.projects_dir()) / "設計" / "参考A"
+    (d / references.TEXT_DIR).mkdir(parents=True)
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    (d / references.TEXT_DIR / "報告書.txt").write_text(
+        "===== 報告書.pdf p.1 =====\n表紙\n===== 報告書.pdf p.2 =====\n1.1 業務の目的\n本業務は架空川の設計である。\n"
+        "===== 報告書.pdf p.3 =====\n\n", encoding="utf-8")
+    tpl = "# 第1章\n\n[要確認：書き方は参考報告書 参考A「報告書.pdf」p.2 を参考にし、数値・名称・結論は写さない]\n"
+    taro.post(f"/p/{folder}/upload", data={"csrf": csrf, "area": "drafts"}, files={"files": ("報告書_第1章_業務概要.md", tpl.encode())})
+    page = taro.get(f"/p/{folder}/view", params={"path": "drafts/報告書_第1章_業務概要.md"}).text
+    assert '<a href="/references/page?kind=' in page and "参考A「報告書.pdf」p.2</a>" in page
+    r = taro.get("/references/page", params={"kind": "設計", "name": "参考A", "file": "報告書.pdf", "page": 2})
+    assert r.status_code == 200 and "本業務は架空川の設計である。" in r.text and "p.3 →" in r.text and "← p.1" in r.text
+    assert "文字が取れません" in taro.get("/references/page", params={"kind": "設計", "name": "参考A", "file": "報告書.pdf", "page": 3}).text
+    assert taro.get("/references/page", params={"kind": "設計", "name": "../x", "file": "報告書.pdf", "page": 1}).status_code == 403
+    assert "参考報告書の閲覧" in [a["操作"] for a in store.read_audit(20)]
