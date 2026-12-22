@@ -218,7 +218,11 @@ def _texts(project: Path, summary_only: bool = False, plan: bool = False) -> lis
     for f in files:
         try:
             # 「設計図書」（発注者の図書）を「設計図」と取り違えない
-            out.append((f.name, _norm(f.read_text(encoding="utf-8", errors="replace")).replace("設計図書", "")))
+            text = f.read_text(encoding="utf-8", errors="replace")
+            # まだ書いていないところ（ひな形の「- 設計条件：[要確認]」の一覧・[要確認：…] の案内）の言葉は、書いたものに数えない
+            text = "\n".join(ln for ln in text.splitlines() if not re.search(r"：\s*\[要確認\]\s*$", ln))
+            text = re.sub(r"\[要確認[^\]]*\]", "", text)
+            out.append((f.name, _norm(text).replace("設計図書", "")))
         except OSError:
             continue
     return out

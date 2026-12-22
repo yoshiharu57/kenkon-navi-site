@@ -5301,3 +5301,24 @@ def test_marked_section_stops_at_attached_first_chapter():
     got = [(h.number, h.title) for h in outline.scan(4, body)[0]]
     assert ("§2", "上部工概略設計") in got and not any(t in ("コンクリート", "横断面図") for _, t in got)
     assert ("（1）", "設計条件") in got and ("（2）", "安定計算") in got
+
+
+def test_outline_summary_checklist_and_roadwork_ignores_placeholders(tmp_path):
+    """「設計概要書」「総合検討」の章の頭に、業務内容に当たる条の設計概要書の項目を [要確認] の一覧で入れる。
+    業務内容の確認（roadwork）は、まだ書いていない一覧（「- 設計条件：[要確認]」）と [要確認：…] の言葉を書いたものに数えない。"""
+    import json
+    from kenkon import ledger, outline, roadwork
+    p = tmp_path / "R1_試し"
+    (p / "drafts").mkdir(parents=True)
+    (p / "ledger.json").write_text(json.dumps({"業務番号": "1", "業務名": "橋梁詳細設計業務委託 試行橋", "業務区分": "設計",
+                                                "業務内容": [{"項目": "橋梁詳細設計", "数量": 1, "単位": "橋"}]},
+                                               ensure_ascii=False), encoding="utf-8")
+    led = ledger.load(p)
+    lines = outline.summary_checklist("設計概要書", led)
+    assert "第6804条" in lines[0] and "- 設計条件：[要確認]" in lines and "- 主要材料、工事数量の総括：[要確認]" in lines
+    assert outline.summary_checklist("線形計算書", led) == [] and outline.summary_checklist("総合検討", None) == []
+    (p / "drafts" / "報告書_第1章_設計概要書.md").write_text("# 第1章 設計概要書\n\n" + "\n".join(lines) + "\n", encoding="utf-8")
+    texts = roadwork._texts(p, summary_only=True)
+    assert texts and "主要材料" not in texts[0][1] and "第6804条" not in texts[0][1]
+    (p / "drafts" / "報告書_第1章_設計概要書.md").write_text("# 第1章 設計概要書\n\n主要材料、工事数量の総括は表-1のとおりである。\n", encoding="utf-8")
+    assert "主要材料" in roadwork._texts(p, summary_only=True)[0][1]

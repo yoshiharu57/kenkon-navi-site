@@ -490,6 +490,27 @@ def spec_purpose(project: Path) -> tuple[str, str]:
     return "", ""
 
 
+_SUMMARY_CHAPTER = re.compile(r"設計概要書|総括|総合検討|とりまとめ|取りまとめ|まとめ$")
+
+
+def summary_checklist(title: str, led) -> list[str]:
+    """「設計概要書」「総合検討」「総括」の章の頭に入れる、業務台帳の業務内容に当たる設計種別の条の
+    設計概要書の項目（報告書作成：以下の項目について解説し、取りまとめて記載した設計概要書を作成する）。当たらなければ空。"""
+    if led is None or not _SUMMARY_CHAPTER.search(re.sub(r"[\s　]+", "", title)):
+        return []
+    from . import roadwork
+    out, seen = [], set()
+    for _, k, _ in roadwork.matched_kinds(led):
+        key = (k.part, k.article)
+        if key in seen or not k.summary:
+            continue
+        seen.add(key)
+        out += [f"[要確認：設計概要書の項目（{k.part} {k.article} {k.name} 報告書作成：以下の項目について解説し、取りまとめて記載する）。"
+                "項目ごとに今回の設計の結果を書く（どの章・節に書くかは技術者が決める）。書いたらこの行と下の一覧を消す]", ""]
+        out += [f"- {x}：[要確認]" for x in k.summary] + [""]
+    return out
+
+
 def prefill(title: str, project: Path, led) -> list[str] | None:
     """見出しの題名が業務の目的・業務概要・業務項目などなら、特記仕様書・業務台帳から写した本文。当たらなければ None。
     写すだけ（判断しない）。資料にない値は [要確認]。"""
@@ -1211,6 +1232,8 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
         mine = groups.get(f"第{ch.no}{ch.unit}", [])
         title = mine[0].title
         out = [f"# 第{ch.no}{ch.unit} {title}", ""]
+        if binder(title) is None:
+            out += summary_checklist(title, led)
         for i, h in enumerate(mine):
             if h.level > 1:
                 out += ["#" * h.level + f" {h.number} {h.title}", ""]
