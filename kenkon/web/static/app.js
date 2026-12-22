@@ -86,4 +86,17 @@ document.querySelectorAll("form[data-table-form]").forEach(function (form) {
     }
     form.elements.data.value = JSON.stringify("" in named ? named[""] : named);
   });
+  // 様式の見取り図：セルを押すと、選んでいた「セル」の欄か、空いている行に番地を入れる
+  var last = null;
+  form.addEventListener("focusin", function (e) { last = e.target.hasAttribute("data-cell-input") ? e.target : e.target.closest(".form-grid") ? last : null; });
+  form.querySelectorAll("[data-cell]").forEach(function (td) {
+    td.addEventListener("click", function () {
+      var at = td.getAttribute("data-cell"), all = Array.from(form.querySelectorAll("[data-cell-input]"));
+      var to = all.find(function (f) { return f.value.trim().toUpperCase() === at; }) || (last && last.isConnected ? last : null);
+      if (!to) { to = all.find(function (f) { return !fields(f.closest("tr")).some(function (x) { return x.value.trim(); }); }); }
+      if (!to) { form.querySelector("[data-row-add]").click(); all = form.querySelectorAll("[data-cell-input]"); to = all[all.length - 1]; }
+      to.value = at; changed();
+      fields(to.closest("tr"))[1].focus();
+    });
+  });
 });

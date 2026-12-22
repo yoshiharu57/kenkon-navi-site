@@ -1284,3 +1284,82 @@ def test_photos_page(web):
     assert "写真が見つかりません" in page and "一覧から消す" in page
     f.write_text("ファイル,撮影者\n1.jpg,二班\n", encoding="utf-8")
     assert "写真の画面にない列" in taro.get(url).text
+
+
+def test_mapping_page(web):
+    """発注者の様式の見取り図を見ながら、差し込み定義を書く。候補は保存するまで書かず、変えていない行はもとのまま残す。"""
+    import json
+    import yaml
+    from openpyxl import Workbook, load_workbook
+    from kenkon.web import mappingedit, tableedit
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-025", "name": "様式の業務", "kind": "設計"})
+    folder = "R8-025_様式の業務"
+    p = store.projects_dir() / folder
+    led = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    led["履行期間"] = {"着手": "2026-06-01", "完了": "2027-02-26"}
+    (p / "ledger.json").write_text(json.dumps(led, ensure_ascii=False), encoding="utf-8")
+    d = p / "forms"
+    d.mkdir(exist_ok=True)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "届"
+    ws.merge_cells("A2:B2")
+    ws.merge_cells("C2:E2")
+    ws["A2"], ws["A3"], ws["A4"], ws["A5"], ws["B5"] = "業 務 名：", "着手日", "□ 協議　□ 提出", "業務番号", "主任技術者"
+    ws["A8"], ws["B8"] = "発注者", "<b>記入済み"
+    wb.create_sheet("別")
+    wb.save(d / "着手届.xlsx")
+    y, url = d / "着手届.yaml", f"/p/{folder}/mapping?path=forms/着手届.yaml"
+    assert "差し込むセルを決める" in taro.get(f"/p/{folder}").text
+    page = taro.get(url).text
+    assert not y.exists() and "見出しから見つけた候補" in page and 'colspan="3" class="on" title="C2"' in page and "令和8年6月1日" in page
+    assert "&lt;b&gt;記入済み" in page and '<option value="台帳：履行期間.着手">2026-06-01</option>' in page
+    got = mappingedit.suggest(ws, [])
+    assert [(r[0], r[1]) for r in got] == [("C2", "台帳：業務名"), ("B3", "台帳：履行期間.着手"), ("A6", "台帳：業務番号"), ("C5", "台帳：体制.主任技術者")]
+
+    def post(rows, seen=None, then="", **kw):
+        f = {"名称": "着手届", "様式": "着手届.xlsx", "シート": "届", "出力名": "着手届", "区分": "", **kw}
+        return taro.post(url, data={"csrf": csrf, "seen": tableedit.digest(y) if seen is None else seen, "then": then,
+                                    "data": json.dumps({"@": f, "差し込み": rows})}, follow_redirects=True)
+
+    ok = [["ｄ２", "台帳:業務名", "", "", ""], ["B3", "台帳：履行期間.着手", "　自　{}", "", "西暦"], ["A4", "チェック：協議、提出", "", "", ""],
+          ["A7", "下書き本文：内容", "", "A7:A9", ""], ["", "", "", "", ""]]
+    for rows, why, kw in (
+            ([["9", "値：x", "", "", ""]], "セル番地を", {}), ([["A1", "業務名", "", "", ""]], "のどれかで始めて", {}), ([["A1", "台帳：", "", "", ""]], "後ろに", {}),
+            ([["A1", "値：x", "自", "", ""]], "{} を書いて", {}), ([["A1", "値：x", "", "A1:A2", ""]], "だけ書いて", {}), ([["A1", "下書き本文：", "", "A9:A", ""]], "正しくありません", {}),
+            ([["A1", "値：x", "", "", "大きく"]], "表示は", {}), ([["C2", "値：x", "", "", ""], ["E2", "値：y", "", "", ""]], "同じセル", {}), ([], "1つ以上", {}),
+            (ok, "様式（forms/", {"様式": "ない.xlsx"}), (ok, "シート「なし」", {"シート": "なし"}), (ok, "ファイル名に使えない", {"出力名": "../x"}),
+            (ok, "区分「土木」", {"区分": "土木"}), (ok, "名称を", {"名称": ""})):
+        text = post(rows, **kw).text
+        assert why in text and "（保存していません）" in text and not y.exists(), why
+    r = post(ok, then="run")
+    assert ">■ 協議　■ 提出</td>" in r.text
+    assert "保存しました（4箇所）" in r.text and "着手届.xlsx を作成しました" in r.text
+    doc = yaml.safe_load(y.read_text(encoding="utf-8"))
+    assert doc["差し込み"] == {"D2": {"台帳": "業務名"}, "B3": {"台帳": "履行期間.着手", "書式": "　自　{}", "和暦": False},
+                             "A4": {"チェック": ["協議", "提出"]}, "A7": {"下書き本文": "内容", "範囲": "A7:A9"}}
+    out = load_workbook(p / "output" / "着手届.xlsx")["届"]
+    assert out["C2"].value == "様式の業務" and out["B3"].value == "　自　2026-06-01" and out["A4"].value == "■ 協議　■ 提出"
+    assert load_workbook(d / "着手届.xlsx")["届"]["C2"].value is None
+    assert mappingedit.links(p) == {"forms/着手届.yaml": "forms/着手届.yaml", "forms/着手届.xlsx": "forms/着手届.yaml"}
+    # 開いて保存しても変わらない（数の値・区分・説明の行も残る）
+    y.write_text("# 覚え書き\n名称: 着手届\n様式: 着手届.xlsx\n区分: [設計]\n差し込み:\n  A1: {値: 3}\n  A4: {チェック: {下書き項目: 事項}}\n  B3: {数量: ない, 単位: true, 書式: '計 {} '}\n", encoding="utf-8")
+    old = yaml.safe_load(y.read_text(encoding="utf-8"))
+    got = mappingedit.read(p, y)
+    assert "値がない" in taro.get(url).text and "業務名" in taro.get(url + "&suggest=1").text
+    post(got["rows"], **got["fields"])
+    new = yaml.safe_load(y.read_text(encoding="utf-8"))
+    assert new["差し込み"] == old["差し込み"] and new["区分"] == ["設計"] and y.read_text(encoding="utf-8").startswith("# 覚え書き")
+    assert "書き換えられています" in post(ok, seen="x").text and "受け取れませんでした" in post([["A1"]]).text
+    # ひな形から作ったもの・壊れた様式・画面にない項目・ほかの場所
+    r = taro.post(f"/p/{folder}/newfile", data={"csrf": csrf, "area": "forms", "name": "別の届"}, follow_redirects=True)
+    assert "発注者の様式への差し込み：別の届.yaml" in r.text and "[様式の名前]" not in r.text
+    (d / "壊れ.xlsx").write_bytes(b"x")
+    assert "を読めません" in taro.get(f"/p/{folder}/mapping?path=forms/壊れ.yaml").text
+    y.write_text("名称: x\n様式: 着手届.xlsx\n差し込み:\n  A1: {値: 1, 色: 赤}\n", encoding="utf-8")
+    assert "画面にない項目" in taro.get(url).text
+    for ng in ("drafts/a.yaml", "forms/a/b.yaml", "forms/../ledger.yaml", "forms/着手届.xlsx"):
+        assert taro.get(f"/p/{folder}/mapping?path={ng}").status_code == 403

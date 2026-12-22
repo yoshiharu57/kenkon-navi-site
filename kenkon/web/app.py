@@ -29,7 +29,7 @@ from fastapi.templating import Jinja2Templates
 
 from .. import __version__, outline, tables, todo, agenda, articles, kinds, deliverables, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
-from . import bridgeedit, deliveryedit, formedit, photoedit, quantityedit, scheduleedit, store, tableedit
+from . import bridgeedit, deliveryedit, formedit, mappingedit, photoedit, quantityedit, scheduleedit, store, tableedit
 
 HERE = Path(__file__).resolve().parent
 COOKIE = "kenkon_session"
@@ -401,7 +401,7 @@ def project_page(request: Request, folder: str):
         hikari_docs=hikari.docs_for(led.data.get("業務区分", "")), attachments=_attachments(p),
         members=store.members(p), all_users=[(u, v.get("表示名", u)) for u, v in users.items() if v.get("有効", True)],
         form_defs=forms.available(p, str(led.data.get("業務区分", ""))),
-        record_forms=list(formedit.FORMS.values()), record_tables=[t for t in tableedit.TABLES.values() if led.data.get("業務区分") in t.kinds],
+        mappings=mappingedit.links(p), record_forms=list(formedit.FORMS.values()), record_tables=[t for t in tableedit.TABLES.values() if led.data.get("業務区分") in t.kinds],
         bridges=[(f.relative_to(p).as_posix(), bridge._bridge_name_of(f) or f.name) for f in bridge.data_files(p)]
         if led.data.get("業務区分") == "橋梁点検" else [],
         quantity_files=[f.name for f in sorted((p / "quantities").glob("*.yaml"))] if led.data.get("業務区分") == "設計" else [],
@@ -868,6 +868,68 @@ def form_save(request: Request, folder: str, name: str, csrf: str = Form(""), se
     return _redirect(back, msg, level)
 
 
+def _mapping_file(p: Path, path: str) -> Path:
+    target = _editable(p, path)
+    if target.parent != (p / forms.PROJECT_DIR).resolve() or target.suffix != ".yaml":
+        raise NotAllowed("差し込み定義（forms/*.yaml）ではありません")
+    return target
+
+
+def _mapping_view(request: Request, folder: str, p: Path, target: Path, got: dict, seen: str, error: str = "", add: bool = False):
+    rows, v, wb = got["rows"], got["fields"], None
+    try:
+        wb = mappingedit.book(p, v["様式"])
+    except mappingedit.MappingError as e:
+        error = error or str(e)
+    ws = mappingedit._sheet(wb, v["シート"]) if wb is not None and wb.worksheets else None
+    found = mappingedit.suggest(ws, rows) if add and ws is not None else []
+    rows = rows + found
+    now = mappingedit.previews(p, ws, rows)
+    return templates.TemplateResponse(request, "mapping.html", _ctx(
+        request, folder=folder, path=f"{forms.PROJECT_DIR}/{target.name}", exists=target.is_file(), v=v, rows=rows, now=now, new={r[0] for r in found},
+        names=mappingedit.templates(p), sheet_names=[w.title for w in wb.worksheets] if wb is not None else [], choices=mappingedit.choices(p),
+        grid=mappingedit.grid(ws, rows, now) if ws is not None else None, seen=seen, error=error))
+
+
+@app.get("/p/{folder}/mapping", response_class=HTMLResponse)
+def mapping_page(request: Request, folder: str, path: str, suggest: str = ""):
+    """発注者の様式の見取り図を見ながら、どのセルに何を入れるかを決める。"""
+    p = _project(request, folder)
+    target = _mapping_file(p, path)
+    try:
+        got = mappingedit.read(p, target)
+    except mappingedit.NeedText as e:
+        return _redirect(f"/p/{quote(folder)}/edit?path={quote(path)}", str(e), "err")
+    return _mapping_view(request, folder, p, target, got, tableedit.digest(target), add=bool(suggest) or not target.is_file())
+
+
+@app.post("/p/{folder}/mapping")
+def mapping_save(request: Request, folder: str, path: str, csrf: str = Form(""), seen: str = Form(""), data: str = Form(""), then: str = Form("")):
+    _check_csrf(request, csrf)
+    p = _project(request, folder)
+    target = _mapping_file(p, path)
+    rel = f"{forms.PROJECT_DIR}/{target.name}"
+    back = f"/p/{quote(folder)}/mapping?path={quote(rel)}"
+    try:
+        got = mappingedit.clean(json.loads(data))
+    except ValueError:
+        return _redirect(back, "画面の内容を受け取れませんでした（保存していません）。開き直してください", "err")
+    try:
+        n = mappingedit.save(p, target, got, seen)
+    except (mappingedit.MappingError, mappingedit.NeedText) as e:       # 書いた内容を消さずに、直すところを知らせる
+        return _mapping_view(request, folder, p, target, got, seen, f"{e}（保存していません）")
+    store.audit(_user(request), "編集", folder, f"{rel}（{n}箇所）", _ip(request))
+    msg, level = f"保存しました（{n}箇所）", "ok"
+    if then == "run":
+        try:
+            made = _run(p, "form", "", "", False, form=f"業務:{rel}")
+        except (ValueError, KeyError, OSError) as e:
+            made, level = f"差し込みはできませんでした：{e}", "err"
+        store.audit(_user(request), "実行:form", folder, made[:300], _ip(request))
+        msg += "。" + made
+    return _redirect(back, msg, level)
+
+
 @app.get("/p/{folder}/photo")
 def photo_image(request: Request, folder: str, file: str, size: int = 400):
     """photos/ の写真を小さくして見せる。"""
@@ -1003,7 +1065,7 @@ def new_file(request: Request, folder: str, csrf: str = Form(""), area: str = Fo
     template = {"quantities": "quantity_sample.yaml", "forms": "form_sample.yaml"}.get(area)
     target.write_text((project.TEMPLATE_DIR / template).read_text(encoding="utf-8") if template else "", encoding="utf-8")
     store.audit(_user(request), "新規作成", folder, f"{area}/{name}", _ip(request))
-    return _redirect(f"/p/{quote(folder)}/{'quantity' if area == 'quantities' and name.lower().endswith('.yaml') else 'edit'}?path={quote(area + '/' + name)}")
+    return _redirect(f"/p/{quote(folder)}/{ {'quantities': 'quantity', 'forms': 'mapping'}.get(area, 'edit') if name.endswith('.yaml') else 'edit'}?path={quote(area + '/' + name)}")
 
 
 # ---- 業務台帳 ----

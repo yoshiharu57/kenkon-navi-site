@@ -114,3 +114,8 @@ td.beside{color:#555;white-space:nowrap;vertical-align:middle}
 .photo-tools input,.fill-save .inline input{width:auto}
 figure{margin:12px 0;text-align:center}figure img{max-width:400px;max-height:300px}figcaption{font-size:13px}
 .photo-list code{user-select:all}
+.form-grid{overflow:auto;max-height:52vh;margin-bottom:16px;border:1px solid #ccd;background:#fff}
+.form-grid table{border-collapse:collapse;font-size:12px}.form-grid th{background:#eef1f6;color:#667;font-weight:normal;padding:1px 6px;border:1px solid #d5d9e2;position:sticky;top:0}
+.form-grid td{border:1px solid #d5d9e2;min-width:26px;height:20px;padding:1px 4px;cursor:pointer;max-width:320px}
+.form-grid td:hover{outline:2px solid var(--navy)}.form-grid td.on{background:#dcebfb}.form-grid td.warn{background:#fdeeb8}
+.sheet tr.new td{background:#eaf5ea}.sheet td.long{min-width:250px}.sheet td.beside{white-space:normal;max-width:260px}
