@@ -5354,3 +5354,47 @@ def test_plancheck_ignores_placeholder_words(sample):
     assert row.state == plancheck.MISSING
     (d / "業務計画書.md").write_text("# 業務計画書\n\n## 連絡体制\n\n緊急時は主任技術者から監督職員へ電話で連絡する。\n", encoding="utf-8")
     assert next(r for r in plancheck.run(p).rows if r.name == "緊急時の連絡体制").state == plancheck.FOUND
+
+
+def test_blank_quantity_template_is_not_counted(tmp_path):
+    """業務フォルダを作ったときの記入前の数量計算のひな形は、数量集計表・進み具合・業務内容の確認に数えない。"""
+    from kenkon import ledger, progress, project, quantity, roadwork
+    p = project.create("1", "架空道路詳細設計", "設計", tmp_path)
+    y = p / "quantities" / "sample.yaml"
+    assert quantity.is_blank(y) and quantity.run(p) == [] and "[要確認" in quantity.summary_markdown(p)
+    st = {s.label: s for s in progress.steps(p, ledger.load(p))}["数量計算書・数量集計表"]
+    assert st.status == progress.TODO and roadwork._glob(p, "quantities/*.yaml") == []
+    text = y.read_text(encoding="utf-8")
+    y.write_text(text.replace("[__]", "3"), encoding="utf-8")             # 根拠を書けば（0 でも）数える
+    assert quantity.data_files(p) == [y]
+    y.write_text(text.replace("A1: 0.0, A2: 0.0", "A1: 1.0, A2: 3.0"), encoding="utf-8")   # 寸法を書けば数える
+    assert quantity.data_files(p) == [y] and "40" in quantity.summary_markdown(p)
+    y.write_text("こわれた: [", encoding="utf-8")                          # 読めないファイルは黙って除かない
+    assert quantity.data_files(p) == [y]
+
+
+def test_extension_uses_ledger_when_template_dates_are_blank(sample):
+    """台帳が空のうちに作った履行期間の変更のひな形（当初の日付が空欄・[要確認]）は、業務台帳の履行期間を使って知らせる。"""
+    from kenkon import extension
+    p = sample("design")
+    f = p / extension.FILE
+    f.parent.mkdir(exist_ok=True)
+    f.write_text("当初の着手: [要確認：契約書の着手日]\n当初の完了:\n変更後の完了:\n延長の理由: []\n作業の変更: []\n", encoding="utf-8")
+    res = extension.run(p)
+    assert res.begin and res.finish and sum("業務台帳の" in n and "を使いました" in n for n in res.notes) == 2
+    f.write_text("当初の着手: 2026/6/1\n当初の完了:\n", encoding="utf-8")   # 書き違いは黙って台帳の値にしない
+    with pytest.raises(extension.ExtensionError):
+        extension.run(p)
+
+
+def test_empty_privacy_list_is_not_personal_information(tmp_path):
+    """見出しだけの個人情報管理台帳では、個人情報を扱う業務とみなさない。"""
+    from kenkon import privacy
+    d = tmp_path / "drafts"
+    d.mkdir()
+    assert not privacy.has_records(tmp_path)
+    head = "資料名,入手の区分,入手日,含まれる個人情報,保管場所,複製,再委託先での取扱い,発注者の承諾日,返却等の日,返却等の方法,備考\n"
+    (d / privacy.LIST_NAME).write_text(head, encoding="utf-8-sig")
+    assert not privacy.has_records(tmp_path)
+    (d / privacy.LIST_NAME).write_text(head + "地権者名簿,貸与,,氏名,,,,,,,\n", encoding="utf-8-sig")
+    assert privacy.has_records(tmp_path)

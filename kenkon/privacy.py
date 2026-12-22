@@ -300,6 +300,15 @@ def run(project_dir: str | Path, draft: bool = True, today: date | None = None) 
     return res
 
 
+def has_records(project: str | Path) -> bool:
+    """個人情報管理台帳に資料が1件でも書いてあるか（見出しだけのひな形は「個人情報を扱う」とみなさない）。"""
+    path = Path(project) / "drafts" / LIST_NAME
+    try:
+        return path.is_file() and bool(load(path, []))
+    except (OSError, UnicodeDecodeError, csv.Error):
+        return path.is_file()
+
+
 def open_count(project: Path, led) -> tuple[int, int, bool] | None:
     """(返却等・承諾の記録が足りない資料, 周知していない従事者, 管理の責任者がいる)。台帳がなければ None。"""
     path = Path(project) / "drafts" / LIST_NAME

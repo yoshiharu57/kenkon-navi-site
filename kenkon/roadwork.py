@@ -227,10 +227,12 @@ def _texts(project: Path, summary_only: bool = False, plan: bool = False) -> lis
 
 
 def _glob(project: Path, *patterns: str) -> list[str]:
+    from .quantity import is_blank
     p = Path(project)
     hits = []
     for pat in patterns:
-        hits += [f.relative_to(p).as_posix() for f in sorted(p.glob(pat)) if f.is_file() and not f.name.startswith((".", "~$"))]
+        hits += [f.relative_to(p).as_posix() for f in sorted(p.glob(pat)) if f.is_file() and not f.name.startswith((".", "~$"))
+                 and not (f.parent.name == "quantities" and is_blank(f))]   # 記入前の数量計算のひな形は記録に数えない
     return hits
 
 

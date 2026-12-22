@@ -150,7 +150,7 @@ def others_markdown(project: Path, led=None) -> str:
     led = led if led is not None else ledger.load(project)
     team = led.get("体制") or {}
     pm = _real(privacy.manager_of(led))
-    has_pv = (project / "drafts" / privacy.LIST_NAME).is_file()
+    has_pv = privacy.has_records(project)
     im = _real(team.get("情報管理責任者"))
     lines = ["栃木県業務委託共通仕様書（令和2年度版、令和3年4月一部改訂）により、次の事項を守る。", ""]
     if pm:

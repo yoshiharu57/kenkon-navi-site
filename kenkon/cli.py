@@ -175,7 +175,7 @@ def cmd_quantity(a):
     p = _project(a.project)
     outs = quantity.run(p, draft=not a.final)
     if not outs:
-        print("quantities/ に計算データ（*.yaml）がありません。")
+        print("quantities/ に計算データ（*.yaml）がありません（記入前のひな形 sample.yaml は計算しません。寸法と根拠の図面番号を書いてください）。")
     for o in outs:
         print(f"{'数量集計表' if o.name == quantity.SUMMARY_NAME else '数量計算書'}を出力しました: {o}")
 

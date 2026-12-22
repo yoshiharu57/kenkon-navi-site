@@ -397,6 +397,20 @@ def write_summary(title: str, files: list[tuple[str, list[Item]]], out_path: str
     return out, notes
 
 
+def is_blank(path: Path) -> bool:
+    """記入前のひな形（業務フォルダを作ったときの quantities/sample.yaml）か：すべての根拠が「[__]」のままで、数量がすべて 0。"""
+    try:
+        items = load(path)[1]
+        return bool(items) and all("[__]" in it.basis and it.total == 0 for it in items)
+    except Exception:  # noqa: BLE001  読めないファイルはひな形とみなさない（計算のときに誤りを知らせる）
+        return False
+
+
+def data_files(project: str | Path) -> list[Path]:
+    """数量計算データ（quantities/*.yaml）。記入前のひな形は除く（0 の行を数量集計表・報告書に入れない）。"""
+    return [y for y in sorted((Path(project) / "quantities").glob("*.yaml")) if not is_blank(y)]
+
+
 def run(project_dir: str | Path, draft: bool = True) -> list[Path]:
     """quantities/*.yaml をすべて計算し、output/ に数量計算書（ファイルごと）と数量集計表（業務全体）を出力する。
 
@@ -404,7 +418,7 @@ def run(project_dir: str | Path, draft: bool = True) -> list[Path]:
     """
     project = Path(project_dir)
     outputs, files, titles = [], [], []
-    for y in sorted((project / "quantities").glob("*.yaml")):
+    for y in data_files(project):
         title, items = load(y)
         outputs.append(write_excel(title, items, project / "output" / f"数量計算書_{y.stem}.xlsx", draft))
         files.append((y.name, items))
@@ -428,7 +442,7 @@ def _num(v: Decimal, digits: int) -> str:
 def summary_markdown(project: Path) -> str:
     """数量集計表（工種・種別・規格・単位・区間ごとの数量・合計）。数量は数量計算データからプログラムで計算した値。"""
     project = Path(project)
-    paths = sorted((project / "quantities").glob("*.yaml"))
+    paths = data_files(project)
     if not paths:
         return "[要確認：数量計算データ（quantities/*.yaml）がない。「数量計算書を作る」の前に数量計算データを作る]"
     files = []

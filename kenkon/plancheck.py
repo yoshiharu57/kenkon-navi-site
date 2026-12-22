@@ -122,7 +122,7 @@ def check(text: str, led, project: Path) -> list[Row]:
         rows.append(Row(C, "照査技術者及び照査計画", "第1112条・第1108条", NA, "業務台帳に照査技術者がいない"))
 
     mgr = privacy.manager_of(led)
-    has_pv = (project / "drafts" / privacy.LIST_NAME).exists()
+    has_pv = privacy.has_records(project)
     if mgr:
         rows.append(Row(C, "個人情報の管理体制（管理の責任者）", "第1131条第10項", FOUND if mgr in text else MISSING,
                         f"管理の責任者「{mgr}」あり" if mgr in text else f"業務台帳の管理の責任者「{mgr}」が見当たらない"))

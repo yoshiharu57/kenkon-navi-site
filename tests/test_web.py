@@ -107,7 +107,11 @@ def test_project_flow_and_member_access(web, tmp_path, monkeypatch):
     admin = _login(app, "admin", "admin-password-1")
     assert admin.get(f"/p/{folder}").status_code == 200
 
-    # 数量計算（テンプレートの sample.yaml）→ 成果のダウンロード
+    # 数量計算：記入前のひな形（sample.yaml）は計算しない → 寸法を書くと計算する → 成果のダウンロード
+    r = taro.post(f"/p/{folder}/run/quantity", data={"csrf": csrf}, follow_redirects=True)
+    assert "記入前のひな形" in r.text and not list((store.projects_dir() / folder / "output").glob("*.xlsx"))
+    y = store.projects_dir() / folder / "quantities" / "sample.yaml"
+    y.write_text(y.read_text(encoding="utf-8").replace("A1: 0.0, A2: 0.0", "A1: 12.5, A2: 14.3"), encoding="utf-8")
     r = taro.post(f"/p/{folder}/run/quantity", data={"csrf": csrf}, follow_redirects=False)
     assert "%E6%95%B0%E9%87%8F" in r.headers["location"]  # 「数量」
     outs = list((store.projects_dir() / folder / "output").glob("*.xlsx"))

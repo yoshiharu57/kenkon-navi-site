@@ -290,7 +290,7 @@ def _survey(c: _Context) -> Auto:
 
 
 def _quantity_basis(c: _Context) -> Auto:
-    files = sorted((c.project / "quantities").glob("*.yaml"))
+    files = quantity_mod.data_files(c.project)
     if not files:
         return Auto(NG, ["数量計算データ（quantities/*.yaml）がありません"])
     hits = []
@@ -312,7 +312,7 @@ def _quantity_basis(c: _Context) -> Auto:
 def quantity_totals(project: Path) -> list[tuple[str, str, quantity_mod.Decimal, str]]:
     """(ファイル名, 種別, 数量, 単位) の一覧。計算できないファイルは除く。"""
     out = []
-    for y in sorted((project / "quantities").glob("*.yaml")):
+    for y in quantity_mod.data_files(project):
         try:
             _, items = quantity_mod.load(y)
         except Exception:

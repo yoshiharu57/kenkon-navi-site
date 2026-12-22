@@ -227,8 +227,20 @@ def run(project_dir: str | Path, draft: bool = True) -> Result:
     if not isinstance(raw, dict):
         raise ExtensionError(f"{FILE.as_posix()}：「当初の完了」「変更後の完了」「延長の理由」を書いてください")
     notes: list[str] = []
-    begin = _d(raw.get("当初の着手"), "当初の着手", notes)
-    finish = _d(raw.get("当初の完了"), "当初の完了", notes)
+    period = led.get("履行期間") or {}
+
+    def first(key: str, ledger_key: str) -> date | None:
+        """当初の日付。台帳が空のうちに作ったひな形で空欄（[要確認]）のままなら、業務台帳の履行期間を使って知らせる。"""
+        v = raw.get(key)
+        if v is None or not str(v).strip() or "要確認" in str(v):
+            d = _d(period.get(ledger_key), key, []) if period.get(ledger_key) else None
+            if d:
+                notes.append(f"{key}が書いていないので、業務台帳の{ledger_key}（{d.isoformat()}）を使いました。"
+                             f"変更契約の前の日付かを確かめて {FILE.as_posix()} に書いてください")
+            return d
+        return _d(v, key, notes)
+
+    begin, finish = first("当初の着手", "着手"), first("当初の完了", "完了")
     if not begin or not finish:
         raise ExtensionError(f"{FILE.as_posix()}：当初の着手・完了を YYYY-MM-DD で書いてください（業務台帳の履行期間）")
     new_finish = _d(raw.get("変更後の完了"), "変更後の完了", notes)

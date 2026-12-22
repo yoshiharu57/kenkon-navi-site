@@ -311,11 +311,12 @@ def steps(project: Path, led) -> list[Step]:
             elif st.status == TODO:
                 st.detail = "業務内容の設計種別の成果品（図面・計算書）と縮尺を一覧にする"
             s.append(st)
-        yamls = _files(p / "quantities", "*.yaml")
+        from . import quantity
+        yamls = quantity.data_files(p)
         if yamls:
             s.append(_made(_files(out, "数量計算書_*.xlsx") + _files(out, "数量集計表.xlsx"), yamls, "数量計算書・数量集計表", "quantity"))
         else:
-            s.append(Step("数量計算書・数量集計表", TODO, "quantities/ に数量計算データがありません", "quantity"))
+            s.append(Step("数量計算書・数量集計表", TODO, "quantities/ に数量計算データがありません（記入前のひな形は数えない）", "quantity"))
     if kind == "橋梁点検":
         from .bridge import SUMMARY_NAME, data_files
         data = data_files(p)

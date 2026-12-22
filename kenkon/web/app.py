@@ -700,7 +700,7 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
     if action == "quantity":
         outs = quantity.run(p, draft=not final)
         return (f"数量計算書を{len(outs) - 1}件と{quantity.SUMMARY_NAME}を作成しました" if outs
-                else "数量計算データ（quantities/*.yaml）がありません")
+                else "数量計算データ（quantities/*.yaml）がありません（記入前のひな形 sample.yaml は計算しません。寸法と根拠の図面番号を書いてください）")
     if action == "bridge":
         res = bridge.run_all(p, final=final)
         warn = sum(len(i.warnings) for _, i in res.results)
