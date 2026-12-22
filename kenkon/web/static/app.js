@@ -34,21 +34,31 @@ document.querySelectorAll("form[data-table-form]").forEach(function (form) {
     var blank = body.rows[body.rows.length - 1].cloneNode(true);
     function addRow() { var row = blank.cloneNode(true); body.appendChild(row); return row; }
     body.addEventListener("input", function (e) { fit(e.target); });
-    sheet.querySelector("[data-row-add]").addEventListener("click", function () { fields(addRow())[0].focus(); });
+    var add = sheet.querySelector("[data-row-add]");      // ない表（写真）は、行を足さない
+    if (add) { add.addEventListener("click", function () { fields(addRow())[0].focus(); }); }
+    function next(row) { return row.nextElementSibling || (add ? addRow() : null); }
+    body.addEventListener("click", function (e) {      // 上へ・下へ
+      var row = e.target.closest("tr");
+      if (e.target.hasAttribute("data-row-up") && row.previousElementSibling) { body.insertBefore(row, row.previousElementSibling); }
+      else if (e.target.hasAttribute("data-row-down") && row.nextElementSibling) { body.insertBefore(row.nextElementSibling, row); }
+      else { return; }
+      e.target.focus(); row.scrollIntoView({ block: "nearest" }); changed();
+    });
     body.addEventListener("click", function (e) {
       if (!e.target.hasAttribute("data-row-delete")) { return; }
       var row = e.target.closest("tr");
       var written = fields(row).some(function (f) { return f.value.trim(); });
       if (written && !window.confirm("この行を消しますか（「保存する」を押すまでは元のまま残ります）")) { return; }
       row.remove();
-      if (!body.rows.length) { addRow(); }
+      if (!body.rows.length && add) { addRow(); }
       changed();
     });
     body.addEventListener("keydown", function (e) {      // Enter は送らずに下の行へ（日本語の変換中は除く）
       if (e.key !== "Enter" || e.isComposing || !e.target.matches("input, textarea")) { return; }
       e.preventDefault();
       var row = e.target.closest("tr"), at = fields(row).indexOf(e.target);
-      fields(row.nextElementSibling || addRow())[at].focus();
+      var to = next(row);
+      if (to) { fields(to)[at].focus(); }
     });
     body.addEventListener("paste", function (e) {
       var text = (e.clipboardData || window.clipboardData).getData("text").replace(/\r\n?/g, "\n").replace(/\n$/, "");
@@ -56,14 +66,15 @@ document.querySelectorAll("form[data-table-form]").forEach(function (form) {
       e.preventDefault();
       var row = e.target.closest("tr"), at = fields(row).indexOf(e.target);
       text.split("\n").forEach(function (line, i) {
-        if (i) { row = row.nextElementSibling || addRow(); }
-        line.split("\t").forEach(function (v, k) { var f = fields(row)[at + k]; if (f) { f.value = v.trim(); fit(f); } });
+        if (i && row) { row = next(row); }
+        if (!row) { return; }
+        line.split("\t").forEach(function (v, k) { var f = fields(row)[at + k]; if (f && f.type !== "checkbox") { f.value = v.trim(); fit(f); } });
       });
       changed();
     });
   });
   function rows(sheet) {
-    return Array.from(sheet.querySelectorAll("tbody tr")).map(function (r) { return fields(r).map(function (f) { return f.value; }); });
+    return Array.from(sheet.querySelectorAll("tbody tr")).map(function (r) { return fields(r).map(function (f) { return f.type === "checkbox" && !f.checked ? "" : f.value; }); });
   }
   form.addEventListener("submit", function () {
     var named = {};

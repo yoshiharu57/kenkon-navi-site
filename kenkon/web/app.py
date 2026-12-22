@@ -29,7 +29,7 @@ from fastapi.templating import Jinja2Templates
 
 from .. import __version__, outline, tables, todo, agenda, articles, kinds, deliverables, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
-from . import bridgeedit, deliveryedit, formedit, quantityedit, scheduleedit, store, tableedit
+from . import bridgeedit, deliveryedit, formedit, photoedit, quantityedit, scheduleedit, store, tableedit
 
 HERE = Path(__file__).resolve().parent
 COOKIE = "kenkon_session"
@@ -868,6 +868,67 @@ def form_save(request: Request, folder: str, name: str, csrf: str = Form(""), se
     return _redirect(back, msg, level)
 
 
+@app.get("/p/{folder}/photo")
+def photo_image(request: Request, folder: str, file: str, size: int = 400):
+    """photos/ の写真を小さくして見せる。"""
+    p = _project(request, folder)
+    target = _safe_path(p / "photos", file)
+    if not target.is_file() or target.suffix.lower() not in photobook.IMAGE_SUFFIX:
+        raise NotAllowed("写真が見つかりません")
+    st, size = target.stat(), 1600 if size > 400 else 400
+    head = {"Cache-Control": "private, no-cache", "ETag": f'"{st.st_mtime_ns:x}-{st.st_size:x}-{size}"'}   # 変わっていなければ送り直さない
+    if request.headers.get("if-none-match") == head["ETag"]:
+        return Response(status_code=304, headers=head)
+    try:
+        return Response(photobook.thumbnail(target, size), media_type="image/jpeg", headers=head)
+    except Exception as e:  # noqa: BLE001 - 壊れた写真など
+        raise NotAllowed(f"写真を読み込めません（{type(e).__name__}）") from None
+
+
+def _photos_view(request: Request, folder: str, p: Path, rows: list[list[str]], seen: str, error: str = ""):
+    have = set(photobook.image_files(p / "photos"))
+    return templates.TemplateResponse(request, "photos.html", _ctx(
+        request, folder=folder, rows=rows, have=have, seen=seen, error=error, skip=photobook.SKIP, new=photoedit.unlisted(p),
+        places=list(dict.fromkeys(r[3] for r in rows if r[3])), path=f"photos/{photobook.LIST_NAME}", exists=(p / "photos" / photobook.LIST_NAME).is_file()))
+
+
+@app.get("/p/{folder}/photos", response_class=HTMLResponse)
+def photos_page(request: Request, folder: str):
+    """写真を見ながら、写真台帳の撮影場所・説明を書く。"""
+    p = _project(request, folder)
+    try:
+        rows = photoedit.read(p)
+    except bridgeedit.NeedText as e:
+        return _redirect(f"/p/{quote(folder)}/table?path={quote('photos/' + photobook.LIST_NAME)}", str(e), "err")
+    return _photos_view(request, folder, p, rows, tableedit.digest(p / "photos" / photobook.LIST_NAME))
+
+
+@app.post("/p/{folder}/photos")
+def photos_save(request: Request, folder: str, csrf: str = Form(""), seen: str = Form(""), data: str = Form(""), renumber: str = Form(""),
+                then: str = Form("")):
+    _check_csrf(request, csrf)
+    p = _project(request, folder)
+    back = f"/p/{quote(folder)}/photos"
+    try:
+        rows = photoedit.clean(json.loads(data))
+    except ValueError:
+        return _redirect(back, "画面の内容を受け取れませんでした（保存していません）。開き直してください", "err")
+    try:
+        notes = photoedit.save(p, rows, seen, bool(renumber))
+    except photoedit.PhotoError as e:       # 書いた内容を消さずに、直すところを知らせる
+        return _photos_view(request, folder, p, rows, seen, str(e))
+    store.audit(_user(request), "編集", folder, f"photos/{photobook.LIST_NAME}（{len(rows)}枚）", _ip(request))
+    msg, level = f"保存しました（{len(rows)}枚{'。' + '、'.join(notes) if notes else ''}）", "ok"
+    if then == "run":
+        try:
+            made = _run(p, "photos", "", "", False)
+        except (ValueError, OSError) as e:
+            made, level = f"写真台帳はできませんでした：{e}", "err"
+        store.audit(_user(request), "実行:photos", folder, made[:300], _ip(request))
+        msg += "。" + made
+    return _redirect(back, msg, level)
+
+
 def _source_link(folder: str, p: Path, source: str) -> str:
     """もとの記録を直す画面。業務台帳は台帳の画面、記録のファイルがあれば編集の画面。まだなければ業務の画面（作るボタン）。"""
     m = re.search(r"((?:drafts|schedule|delivery|quantities|env|bridge|photos)/[^\s（）、*]+\.(?:csv|yaml))", source)
@@ -1283,7 +1344,7 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         res = photobook.run(p, draft=not final)
         added = f"写真一覧（photos/{photobook.LIST_NAME}）に{len(res.added)}枚を追加しました。" if res.added else ""
         return (f"{res.path.name} を作成しました（{res.photos}枚、確認事項 {len(res.notes)}件）。{added}"
-                "説明・撮影場所は写真一覧を開いて直してから、もう一度作ってください")
+                + ("説明・撮影場所・撮影日は「写真の説明」の画面で書いてから、もう一度作ってください" if res.notes else ""))
     if action == "check":
         out, issues, findings = check.run(p)
         return (f"{out.name} と 照査チェックリスト.xlsx を作成しました（台帳 {len(issues)}件、書類 {len(findings)}件）。"

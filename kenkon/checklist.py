@@ -390,6 +390,7 @@ def _photobook(c: _Context) -> Auto:
     hits = []
     names = {p.file for p in listed}
     hits += [f"写真一覧にない写真: {f}" for f in files if f not in names]
+    listed = [p for p in listed if not p.skip]      # 「台帳に入れない」写真は、説明・番号を求めない
     for p in listed:
         label = f"写真{p.number or '?'}（{p.file}）"
         if p.file not in files:

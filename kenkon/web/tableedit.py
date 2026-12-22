@@ -75,8 +75,8 @@ TABLES = {t.name: t for t in (
           note="和名は、ひらがな・表記のゆれを「確認種リスト・重要種照合を作る」がそろえる。重要種の確認位置は取扱注意。"),
     Table(bridge.LIST_NAME, "橋梁一覧（諸元・点検予定日）", bridge.LIST_COLUMNS, "bridge", B, {"前回の区分": ("I", "II", "III", "IV")}, area="bridge",
           reuse=("路線名", "所在地", "管理者名", "橋梁形式"), note="点検調書を作ると、一覧の橋ごとに点検データができる（既にある点検データは書き換えない）。"),
-    Table(photobook.LIST_NAME, "写真の説明（写真台帳）", tuple(photobook.COLUMNS), "photos", area="photos", reuse=("撮影場所",),
-          note="photos/ にある写真の行は「写真台帳を作る」を押すと入る。並べた順に台帳になる。"),
+    Table(photobook.LIST_NAME, "写真の一覧（写真台帳）", tuple(photobook.COLUMNS), "photos", kinds=(), choices={"台帳": (photobook.SKIP,)}, area="photos",
+          reuse=("撮影場所",), note="写真を見ながら書くときは、業務の画面の「写真の説明」を使う。並べた順に台帳になる。"),
 )}
 # 名前が日・期限で終わっていても、日付を1つだけ書く欄ではないもの
 _NOT_DAY = {"実施日"}

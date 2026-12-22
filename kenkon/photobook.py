@@ -28,7 +28,8 @@ from .forms import wareki
 
 LIST_NAME = "写真台帳.csv"
 OUT_NAME = "写真台帳.xlsx"
-COLUMNS = ["写真番号", "ファイル", "撮影日", "撮影場所", "説明", "備考"]
+COLUMNS = ["写真番号", "ファイル", "撮影日", "撮影場所", "説明", "備考", "台帳"]
+SKIP = "入れない"         # 「台帳」の列に書くと、写真台帳に入れない（ぶれた写真・同じ写真など。写真は photos/ に残る）
 IMAGE_SUFFIX = (".jpg", ".jpeg", ".png")
 PER_PAGE = 3
 BLOCK_ROWS = 16          # 1枚あたりの行数（このあと1行あける）
@@ -51,6 +52,11 @@ class Photo:
     place: str = ""
     text: str = ""
     note: str = ""
+    book: str = ""      # 「入れない」なら写真台帳に入れない
+
+    @property
+    def skip(self) -> bool:
+        return self.book == SKIP
 
 
 @dataclass
@@ -141,7 +147,7 @@ def read_list(path: Path) -> list[Photo]:
         if not r.get("ファイル"):
             continue
         out.append(Photo(r.get("写真番号", ""), r["ファイル"], r.get("撮影日", ""), r.get("撮影場所", ""),
-                         r.get("説明", ""), r.get("備考", "")))
+                         r.get("説明", ""), r.get("備考", ""), r.get("台帳", "")))
     return out
 
 
@@ -151,11 +157,11 @@ def write_list(path: Path, photos: list[Photo]) -> None:
         w = csv.writer(f)
         w.writerow(COLUMNS)
         for p in photos:
-            w.writerow([p.number, p.file, p.date, p.place, p.text, p.note])
+            w.writerow([p.number, p.file, p.date, p.place, p.text, p.note, p.book])
 
 
-def sync_list(project: Path) -> tuple[list[Photo], list[str]]:
-    """写真一覧を読み、photos/ にあって一覧にない写真を末尾に足して保存する。足した写真の名前を返す。"""
+def merged_list(project: Path) -> tuple[list[Photo], list[str]]:
+    """写真一覧に、photos/ にあって一覧にない写真を末尾に足したもの（保存しない）と、足した写真の名前。"""
     photos_dir = project / "photos"
     path = photos_dir / LIST_NAME
     photos = read_list(path) if path.exists() else []
@@ -169,8 +175,27 @@ def sync_list(project: Path) -> tuple[list[Photo], list[str]]:
             n += 1
             place, text = captions.get(f, ("", ""))
             photos.append(Photo(str(n), f, exif_date(photos_dir / f), place, text))
-        write_list(path, photos)
     return photos, new
+
+
+def sync_list(project: Path) -> tuple[list[Photo], list[str]]:
+    """写真一覧を読み、photos/ にあって一覧にない写真を末尾に足して保存する。足した写真の名前を返す。"""
+    photos, new = merged_list(project)
+    if new:
+        write_list(project / "photos" / LIST_NAME, photos)
+    return photos, new
+
+
+def thumbnail(path: Path, size: int) -> bytes:
+    """画面で見るための小さい写真（JPEG。向きは撮影情報に合わせる）。"""
+    from PIL import Image, ImageOps
+    with Image.open(path) as im:
+        im.draft("RGB", (size, size))       # 大きな JPEG を小さく読んで速くする
+        im = ImageOps.exif_transpose(im).convert("RGB")
+        im.thumbnail((size, size))
+        buf = BytesIO()
+        im.save(buf, "JPEG", quality=80)
+        return buf.getvalue()
 
 
 # ---- 写真台帳（Excel） ----
@@ -328,6 +353,10 @@ def run(project_dir: str | Path, draft: bool = True) -> Result:
     photos, added = sync_list(project)
     if not photos:
         raise ValueError("photos/ に写真（.jpg .jpeg .png）がありません")
+    skipped = [p for p in photos if p.skip]
+    photos = [p for p in photos if not p.skip]
+    if not photos:
+        raise ValueError(f"写真台帳に入れる写真がありません（{len(skipped)}枚すべてが「{SKIP}」になっています）")
     led = ledger.load(project)
     title = str(led.get("業務名") or project.name)
     out = project / "output" / OUT_NAME

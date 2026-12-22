@@ -1115,7 +1115,7 @@ def test_table_edit_other_areas(web):
     row = {"No.": "1", "橋梁名": "架空一号橋", "前回点検年月日": "令和3年10月5日", "前回の区分": "II", "点検予定日": "2026/10/5"}
     r = post(folder, p, path, [[row.get(c, "") for c in bridge.LIST_COLUMNS]], "run")
     assert (p / "bridge" / "01_架空一号橋.yaml").exists() and bridge.read_list(p / path)[0]["点検予定日"] == "2026-10-05"
-    assert "写真の説明（写真台帳）" in taro.get(f"/p/{folder}/table", params={"path": "photos/写真台帳.csv"}).text
+    assert "写真の一覧（写真台帳）" in taro.get(f"/p/{folder}/table", params={"path": "photos/写真台帳.csv"}).text
     assert tableedit.known("env/橋梁一覧.csv") is None and tableedit.known("drafts/observations.csv") is None
 
 
@@ -1222,3 +1222,60 @@ def test_form_edit_pages(web):
     assert "受け取れませんでした" in taro.post(f"/p/{folder}/form/edelivery", data={"csrf": csrf, "seen": "", "data": "{}"}, follow_redirects=True).text
     f.write_text("業務管理項目: {業務名称: a, 独自の項目: b}\n", encoding="utf-8")
     assert "画面にない項目" in taro.get(f"/p/{folder}/form/edelivery").text
+
+
+def test_photos_page(web):
+    """写真を見ながら説明を書く。新しい写真は末尾に並び、並べ替え・台帳に入れない・番号の振り直しができる。"""
+    import json
+    from io import BytesIO
+    from openpyxl import load_workbook
+    from PIL import Image
+    from kenkon import photobook
+    from kenkon.web import photoedit, tableedit
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-024", "name": "写真", "kind": "設計"})
+    folder = "R8-024_写真"
+    p, url = store.projects_dir() / folder, f"/p/{folder}/photos"
+    assert "写真がありません" in taro.get(url).text
+    d, f = p / "photos", p / "photos" / photobook.LIST_NAME
+    (d / "橋 A").mkdir(parents=True, exist_ok=True)
+    for n in ("1.jpg", "2.png", "橋 A/3.jpg"):
+        Image.new("RGB", (2000, 1000), "gray").save(d / n)
+    (d / "壊れた.jpg").write_bytes(b"x")
+    page = taro.get(url).text
+    assert page.count('<span class="tag todo">新</span>') == 4 and not f.exists()
+    r = taro.get(f"/p/{folder}/photo", params={"file": "橋 A/3.jpg"})
+    assert r.headers["content-type"] == "image/jpeg" and Image.open(BytesIO(r.content)).size == (400, 200)
+    assert taro.get(f"/p/{folder}/photo", params={"file": "橋 A/3.jpg"}, headers={"If-None-Match": r.headers["etag"]}).status_code == 304
+    assert Image.open(BytesIO(taro.get(f"/p/{folder}/photo", params={"file": "1.jpg", "size": 99999}).content)).size == (1600, 800)
+    for ng in ("壊れた.jpg", "ない.jpg", "../ledger.json", "写真台帳.csv"):
+        assert taro.get(f"/p/{folder}/photo", params={"file": ng}).status_code == 403
+
+    def post(rows, seen=None, **kw):
+        return taro.post(url, data={"csrf": csrf, "seen": tableedit.digest(f) if seen is None else seen, "data": json.dumps(rows), **kw}, follow_redirects=True)
+
+    row = lambda file, day="", text="", book="", num="": [file, num, day, "起点側", text, "", book]  # noqa: E731
+    r = post([row("1.jpg", "10月ごろ", "書きかけの説明")])
+    assert "日付として読めません" in r.text and "書きかけの説明" in r.text and not f.exists()
+    rows = [row("橋 A/3.jpg", "令和8年10月5日", "全景"), row("壊れた.jpg", book=photobook.SKIP, num="9"), row("1.jpg", "2026/10/6"), row("2.png", "2026-10-06", "近景")]
+    r = post(rows, renumber="1", then="run")
+    assert "台帳に入れない 1枚" in r.text and "説明が空 1枚" in r.text and "（3枚、確認事項 1件）" in r.text
+    got = photobook.read_list(f)
+    assert [(x.file, x.number, x.date, x.skip) for x in got] == [("橋 A/3.jpg", "1", "2026-10-05", False), ("壊れた.jpg", "", "", True),
+                                                                 ("1.jpg", "2", "2026-10-06", False), ("2.png", "3", "2026-10-06", False)]
+    text = [str(c.value) for r in load_workbook(p / "output" / photobook.OUT_NAME).active.iter_rows() for c in r if c.value]
+    assert "全景" in text and "壊れた.jpg" not in text
+    assert photobook.sync_list(p)[1] == [] and [r[0] for r in photoedit.read(p)] == [r[0] for r in rows]     # 入れない写真も一覧に残る
+    from kenkon import checklist, ledger
+    hits = checklist._photobook(checklist._Context(p, ledger.load(p), [], [])).details
+    assert hits == ["写真2（1.jpg）: 説明が空です"]
+    assert "書き換えられています" in post(rows, seen="x").text
+    for bad in ([rows[0], rows[0]], [["", "", "", "", "", "", ""]], {"a": 1}):
+        assert "受け取れませんでした" in post(bad).text
+    f.write_text("写真番号,ファイル,撮影日,撮影場所,説明,備考\n1,消えた.jpg,,,,\n", encoding="utf-8")       # 前の形の一覧も読める
+    page = taro.get(url).text
+    assert "写真が見つかりません" in page and "一覧から消す" in page
+    f.write_text("ファイル,撮影者\n1.jpg,二班\n", encoding="utf-8")
+    assert "写真の画面にない列" in taro.get(url).text
