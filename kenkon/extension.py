@@ -102,6 +102,19 @@ def template(led, sch: schedule.Schedule | None) -> str:
     return "\n".join(lines) + "\n"
 
 
+def is_blank(project: str | Path) -> bool:
+    """変更後の完了・延長の理由のどちらも書いていないひな形のままか。ない・読めないときは False。"""
+    try:
+        raw = yaml.safe_load((Path(project) / FILE).read_text(encoding="utf-8")) or {}
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return False
+    if not isinstance(raw, dict):
+        return False
+    reasons = raw.get("延長の理由")
+    return not raw.get("変更後の完了") and not any(
+        isinstance(x, dict) and any(x.get(k) for k in ("理由", "根拠", "影響日数")) for x in (reasons if isinstance(reasons, list) else []))
+
+
 _HEAD = PatternFill("solid", fgColor="14305A")
 _SUB = PatternFill("solid", fgColor="EAF1F9")
 _CHG = PatternFill("solid", fgColor="FFF4E0")

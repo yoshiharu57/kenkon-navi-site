@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import basis, bridgestatus, env, conditions, deliverables, roadwork, ecodesign, studyresults, envplan, infosec, incidents, inquiries, thirdparty, sensitive, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
+from . import basis, bridgestatus, env, records, conditions, deliverables, roadwork, ecodesign, studyresults, envplan, infosec, incidents, inquiries, thirdparty, sensitive, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
 PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
@@ -132,6 +132,13 @@ def _made(outs: list[Path], sources: list[Path], label: str, action: str, what: 
     return Step(label, DONE, "、".join(o.name for o in outs[:3]) + (" ほか" if len(outs) > 3 else ""), action)
 
 
+def _if_blank(st: Step, blank: bool, status: str, detail: str) -> Step:
+    """成果のファイルがあっても、もとの記録がひな形のまま（blank）なら済にしない。"""
+    if st.status == DONE and blank:
+        st.status, st.detail = status, detail
+    return st
+
+
 def _sensitive_step(p: Path) -> Step:
     label = "重要種の位置の確認（公開版）"
     if not (p / "env" / "observations.csv").exists():
@@ -151,6 +158,18 @@ def _sensitive_step(p: Path) -> Step:
         elif not res.public_files and res.species:
             st.detail = "公開版（ファイル名に「公開」）はまだありません"
     return st
+
+
+_CHANGE_COLUMNS = ("変更数量", "変更理由", "根拠（打合せ簿）")
+
+
+def _undated(p: Path, led) -> int:
+    """工程データの作業のうち、開始か終了が書いていないものの件数。"""
+    from . import schedule
+    try:
+        return sum(1 for t in schedule.load(p, led).tasks if not t.start or not t.end)
+    except (OSError, ValueError):
+        return 0
 
 
 def _bridgestatus_step(p: Path) -> Step:
@@ -252,7 +271,9 @@ def steps(project: Path, led) -> list[Step]:
                        "下書きの記載事項をまだ確かめていません"))
 
     sched = _files(p / "schedule", "*.yaml")
-    s.append(_made(_files(out, "業務工程表.xlsx"), sched, "業務工程表", "schedule"))
+    st = _made(_files(out, "業務工程表.xlsx"), sched, "業務工程表", "schedule")
+    undated = _undated(p, led)
+    s.append(_if_blank(st, bool(undated), CHECK, f"開始・終了が書いていない作業 {undated}件（工程表に [要確認] と出る）"))
 
     meetings = meeting_items.minutes(p)
     planned = (led.get("打合せ") or {}).get("回数")
@@ -287,7 +308,7 @@ def steps(project: Path, led) -> list[Step]:
             st = _made(_files(out, conditions.OUT_NAME), _files(p / "drafts", conditions.LIST_NAME), "設計条件の承諾（第1209条）", "conditions")
             if st.status == DONE and c_open:
                 st.status, st.detail = CHECK, f"承諾・協議の記録がない {c_open}件"
-            s.append(st)
+            s.append(_if_blank(st, records.is_blank(p / "drafts" / conditions.LIST_NAME), TODO, "一覧に設計条件がまだ1件も書いてありません"))
         e_open = ecodesign.open_count(p)
         label = "環境配慮・維持管理への配慮の検討（第1212条・第1213条）"
         if e_open is None:
@@ -346,7 +367,8 @@ def steps(project: Path, led) -> list[Step]:
             if ep.late:
                 st.status, st.detail = CHECK, (f"予定期間を過ぎて記録がない調査 {len(ep.late)}件（"
                                                + "、".join(f"{x.group}・{x.season}" for x in ep.late[:3]) + "）")
-            s.append(st)
+            undated = sum(1 for x in ep.plans if not x.start_day or not x.end_day)
+            s.append(_if_blank(st, bool(undated) or not ep.plans, CHECK, f"開始・終了が書いていない調査 {undated}件" if undated else "調査計画がまだ1件も書いてありません"))
         st = _made(_files(out, "確認種リスト*.xlsx"), _files(p / "env", "*"), "確認種リスト・重要種の照合", "env")
         if (p / "env" / "observations.csv").exists() and env.is_empty(p / "env" / "observations.csv"):
             st.status, st.detail = TODO, "確認記録（env/observations.csv）にまだ記録がありません"
@@ -391,7 +413,8 @@ def steps(project: Path, led) -> list[Step]:
         s.append(Step("整合チェック・照査チェックリスト", CHECK, "照査技術者の記入待ち（記入したものを「照査」にアップロードする）"))
     else:
         s.append(Step("整合チェック・照査チェックリスト", DONE, f"記入済み：{reviewed[-1].name}", "check"))
-    s.append(_made(_files(out, "照査報告書*.docx"), reviewed, "照査報告書", "review"))
+    s.append(_if_blank(_made(_files(out, "照査報告書*.docx"), reviewed, "照査報告書", "review"), not reviewed, CHECK,
+                       "照査結果が未記入のチェックリストから作ったもの。記入済みのチェックリストを「照査」に入れて作り直す"))
 
     if kind == "設計":
         ed = _made(_files(out, "電子納品_事前確認.xlsx"), _files(p / "delivery", "*"), "電子納品の事前確認", "edelivery")
@@ -407,11 +430,14 @@ def steps(project: Path, led) -> list[Step]:
                    "履行状況報告（毎月）", "monthly", "まだ作っていません（第1134条）")
         if reports and st.status == DONE:
             st.detail = f"{len(reports)}か月分（最新 {sorted(reports, key=lambda f: f.stat().st_mtime)[-1].name}）"
-        s.append(st)
+        s.append(_if_blank(st, records.is_blank(p / "drafts" / "履行状況.csv", "実績進捗率（%）", "実施内容"), CHECK,
+                           "実績の進捗率・実施内容がまだ書いてありません（技術者が drafts/履行状況.csv に書く）"))
 
     if (p / "drafts" / "業務内容の変更.csv").exists():
-        s.append(_made(_files(out, "業務内容変更対比表.xlsx"), [p / "drafts" / "業務内容の変更.csv", p / "ledger.json"],
-                       "業務内容の変更対比表", "changes"))
+        st = _made(_files(out, "業務内容変更対比表.xlsx"), [p / "drafts" / "業務内容の変更.csv", p / "ledger.json"],
+                   "業務内容の変更対比表", "changes")
+        s.append(_if_blank(st, records.is_blank(p / "drafts" / "業務内容の変更.csv", *_CHANGE_COLUMNS), NA,
+                           "変更数量・変更理由の記入はありません（変更契約の協議があったら書く）"))
     else:
         s.append(Step("業務内容の変更対比表", NA, "業務内容の変更がなければ不要です（変更契約の協議に使う）", "changes"))
 
@@ -427,14 +453,17 @@ def steps(project: Path, led) -> list[Step]:
 
     site = [p / "drafts" / sitework.WORK_NAME, p / "drafts" / sitework.ID_NAME]
     if any(f.exists() for f in site):
-        s.append(_made(_files(out, sitework.OUT_NAME), [f for f in site if f.exists()], "現地作業の管理（休日・夜間、身分証明書）", "sitework"))
+        st = _made(_files(out, sitework.OUT_NAME), [f for f in site if f.exists()], "現地作業の管理（休日・夜間、身分証明書）", "sitework")
+        s.append(_if_blank(st, all(records.is_blank(f) for f in site if f.exists()), TODO, "現地作業の記録がまだありません"))
     else:
         s.append(Step("現地作業の管理（休日・夜間、身分証明書）", TODO, "現地作業の記録がまだありません", "sitework"))
 
     ext = p / "drafts" / "履行期間の変更.yaml"
     if ext.exists():
-        s.append(_made(_files(out, "履行期間変更理由書.xlsx"), [ext, p / "ledger.json"] + _files(p / "schedule", "工程表.yaml"),
-                       "履行期間の変更（延長理由書・変更工程表）", "extension"))
+        from . import extension
+        st = _made(_files(out, "履行期間変更理由書.xlsx"), [ext, p / "ledger.json"] + _files(p / "schedule", "工程表.yaml"),
+                   "履行期間の変更（延長理由書・変更工程表）", "extension")
+        s.append(_if_blank(st, extension.is_blank(p), NA, "変更後の完了・延長の理由の記入はありません（履行期間を変更するときに書く）"))
     else:
         s.append(Step("履行期間の変更（延長理由書・変更工程表）", NA, "履行期間を変更しなければ不要です（第1123条）", "extension"))
 
@@ -451,7 +480,7 @@ def steps(project: Path, led) -> list[Step]:
             doubt = sum(1 for x in q_open if x.kind == inquiries.DOUBT)
             st.status, st.detail = CHECK, f"発注者からの問合せで未回答 {asked}件、受注者からの質問で回答待ち {ask}件" \
                 + (f"、設計図書の疑義で指示待ち {doubt}件" if doubt else "")
-        s.append(st)
+        s.append(_if_blank(st, records.is_blank(p / "drafts" / inquiries.LIST_NAME), NA, "質問・問合せの記録はありません（あったら記録する）"))
     label = "設計図書の点検（疑義は監督職員に報告。第1105条第2項）"
     ds = inquiries.doc_status(p)
     if not ds or not ds[0]:
@@ -505,6 +534,8 @@ def steps(project: Path, led) -> list[Step]:
             st.status, st.detail = CHECK, "、".join(why) + "（第1131条）"
         elif st.status == DONE and recs:
             st.detail = f"返却等・承諾の記録がない資料 {recs}件（契約の終了後速やかに返却等）"
+        if not privacy.has_records(p) and not has_manager:
+            st.status, st.detail = NA, "個人情報を含む資料の記録はありません（扱うときに書く。第1131条）"
         s.append(st)
 
     label = "行政情報の流出防止対策（第1136条）"
@@ -526,7 +557,7 @@ def steps(project: Path, led) -> list[Step]:
             st = _made(_files(out, conditions.SURVEY_OUT_NAME), _files(p / "drafts", conditions.SURVEY_LIST_NAME), label, "conditions")
             if st.status == DONE and c_open:
                 st.status, st.detail = CHECK, f"承諾・協議の記録がない {c_open}件"
-            s.append(st)
+            s.append(_if_blank(st, records.is_blank(p / "drafts" / conditions.SURVEY_LIST_NAME), TODO, "一覧に調査条件がまだ1件も書いてありません"))
         label = "調査業務の成果の確認（第1210条）"
         chs = _files(p / "drafts", "報告書_第*章*.md")
         if not chs:
@@ -554,7 +585,7 @@ def steps(project: Path, led) -> list[Step]:
         left = incidents.open_items(p) or []
         if st.status == DONE and left:
             st.status, st.detail = CHECK, f"報告・通報・事故報告書の記録が足りないもの、中止中のもの {len(left)}件"
-        s.append(st)
+        s.append(_if_blank(st, records.is_blank(ic), NA, "事故・中止などの記録はありません（起きたときに書く）"))
     else:
         s.append(Step("事故・臨機の措置・一時中止・不当介入", NA, "起きたときに記録する（第1124条・第1132条・第1133条・第1137条）", "incidents"))
 
@@ -564,7 +595,7 @@ def steps(project: Path, led) -> list[Step]:
         left = liaison.open_items(p) or []
         if st.status == DONE and left:
             st.status, st.detail = CHECK, f"監督職員への報告・承諾の記録が足りないもの {len(left)}件（第1114条・第1115条）"
-        s.append(st)
+        s.append(_if_blank(st, records.is_blank(li), NA, "協議の記録はありません（交渉・説明・地元協議があったときに書く）"))
     else:
         s.append(Step("関係官公庁・地元関係者との協議", NA, "交渉・説明・地元協議があったときに記録する（第1114条・第1115条）", "liaison"))
 
@@ -574,7 +605,7 @@ def steps(project: Path, led) -> list[Step]:
         left = subcontract.open_items(p) or []
         if st.status == DONE and left:
             st.status, st.detail = CHECK, f"承諾日・書面の契約日の記録が足りないもの {len(left)}件（第1128条）"
-        s.append(st)
+        s.append(_if_blank(st, records.is_blank(sc), NA, "再委託の記録はありません（再委託するときに書く）"))
     else:
         s.append(Step("再委託（承諾・書面の契約）", NA, "再委託しなければ不要です（第1128条）", "subcontract"))
 
@@ -584,7 +615,7 @@ def steps(project: Path, led) -> list[Step]:
         left = repairs.open_items(p) or []
         if st.status == DONE and left:
             st.status, st.detail = CHECK, f"未完了・確認待ち {len(left)}件（完了の確認は検査職員の指示に従う。第1120条）"
-        s.append(st)
+        s.append(_if_blank(st, records.is_blank(rep), NA, "修補の指示の記録はありません（検査で指示されたときに書く）"))
     else:
         s.append(Step("修補（検査職員の指示）", NA, "検査で修補を指示されたときに使う（第1120条）", "repairs"))
 

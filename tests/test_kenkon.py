@@ -5436,3 +5436,37 @@ def test_blank_bridge_template_is_not_done(tmp_path):
     st = {s.label: s for s in progress.steps(p, ledger.load(p))}
     assert [f.name for f in bridge.filled_files(p)] == ["架空橋.yaml"]
     assert st[label].status == progress.DONE and st[label].detail.startswith("1橋") and st[tp].status == progress.DONE
+
+
+def test_blank_records_are_not_ready(tmp_path):
+    """見出しだけの記録の表では、進み具合を済に・完了検査準備表を「そろっている」にしない。書けばそろう。"""
+    import json
+    from kenkon import (changes, completion, conditions, extension, incidents, inquiries, ledger, liaison, monthly, progress, project,
+                        records, repairs, schedule, sitework, subcontract)
+    p = project.create("1", "架空道路設計", "設計", tmp_path)
+    f = p / "ledger.json"
+    d = json.loads(f.read_text(encoding="utf-8"))
+    d.update({"契約日": "2026-10-01", "履行期間": {"着手": "2026-10-02", "完了": "2027-03-19"},
+              "業務内容": [{"項目": "道路詳細設計", "数量": 1, "単位": "km"}]})
+    f.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    for m in (schedule, changes, conditions, extension, incidents, inquiries, liaison, repairs, sitework, subcontract, monthly):
+        m.run(p)
+    made = ("業務工程表", "業務内容の変更対比表", "設計条件の承諾（第1209条）", "履行期間の変更（延長理由書・変更工程表）",
+            "事故・臨機の措置・一時中止・不当介入", "質疑応答（ワンデーレスポンス。第1111条）", "関係官公庁・地元関係者との協議",
+            "修補（検査職員の指示）", "現地作業の管理（休日・夜間、身分証明書）", "再委託（承諾・書面の契約）", "履行状況報告（毎月）")
+    st = {s.label: s.status for s in progress.steps(p, ledger.load(p))}
+    assert all(st[x] != progress.DONE for x in made), {x: st[x] for x in made}
+    got = {r.name: r for r in completion.run(p).rows}
+    assert got["修補"].state == completion.ENGINEER and "1件もありません" in got["修補"].detail
+    assert got["設計条件の承諾"].state == completion.ACTION
+    assert not [r.name for r in got.values() if r.group == completion.MANAGE and r.state == completion.READY]
+    path = p / "drafts" / repairs.LIST_NAME
+    assert records.is_blank(path)
+    with path.open("a", encoding="utf-8") as g:
+        g.write(",,,,,,,,\n")                                      # 空欄だけの行は書いたものに数えない
+    assert records.is_blank(path)
+    with path.open("a", encoding="utf-8") as g:
+        g.write("2027-03-20,検査 花子,表題の誤り,報告書,2027-03-25,直した,2027-03-22,2027-03-23,\n")
+    repairs.run(p)
+    assert {r.name: r.state for r in completion.run(p).rows}["修補"] == completion.READY
+    assert {s.label: s.status for s in progress.steps(p, ledger.load(p))}["修補（検査職員の指示）"] == progress.DONE
