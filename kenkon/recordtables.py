@@ -31,6 +31,11 @@ def _w(v) -> str:
         return _cell(v)
 
 
+def _need(v, what: str) -> str:
+    """必ず書く欄。空欄のまま報告書・計画書に入れず、[要確認] にする（--final も止まる）。"""
+    return _cell(v) or f"[要確認：{what}]"
+
+
 def items_markdown(project: Path) -> str:
     from . import meeting_items
     path = Path(project) / "drafts" / meeting_items.LIST_NAME
@@ -60,7 +65,10 @@ def liaison_markdown(project: Path) -> str:
         return f"[要確認：drafts/{liaison.LIST_NAME} に協議の記録がない。協議がなかったときはその旨を書く]"
     lines = ["| No. | 日付 | 相手 | 種類 | 内容 | 監督職員への報告日 | 監督職員の指示 |", "|---|---|---|---|---|---|---|"]
     for t in talks:
-        lines.append("| " + " | ".join(_cell(v) for v in (t.no, _w(t.day), t.party, t.kind, t.what, _w(t.reported), t.order)) + " |")
+        lines.append("| " + " | ".join(_cell(v) for v in (
+            t.no, _need(_w(t.day), "日付"), _need(t.party, "相手"), t.kind, _need(t.what, "内容"),
+            _w(t.reported) or (
+                "" if not t.open else "[要確認：説明の前の承諾日]" if t.kind == liaison.ASKED else "[要確認：監督職員への報告日]"), t.order)) + " |")
     lines += ["", f"（drafts/{liaison.LIST_NAME} から。共通仕様書 第1114条・第1115条）"]
     return "\n".join(lines) + "\n"
 
@@ -78,8 +86,12 @@ def sitework_markdown(project: Path) -> str:
     for w in works:
         hours = "〜".join(t.strftime("%H:%M") for t in (w.start, w.end) if t)
         special = "、".join(x for x in (f"休日等（{w.closed}）" if w.closed else "", "夜間" if w.night else "") if x)
-        lines.append("| " + " | ".join(_cell(v) for v in (_w(w.day) if w.day else "[要確認：作業日]", hours, w.place, w.content,
-                                                         f"{len(w.workers)}名" if w.workers else "", "有" if w.entry else "無",
+        given = _cell(w.raw.get("第三者の土地への立入"))
+        # 空欄を「無」と書かない（立入の有無は技術者が書く）
+        entry = given if given in ("有", "無") else f"[要確認：第三者の土地への立入（有／無）{'：' + given if given else ''}]"
+        lines.append("| " + " | ".join(_cell(v) for v in (_w(w.day) if w.day else "[要確認：作業日]", hours,
+                                                         _need(w.place, "場所"), _need(w.content, "作業内容"),
+                                                         f"{len(w.workers)}名" if w.workers else "", entry,
                                                          special)) + " |")
     lines += ["", f"（drafts/{sitework.WORK_NAME} から。休日等・夜間の作業は事前に理由を提出する（共通仕様書 第1135条第2項）。"
                   "第三者の土地に立ち入るときは身分証明書を携帯する（第1116条））"]

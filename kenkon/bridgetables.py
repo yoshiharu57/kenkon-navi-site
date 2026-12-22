@@ -55,7 +55,8 @@ def results_markdown(project: Path, only: str = "") -> str:
         day = _wareki_text(str(b.get("定期点検実施年月日") or "")) or "[要確認：定期点検実施年月日]"
         length = f"{_cell(b.get('橋長'))} m" if _cell(b.get("橋長")) and not _cell(b.get("橋長")).endswith("m") else _cell(b.get("橋長"))
         lines.append("| " + " | ".join(_cell(v) for v in (
-            n, b.get("橋梁名"), b.get("路線名"), length, wareki_fiscal_year(b.get("架設年度", "")), day,
+            n, b.get("橋梁名"), b.get("路線名") or "[要確認：路線名]", length or "[要確認：橋長]",
+            wareki_fiscal_year(b.get("架設年度", "")) or "[要確認：架設年度（不明なら「不明」）]", day,
             fin or "[要確認：健全性の診断の区分（技術者が確定する）]", prev or "", change)) + " |")
     lines.append("")
     total = "、".join(f"{k} {v}橋" for k, v in count.items() if v)
@@ -178,7 +179,8 @@ def thirdparty_markdown(project: Path, only: str = "") -> str:
              "|---|---|---|---|---|---|---|---|"]
     for n, r in enumerate(records, 1):
         lines.append("| " + " | ".join(_cell(v) for v in (
-            n, r.bridge, r.part, r.state, r.measure or "なし", _wareki_text(r.measured) if r.measured else "",
+            n, r.bridge, r.part or "[要確認：部位・部材番号]", r.state or "[要確認：状態]",
+            r.measure or "[要確認：応急措置（しなかったときは「なし」と書く）]", _wareki_text(r.measured) if r.measured else "",
             r.after, r.need or "[要確認：次回点検までの措置の要否（技術者が書く）]")) + " |")
     lines += ["", f"（drafts/{thirdparty.LIST_NAME} の記録。{thirdparty.BASIS} 5. 健全性の診断の区分の決定・様式3 特記事項）"]
     return "\n".join(lines) + "\n"

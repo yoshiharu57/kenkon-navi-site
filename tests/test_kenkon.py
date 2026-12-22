@@ -5470,3 +5470,39 @@ def test_blank_records_are_not_ready(tmp_path):
     repairs.run(p)
     assert {r.name: r.state for r in completion.run(p).rows}["修補"] == completion.READY
     assert {s.label: s.status for s in progress.steps(p, ledger.load(p))}["修補（検査職員の指示）"] == progress.DONE
+
+
+def test_blank_cells_in_report_tables_are_marked(tmp_path):
+    """報告書・業務計画書に入る表で、必ず書く欄の空欄は [要確認] にする（空欄を「なし」「無」と断定しない・行を黙って落とさない）。"""
+    import csv
+    from kenkon import conditions, envplan, envtables, liaison, project, recordtables, review_plan, sitework, thirdparty
+    d = project.create("1", "架空設計", "設計", tmp_path)
+    e = project.create("2", "架空環境", "環境調査", tmp_path)
+    b = project.create("3", "架空橋梁", "橋梁点検", tmp_path)
+
+    def put(p, name, **kw):
+        with (p / "drafts" / name).open("w", encoding="utf-8-sig", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(kw)
+            w.writerow(kw.values())
+
+    put(b, thirdparty.LIST_NAME, 橋梁名="架空橋")
+    row = review_plan.expand_all("〔第三者被害の記録〕", b).splitlines()[2]
+    assert "| なし |" not in row and "[要確認：応急措置" in row and "[要確認：部位・部材番号]" in row
+    put(b, thirdparty.LIST_NAME, **{"橋梁名": "架空橋", "部位・部材番号": "床版1", "状態": "うき", "応急措置": "なし"})
+    assert "| なし |" in review_plan.expand_all("〔第三者被害の記録〕", b)
+    put(d, sitework.WORK_NAME, 作業日="2026-10-05")
+    row = recordtables.sitework_markdown(d).splitlines()[2]
+    assert "| 無 |" not in row and "[要確認：第三者の土地への立入" in row and "[要確認：場所]" in row
+    put(d, sitework.WORK_NAME, 作業日="2026-10-05", 場所="架空町", 作業内容="踏査", 第三者の土地への立入="無")
+    assert "要確認" not in recordtables.sitework_markdown(d) and "| 無 |" in recordtables.sitework_markdown(d)
+    put(d, liaison.LIST_NAME, 相手="架空警察署", 種類=liaison.OURS)
+    row = recordtables.liaison_markdown(d).splitlines()[2]
+    assert "[要確認：日付]" in row and "[要確認：内容]" in row and "[要確認：監督職員への報告日]" in row
+    put(d, conditions.LIST_NAME, 項目="設計速度")          # 区分が空欄でも表から落とさない
+    assert "設計速度" in conditions.markdown(d) and "[要確認：設定値" in conditions.markdown(d)
+    put(e, envplan.LIST_NAME, 分類群="魚類")
+    row = envtables.plan_markdown(e).splitlines()[2]
+    assert all(f"[要確認：{x}]" in row for x in ("調査時期", "期間", "地点", "手法"))
+    (e / "env" / "observations.csv").write_text("調査時期,地点,分類群,和名,学名,個体数,備考\n,,,スズメ,,,\n", encoding="utf-8")
+    assert "[要確認：分類群]" in envtables.species_markdown(e) and "[要確認：調査時期]" in envtables.counts_markdown(e)

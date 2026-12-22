@@ -445,7 +445,7 @@ def markdown(project: Path, which: str = "設計条件", word: str = "") -> str:
     path = Path(project) / "drafts" / mode.list_name
     if not path.is_file():
         return f"[要確認：{which}の一覧（drafts/{mode.list_name}）がない。「{which}の一覧を作る」で作り、技術者が{which}を書く]"
-    items = [x for x in read_list(path, mode) if x.kind == mode.cond]
+    items = [x for x in read_list(path, mode) if x.kind == mode.cond or not x.kind]   # 区分が空欄の行を黙って落とさない
     if word:
         items = [x for x in items if any(word in v for v in (x.kind, x.item, x.basis, x.note))]
     if not items:

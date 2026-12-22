@@ -59,7 +59,8 @@ def species_markdown(project: Path) -> str:
     lines = ["| No. | 分類群 | 和名 | 学名 | 確認時期 | 重要種 |", "|---|---|---|---|---|---|"]
     go = _group_order(species)
     for n, ((group, name), s) in enumerate(sorted(species.items(), key=lambda kv: (go[kv[0][0]], kv[0][1])), 1):
-        lines.append(f"| {n} | {_cell(group)} | {_cell(name)} | {_cell(s['学名'])} | {_seasons(seasons, s['時期'])} | "
+        lines.append(f"| {n} | {_cell(group) or '[要確認：分類群]'} | {_cell(name)} | {_cell(s['学名'])} | "
+                     f"{_seasons(seasons, s['時期']) or '[要確認：調査時期]'} | "
                      f"{'○' if (group, name) in imp else ''} |")
     lines += ["", "（確認記録（env/observations.csv）から。和名の表記は種名の表記ゆれ表でそろえた。"
                   "重要種は重要種リストと照合した結果で、確認位置は示さない）"]
@@ -73,13 +74,13 @@ def counts_markdown(project: Path) -> str:
     (seasons, species, _, counts), _ = got
     if not species:   # 記録がないのに「0種」の表を出さない
         return _EMPTY
-    lines = ["| 分類群 | " + " | ".join(seasons) + " | 合計（種） |", "|---|" + "---|" * (len(seasons) + 1)]
+    lines = ["| 分類群 | " + " | ".join(s or "[要確認：調査時期]" for s in seasons) + " | 合計（種） |", "|---|" + "---|" * (len(seasons) + 1)]
     total = 0
     go = _group_order(species)
     for group in sorted(counts, key=lambda g: go.get(g, 99)):
         n = sum(1 for (g, _) in species if g == group)
         total += n
-        lines.append(f"| {_cell(group)} | " + " | ".join(str(counts[group].get(s, 0)) for s in seasons) + f" | {n} |")
+        lines.append(f"| {_cell(group) or '[要確認：分類群]'} | " + " | ".join(str(counts[group].get(s, 0)) for s in seasons) + f" | {n} |")
     per_season = [sum(1 for sp in species.values() if s in sp["時期"]) for s in seasons]
     lines.append("| 合計 | " + " | ".join(str(n) for n in per_season) + f" | {total} |")
     lines += ["", "（確認記録から数えた種数。時期ごとの数は、その時期に確認した種の数）"]
@@ -120,7 +121,9 @@ def plan_markdown(project: Path) -> str:
     for x in plans:
         span = "〜".join(_wareki_text(d) for d in (x.begin, x.end) if d)
         done = "、".join(_wareki_text(d.strip()) for d in x.done.replace("・", "、").split("、") if d.strip())
-        lines.append("| " + " | ".join(_cell(v) for v in (x.group, x.season, span, x.sites, x.method, x.effort, done)) + " |")
+        lines.append("| " + " | ".join(_cell(v) for v in (
+            x.group or "[要確認：分類群]", x.season or "[要確認：調査時期]", span or "[要確認：期間]", x.sites or "[要確認：地点]",
+            x.method or "[要確認：手法]", x.effort, done)) + " |")
     lines += ["", f"（調査計画（drafts/{envplan.LIST_NAME}）から。調査時期・手法・地点は特記仕様書による）"]
     return "\n".join(lines) + "\n"
 

@@ -165,7 +165,7 @@ def others_markdown(project: Path, led=None) -> str:
     spath = project / "drafts" / subcontract.LIST_NAME
     subs = subcontract.load(spath, []) if spath.is_file() else []
     if subs:
-        lines.append("- 再委託（第1128条）：" + "、".join(f"{_cell(x.what)}（{_cell(x.partner)}）" for x in subs)
+        lines.append("- 再委託（第1128条）：" + "、".join(f"{_cell(x.what) or '[要確認：再委託の内容]'}（{_cell(x.partner) or '[要確認：協力者]'}）" for x in subs)
                      + "。軽微な部分以外は発注者の承諾を得てから行う。")
     else:
         lines.append("- 再委託（第1128条）：[要確認：再委託の有無。ないときは「再委託は行わない」と書く]")
