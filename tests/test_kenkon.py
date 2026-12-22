@@ -5236,3 +5236,17 @@ def test_report_chapter_is_not_meeting_minutes(sample):
     assert st["設計業務成果概要書"].status == progress.TODO
     assert plancheck.find_plan(p) is None
     assert wordstyle.kind_of("報告書_第3章_電線共同溝整備計画書.md") == "報告書" and wordstyle.kind_of("業務計画書.md") == "業務計画書"
+
+
+def test_reference_word_contexts(tmp_path):
+    """写さない言葉の見直し用に、言葉ごとの回数とページつきの前後の文字を出す（空白の入り方が違っても見つける）。"""
+    from kenkon import references
+    d = references.root(tmp_path) / "設計" / "架空設計_サンプル1"
+    (d / references.TEXT_DIR).mkdir(parents=True)
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    (d / references.TEXT_DIR / "報告書.txt").write_text(
+        "===== 報告書.pdf p.1 =====\n架空川大橋の設計\n===== 報告書.pdf p.2 =====\n地図　試験　一郎　宅\n架空川大橋\n", encoding="utf-8")
+    got = references.word_contexts(d, ["架空川大橋", "試験 一郎", "無い言葉"])
+    assert got["架空川大橋"]["count"] == 2 and got["架空川大橋"]["contexts"][0].startswith("報告書.pdf p.1：")
+    assert got["試験 一郎"]["count"] == 1 and "p.2" in got["試験 一郎"]["contexts"][0]
+    assert got["無い言葉"] == {"count": 0, "contexts": []}

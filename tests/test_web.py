@@ -485,6 +485,8 @@ def test_references_page(web):
     assert references.review_status(d)["reviewed"]
     (d / references.WORDS_NAME).write_text("架空川大橋\n架空町\n", encoding="utf-8-sig")
     assert "見直した後に言葉が変わった" in admin.get("/references").text
+    page = admin.get("/references/words", params={"kind": "設計", "name": name}).text
+    assert "言葉ごとの出てくるところ" in page and "架空町" in page
     # 写してよい言葉（社内の技術者の氏名など）
     assert taro.get("/references/allowed").status_code == 403
     assert "写してよい言葉" in admin.get("/references/allowed").text

@@ -11,4 +11,15 @@
   <label class="check"><input type="checkbox" name="reviewed" value="1"> 見直した（ほかの業務の業務名・地名・氏名などが残っていないか、社内の人の氏名が入っていないかを確かめた）</label>
   <button>保存</button>
 </form>
+{% if rows %}
+<h2>言葉ごとの出てくるところ（見直しの手がかり）</h2>
+<p class="note">参考報告書の本文に出てくる回数と、はじめのページの前後の文字。社内の人の氏名なら「写してよい言葉」に足す。0回の言葉は表紙・図面の画像の中にあるか、言葉のかけら。</p>
+<table>
+  <tr><th>言葉</th><th>回数</th><th>出てくるところ</th></tr>
+  {% for r in rows %}
+  <tr><td>{{ r.word }}{% if r.allowed %} <span class="msg warn">写してよい言葉にもある</span>{% endif %}</td><td>{{ r.count }}</td>
+      <td>{% for c in r.contexts %}<div>{{ c }}</div>{% else %}—{% endfor %}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
 {% endblock %}

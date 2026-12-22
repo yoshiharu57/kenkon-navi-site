@@ -546,6 +546,37 @@ def _words_key(d: Path) -> str:
     return hashlib.sha256("\n".join(read_words(d / WORDS_NAME)).encode("utf-8")).hexdigest()
 
 
+def word_contexts(d: str | Path, words: list[str], per_word: int = 2) -> dict[str, dict]:
+    """写さない言葉の見直し用：言葉ごとに、参考報告書の本文（_text の全文）に出てくる回数と、ページつきの前後の文字（per_word 件まで）。
+    空白の入り方が違っても見つける（「田村 潤一」「田村　潤一」）。"""
+    from . import pdftext
+    d = Path(d)
+    docs = []
+    for src in pdftext.sources(d, TEXT_DIR):
+        txt = d / TEXT_DIR / (pdftext.text_stem(src) + ".txt")
+        try:
+            docs.append((src.name, pages(txt.read_text(encoding="utf-8"))))
+        except OSError:
+            continue
+    out: dict[str, dict] = {}
+    for w in words:
+        key = re.sub(r"[\s　]+", "", w)
+        if not key:
+            continue
+        pat = re.compile(r"[\s　]*".join(map(re.escape, key)))
+        n, seen = 0, []
+        for name, pg in docs:
+            for page, lines in pg:
+                flat = " ".join(x.strip() for x in lines if x.strip())
+                for m in pat.finditer(flat):
+                    n += 1
+                    if len(seen) < per_word:
+                        a, b = max(0, m.start() - 15), min(len(flat), m.end() + 15)
+                        seen.append(f"{name} p.{page}：{'…' if a else ''}{flat[a:b]}{'…' if b < len(flat) else ''}")
+        out[w] = {"count": n, "contexts": seen}
+    return out
+
+
 def mark_reviewed(d: str | Path, by: str, day: str | None = None) -> dict:
     """写さない言葉を技術者が見直したことを記録する（見直した人・日付・そのときの言葉）。"""
     from datetime import date

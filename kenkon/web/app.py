@@ -1158,8 +1158,13 @@ def references_words(request: Request, kind: str, name: str):
     if not d.is_dir():
         raise NotAllowed("参考報告書が見つかりません")
     text = path.read_text(encoding="utf-8-sig") if path.exists() else ""
+    words = references.read_words(path)
+    ctx = references.word_contexts(d, words)
+    roster = {re.sub(r"\s+", "", a) for a in references.allowed_words(store.projects_dir())}
+    rows = [{"word": w, "count": ctx.get(w, {}).get("count", 0), "contexts": ctx.get(w, {}).get("contexts", []),
+             "allowed": re.sub(r"\s+", "", w) in roster} for w in words]
     return templates.TemplateResponse(request, "reference_words.html", _ctx(request, kind=kind, name=d.name, text=text,
-                                                                            review=references.review_status(d)))
+                                                                            review=references.review_status(d), rows=rows))
 
 
 @app.post("/references/words")
