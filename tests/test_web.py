@@ -1163,3 +1163,62 @@ def test_delivery_edit_page(web):
     assert "表を受け取れませんでした" in post({"a": 1}).text
     f.write_text("成果品:\n  - {名称: 報告書, 担当: 二班}\n", encoding="utf-8")
     assert "画面の表にない項目" in taro.get(url).text
+
+
+def test_form_edit_pages(web):
+    """電子納品の準備・履行期間の変更を画面で書く。誤りは保存せず書いた内容を残す。ひな形は名前に記号があっても読める。"""
+    import json
+    import yaml
+    from kenkon import edelivery, extension, ledger, schedule
+    from kenkon.web import formedit, tableedit
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-023", "name": "延長", "kind": "設計"})
+    folder = "R8-023_延長"
+    p = store.projects_dir() / folder
+    d = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    d.update({"業務名": '町道"架空"線\\設計', "発注者": "架空土木事務所", "履行期間": {"着手": "2026-06-01", "完了": "2027-02-26"}})
+    (p / "ledger.json").write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    (p / "schedule").mkdir(exist_ok=True)
+    (p / schedule.FILE).write_text('作業:\n  - {名称: "設計, 本線: A", 開始: 2026-07-01, 終了: 2027-01-31}\n打合せ: []\n', encoding="utf-8")
+    led = ledger.load(p)
+    assert "電子納品の準備" in taro.get(f"/p/{folder}").text and taro.get(f"/p/{folder}/form/nothing").status_code == 404
+
+    def post(name, fields=None, sheets=None, seen=None, then=""):
+        form = formedit.FORMS[name]
+        now = formedit.read(form, p, led)
+        data = {"@": {**now["fields"], **(fields or {})}, **now["sheets"], **(sheets or {})}
+        return taro.post(f"/p/{folder}/form/{name}", data={"csrf": csrf, "seen": tableedit.digest(p / form.file) if seen is None else seen,
+                                                           "data": json.dumps(data, ensure_ascii=False), "then": then}, follow_redirects=True)
+
+    # 履行期間の変更
+    f = p / extension.FILE
+    page = taro.get(f"/p/{folder}/form/extension").text
+    assert "設計, 本線: A" in page and "2026-07-01 〜 2027-01-31" in page and not f.exists()
+    r = post("extension", {"変更後の完了": "3月ごろ"}, {"延長の理由": [["書きかけの理由", "", "", "", ""]]})
+    assert "日付として読めません" in r.text and "書きかけの理由" in r.text and not f.exists()
+    r = post("extension", {"変更後の完了": "令和9年3月19日"}, {"延長の理由": [["協議の遅れ: 管理者", "打合せ簿 No.3", "2026/10/1", "", "21"], ["", "", "", "", ""]],
+                                                     "作業の変更": [["設計, 本線: A", "", "2027-03-01"]]}, then="run")
+    assert "延長 21日" in r.text and "延長理由書の内容" in r.text and "21日間（暦日）" in r.text
+    raw = yaml.safe_load(f.read_text(encoding="utf-8"))
+    assert raw["延長の理由"] == [{"理由": "協議の遅れ: 管理者", "根拠": "打合せ簿 No.3", "期間": {"開始": "2026-10-01", "終了": ""}, "影響日数": 21}]
+    assert extension.run(p).tasks[0].after[1].isoformat() == "2027-03-01"
+    (p / schedule.FILE).write_text((p / schedule.FILE).read_text(encoding="utf-8").replace("打合せ:", "  - {名称: 後から足した作業, 開始: , 終了: }\n打合せ:"), encoding="utf-8")
+    assert "後から足した作業" in taro.get(f"/p/{folder}/form/extension").text
+    f.write_text("当初の着手: [要確認：契約書の着手日]\n当初の完了:\n", encoding="utf-8")
+    assert 'value="[要確認：契約書の着手日]"' in taro.get(f"/p/{folder}/form/extension").text
+    # 電子納品の準備
+    f = p / edelivery.FILE
+    (p / "delivery").mkdir(exist_ok=True)
+    (p / "delivery" / "報告書.pdf").write_bytes(b"%PDF-1.4")
+    assert formedit.read(formedit.FORMS["edelivery"], p, led)["fields"]["業務管理項目/業務名称"] == '町道"架空"線\\設計'
+    assert '<option value="delivery/報告書.pdf">' in taro.get(f"/p/{folder}/form/edelivery").text
+    r = post("edelivery", {"業務管理項目/設計書コード": "012345678", "写真の提出": "写真帳"}, {"報告書": [["delivery/報告書.pdf"], ["delivery/報告書.pdf"]]}, then="run")
+    raw = yaml.safe_load(f.read_text(encoding="utf-8"))
+    assert raw["業務管理項目"]["設計書コード"] == "012345678" and raw["報告書"] == ["delivery/報告書.pdf"] and raw["写真の提出"] == "写真帳"
+    assert "事前確認の結果" in r.text and "オリジナル" in r.text and "半角数字9桁" not in r.text
+    assert "書き換えられています" in post("edelivery", seen="x").text
+    assert "受け取れませんでした" in taro.post(f"/p/{folder}/form/edelivery", data={"csrf": csrf, "seen": "", "data": "{}"}, follow_redirects=True).text
+    f.write_text("業務管理項目: {業務名称: a, 独自の項目: b}\n", encoding="utf-8")
+    assert "画面にない項目" in taro.get(f"/p/{folder}/form/edelivery").text

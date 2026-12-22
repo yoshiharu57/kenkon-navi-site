@@ -22,14 +22,14 @@ from urllib.parse import quote
 
 from markupsafe import Markup, escape
 
-from fastapi import FastAPI, File, Form, Request, UploadFile
+from fastapi import HTTPException, FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from .. import __version__, outline, tables, todo, agenda, articles, kinds, deliverables, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
-from . import bridgeedit, deliveryedit, quantityedit, scheduleedit, store, tableedit
+from . import bridgeedit, deliveryedit, formedit, quantityedit, scheduleedit, store, tableedit
 
 HERE = Path(__file__).resolve().parent
 COOKIE = "kenkon_session"
@@ -401,7 +401,7 @@ def project_page(request: Request, folder: str):
         hikari_docs=hikari.docs_for(led.data.get("業務区分", "")), attachments=_attachments(p),
         members=store.members(p), all_users=[(u, v.get("表示名", u)) for u, v in users.items() if v.get("有効", True)],
         form_defs=forms.available(p, str(led.data.get("業務区分", ""))),
-        record_tables=[t for t in tableedit.TABLES.values() if led.data.get("業務区分") in t.kinds],
+        record_forms=list(formedit.FORMS.values()), record_tables=[t for t in tableedit.TABLES.values() if led.data.get("業務区分") in t.kinds],
         bridges=[(f.relative_to(p).as_posix(), bridge._bridge_name_of(f) or f.name) for f in bridge.data_files(p)]
         if led.data.get("業務区分") == "橋梁点検" else [],
         quantity_files=[f.name for f in sorted((p / "quantities").glob("*.yaml"))] if led.data.get("業務区分") == "設計" else [],
@@ -816,12 +816,67 @@ def schedule_save(request: Request, folder: str, csrf: str = Form(""), seen: str
     return _redirect(f"/p/{quote(folder)}/schedule", msg, "warn" if notes else "ok")
 
 
+def _form_view(request: Request, folder: str, p: Path, form: formedit.FormDef, got: dict, seen: str, error: str = ""):
+    target, made = p / form.file, p / "output" / (edelivery.OUT_NAME if form.name == "edelivery" else extension.OUT_NAME)
+    result = form.result(p)
+    return templates.TemplateResponse(request, "form.html", _ctx(
+        request, folder=folder, form=form, path=form.file.as_posix(), v=got["fields"], sheets=got["sheets"], seen=seen, error=error,
+        exists=target.is_file(), button=progress.BUTTONS[form.action], files=formedit.file_words(p) if any(s.files for s in form.sheets) else [],
+        current=formedit.current(p, ledger.load(p)) if any(s.beside for s in form.sheets) else {}, result=result,
+        stale=bool(result) and target.is_file() and target.stat().st_mtime > made.stat().st_mtime))
+
+
+def _form(name: str) -> formedit.FormDef:
+    if name not in formedit.FORMS:
+        raise HTTPException(404)
+    return formedit.FORMS[name]
+
+
+@app.get("/p/{folder}/form/{name}", response_class=HTMLResponse)
+def form_page(request: Request, folder: str, name: str):
+    """電子納品の準備・履行期間の変更の元データを画面で書く。"""
+    p, form = _project(request, folder), _form(name)
+    try:
+        got = formedit.read(form, p, ledger.load(p))
+    except formedit.NeedText as e:
+        return _redirect(f"/p/{quote(folder)}/edit?path={quote(form.file.as_posix())}", str(e), "err")
+    return _form_view(request, folder, p, form, got, tableedit.digest(p / form.file))
+
+
+@app.post("/p/{folder}/form/{name}")
+def form_save(request: Request, folder: str, name: str, csrf: str = Form(""), seen: str = Form(""), data: str = Form(""), then: str = Form("")):
+    _check_csrf(request, csrf)
+    p, form = _project(request, folder), _form(name)
+    back = f"/p/{quote(folder)}/form/{name}"
+    try:
+        got = formedit.clean(form, json.loads(data))
+    except ValueError:
+        return _redirect(back, "画面の内容を受け取れませんでした（保存していません）。開き直してください", "err")
+    try:
+        formedit.save(form, p, ledger.load(p), got, seen)
+    except (formedit.FormError, formedit.NeedText) as e:       # 書いた内容を消さずに、直すところを知らせる
+        return _form_view(request, folder, p, form, got, seen, str(e))
+    store.audit(_user(request), "編集", folder, form.file.as_posix(), _ip(request))
+    msg, level = "保存しました", "ok"
+    if then == "run":
+        try:
+            made = _run(p, form.action, "", "", False)
+        except (ValueError, FileNotFoundError, KeyError, OSError) as e:
+            made, level = f"「{progress.BUTTONS[form.action]}」はできませんでした：{e}", "err"
+        store.audit(_user(request), f"実行:{form.action}", folder, made[:300], _ip(request))
+        msg += "。" + made
+    return _redirect(back, msg, level)
+
+
 def _source_link(folder: str, p: Path, source: str) -> str:
     """もとの記録を直す画面。業務台帳は台帳の画面、記録のファイルがあれば編集の画面。まだなければ業務の画面（作るボタン）。"""
     m = re.search(r"((?:drafts|schedule|delivery|quantities|env|bridge|photos)/[^\s（）、*]+\.(?:csv|yaml))", source)
     if "点検データ" in source:
         first = next(iter(bridge.data_files(p)), None)
         return f"/p/{quote(folder)}/bridge?path={quote(first.relative_to(p).as_posix())}" if first else f"/p/{quote(folder)}"
+    for form in formedit.FORMS.values():
+        if m and m.group(1) == form.file.as_posix():
+            return f"/p/{quote(folder)}/form/{form.name}"
     if m and m.group(1) == delivery.FILE.as_posix():
         return f"/p/{quote(folder)}/delivery"
     if "工程" in source and (m is None or m.group(1) == schedule.FILE.as_posix()):
@@ -1071,7 +1126,7 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         days = f"{res.days}日" if res.days is not None else "[要確認]"
         return (f"{made}{res.path.name}{' と ' + res.plan.name if res.plan else ''} を作成しました（延長 {days}、"
                 f"確認事項 {len(res.notes)}件）" + ("" if final else "（下書き表示つき）")
-                + "。延長理由・影響日数・変更後の日付は元データを開いて技術者が書いてから、もう一度作ってください")
+                + ("。延長理由・影響日数・変更後の日付は元データを開いて技術者が書いてから、もう一度作ってください" if res.notes else ""))
     if action == "sitework":
         res = sitework.run(p, draft=not final)
         made = f"記録の表（{'、'.join('drafts/' + n for n in res.created)}）を作りました。" if res.created else ""

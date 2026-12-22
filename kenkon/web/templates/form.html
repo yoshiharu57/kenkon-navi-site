@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}{{ form.title }} - 建コンナビ{% endblock %}
+{% macro line(s, r) %}<tr>{% for c in s.columns %}{% set x = r[loop.index0] if r else '' %}<td>{% if s.files %}<input type="text" value="{{ x }}" aria-label="{{ c }}" list="d-file">{% elif c in s.days %}<input type="text" value="{{ x }}" aria-label="{{ c }}" placeholder="例：2026-10-05">{% else %}<textarea rows="1" aria-label="{{ c }}">{{ x }}</textarea>{% endif %}</td>{% if s.beside and loop.first %}<td class="beside">{{ current.get(x, '') }}</td>{% endif %}{% endfor %}<td><button type="button" class="link danger" data-row-delete>消す</button></td></tr>{% endmacro %}
+{% block body %}
+<p><a href="/p/{{ folder | urlencode }}">← 業務に戻る</a>{% if exists %}　<a href="/p/{{ folder | urlencode }}/edit?path={{ path | urlencode }}">文字のまま編集</a>{% endif %}</p>
+<h1>{{ form.title }}</h1>
+{% if error %}<p class="msg err" role="alert">{{ error }}</p>{% endif %}
+<p class="note">{{ form.note }}{% if not exists %}いまの内容は、業務台帳などから作ったひな形である。確かめて保存すると {{ path }} ができる。{% endif %}</p>
+<datalist id="d-file">{% for f in files %}<option value="{{ f }}"></option>{% endfor %}</datalist>
+<form method="post" action="/p/{{ folder | urlencode }}/form/{{ form.name }}" data-unsaved data-table-form>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="seen" value="{{ seen }}"><input type="hidden" name="data" value="">
+  {% for head, what, fields in form.groups %}<h2>{{ head }}</h2><p class="note">{{ what }}</p>
+  <div class="fields">{% for f in fields %}<label>{{ f.label }}{% if f.choices %}<select data-key="{{ f.key }}">{% for c in f.choices %}<option{% if v[f.key] == c %} selected{% endif %}>{{ c }}</option>{% endfor %}{% if v[f.key] not in f.choices %}<option selected>{{ v[f.key] }}</option>{% endif %}</select>{% else %}<input type="text" data-key="{{ f.key }}" value="{{ v[f.key] }}" placeholder="{{ f.hint }}">{% endif %}</label>{% endfor %}</div>{% endfor %}
+  {% for s in form.sheets %}<h2>{{ s.key }}</h2><p class="note">{{ s.what }}</p>
+  <div data-sheet="{{ s.key }}"><div class="sheet"><table class="list small"><thead><tr>{% for c in s.columns %}<th>{{ c }}</th>{% if s.beside and loop.first %}<th>{{ s.beside }}</th>{% endif %}{% endfor %}<th></th></tr></thead>
+  <tbody>{% for r in sheets[s.key] %}{{ line(s, r) }}{% endfor %}{{ line(s, none) }}</tbody></table></div>
+  <p><button type="button" class="link" data-row-add>＋ 行を足す</button></p></div>{% endfor %}
+  <p class="fill-save"><button name="then" value="">保存する</button> <button name="then" value="run">保存して「{{ button }}」も行う</button></p>
+</form>
+{% if result %}<h2>{{ result[0] }}</h2>{% if stale %}<p class="msg warn">この結果を作ったあとに、元データが変わっています。「{{ button }}」で作り直してください。</p>{% endif %}<p class="note">{{ result[3] }}</p>
+<table class="list small"><thead><tr>{% for h in result[1] %}<th>{{ h }}</th>{% endfor %}</tr></thead><tbody>{% for r in result[2] %}<tr>{% for c in r %}<td>{{ c }}</td>{% endfor %}</tr>{% endfor %}</tbody></table>{% endif %}
+<noscript><p class="msg warn">この画面は JavaScript が要ります。「文字のまま編集」を使ってください。</p></noscript>
+{% endblock %}

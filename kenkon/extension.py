@@ -96,7 +96,7 @@ def template(led, sch: schedule.Schedule | None) -> str:
         "作業の変更:              # 工程表の作業ごとの変更後の開始・終了（変わらない作業は空欄のまま）",
     ]
     for t in sch.tasks if sch else []:
-        lines.append(f"  - {{名称: {t.name}, 変更後の開始: , 変更後の終了: }}")
+        lines.append(f"  - {{名称: {schedule.scalar(t.name)}, 変更後の開始: , 変更後の終了: }}")
     if not sch or not sch.tasks:
         lines.append("  []")
     return "\n".join(lines) + "\n"
