@@ -94,7 +94,7 @@ def table_head(line: str) -> list[str] | None:
 
 def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, list[str]]]]:
     """節・項の見出し（Heading。tables に、その見出しの下にある表の見出しの行）と、章の最初の節より前の表。"""
-    page, found, tables, prev_table, singles, marks, spaced = 0, [], [], False, [], [], []
+    page, found, tables, prev_table, singles, marks, spaced, restarts = 0, [], [], False, [], [], [], []
     for idx, ln in enumerate(body):
         if "｜" in ln:
             if not prev_table:
@@ -110,6 +110,8 @@ def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, 
             continue
         if references._TOC_LINE.search(ln):
             continue
+        if re.match(r"^\s*第\s*[1１]\s*章\s*\S", ln):
+            restarts.append(idx)   # 節の後ろに綴じた計算書などの「第 1 章 設計条件」（ここから先は別の資料）
         mm = references._SECTION_MARK.match(ln)
         if not mm and re.match(r"^\s*§\s*[0-9０-９]{1,2}\s*[.．、]?\s*$", ln):
             # 「§１．」だけの行の次の行が題名（「大座標」）
@@ -166,7 +168,7 @@ def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, 
             want = item[0] + 1
     first_sec = next((i for n, _, _, i in found if len(n) == 2 and n[0] == no), None)
     if len(mchain) >= 2 and (first_sec is None or mchain[0][3] < first_sec):
-        return _marked(mchain, found, singles, tables, body, [(m[0], m[3]) for m in marks])
+        return _marked(mchain, found, singles, tables, body, [(m[0], m[3]) for m in marks] + [(0, i) for i in restarts])
     chain, want = [], 1
     for item in singles:
         if item[0] == want:

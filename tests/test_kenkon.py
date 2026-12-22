@@ -5291,3 +5291,13 @@ def test_marked_section_stops_at_restarted_mark():
     got = [(h.number, h.title) for h in heads]
     assert ("2-3", "交差条件") in got and ("§3", "概算工事費") in got and ("§4", "橋梁一般図") in got
     assert not any("規格エキストラ" in t or "パネル本体質量" in t for _, t in got)
+
+
+def test_marked_section_stops_at_attached_first_chapter():
+    """「§11 上部工概略設計」の後ろに綴じた計算書の「第 1 章 設計条件」から先の「(1) コンクリート」などは §11 の項にしない。"""
+    from kenkon import outline
+    body = ["§1. 概要", "本文。", "§2. 上部工概略設計", "第 1 章 設計条件", "(1) コンクリート", "値", "(2) 横断面図", "図",
+            "§3. 下部工概略設計", "(1) 設計条件", "本文。", "(2) 安定計算", "本文。"]
+    got = [(h.number, h.title) for h in outline.scan(4, body)[0]]
+    assert ("§2", "上部工概略設計") in got and not any(t in ("コンクリート", "横断面図") for _, t in got)
+    assert ("（1）", "設計条件") in got and ("（2）", "安定計算") in got
