@@ -5186,3 +5186,23 @@ def test_marked_items_keep_reference_separator():
     assert [(h.number, h.title) for h in heads][1:4] == [("§2", "縦横断設計"), ("2.1", "縦断設計"), ("2.2", "横断設計")]
     heads, _ = outline.scan(1, ["§１ 概要", "１-１ 業務の目的", "本文。", "１-２ 業務概要", "§２ 条件"])
     assert [h.number for h in heads][:3] == ["§1", "1-1", "1-2"]
+
+
+def test_outline_contrast_with_standard_items_without_spec(tmp_path):
+    """特記仕様書がないときは、業務台帳の業務内容に当たる共通仕様書の条（橋梁詳細設計：道路編 第6804条）の
+    業務内容の項目と見出しを比べる（照査・報告書作成など章にしない項目と条件つきの項目は除く）。"""
+    import json
+    from kenkon import outline
+    p = tmp_path / "R1_試し"
+    p.mkdir()
+    (p / "ledger.json").write_text(json.dumps({"業務番号": "1", "業務名": "橋梁詳細設計業務委託 試行橋", "業務区分": "設計",
+                                                "業務内容": [{"項目": "橋梁詳細設計", "数量": 1, "単位": "橋"}]},
+                                               ensure_ascii=False), encoding="utf-8")
+    heads = [outline.Heading(1, "第1章", "設計条件", 1), outline.Heading(2, "1.1", "架設計画", 1)]
+    extra, missing, name = outline.contrast(p, heads)
+    assert name.startswith(outline.STANDARD) and "第6804条" in name and extra == []
+    assert "設計図" in missing and "架設計画" not in missing
+    assert not any(w in m for m in missing for w in ("照査", "報告書作成", "現地踏査", "設計計画"))
+    (p / "ledger.json").write_text(json.dumps({"業務番号": "1", "業務名": "試し", "業務区分": "設計", "業務内容": []},
+                                               ensure_ascii=False), encoding="utf-8")
+    assert outline.contrast(p, heads) == ([], [], "")

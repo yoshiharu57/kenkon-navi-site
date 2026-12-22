@@ -394,11 +394,42 @@ def _near(a: str, b: str, n: int = 4) -> bool:
     return len(short) >= n and any(short[i:i + n] in long_ for i in range(len(short) - n + 1))
 
 
+STANDARD = "標準の業務内容"   # 特記仕様書がないときに比べる、共通仕様書の各条の業務内容（contrast の名前の頭）
+# 標準の業務内容のうち、どの報告書にも章として立てない項目（打合せ・照査・報告書作成など）
+_STANDARD_SKIP = ("設計計画", "現地踏査", "照査", "報告書作成", "打合せ", "資料収集", "関係機関", "協議資料")
+
+
+def standard_items(project: Path) -> tuple[list[str], str]:
+    """特記仕様書がないとき、業務台帳の業務内容に当たる設計種別・調査種別の条の業務内容の項目（条件つきは除く）と、
+    「標準の業務内容（道路編 第6420条ほか）」。当たらなければ ([], "")。"""
+    from . import ledger, roadwork
+    try:
+        matched = roadwork.matched_kinds(ledger.load(Path(project)))
+    except Exception:  # noqa: BLE001  台帳を読めないときは比べない
+        return [], ""
+    items, arts = [], []
+    for _, k, _ in matched:
+        arts.append(f"{k.part} {k.article}".strip())
+        for it in k.works:
+            if it in k.conditional or any(w in it for w in _STANDARD_SKIP) or it in items:
+                continue
+            items.append(it)
+    if not items:
+        return [], ""
+    arts = list(dict.fromkeys(arts))
+    return items, f"{STANDARD}（{arts[0]}" + ("ほか" if len(arts) > 1 else "") + "。特記仕様書がないので共通仕様書の各条の業務内容と比べた）"
+
+
 def contrast(project: Path, heads: list[Heading]) -> tuple[list[str], list[str], str]:
     """（特記仕様書の業務内容にない章, 章・節・項の見出しにない業務内容の項目, 特記仕様書のファイル名）。言葉だけの目安。"""
     items, name = work_items(project)
     if not items:
-        return [], [], ""
+        items, name = standard_items(project)
+        if not items:
+            return [], [], ""
+        titles = [_flatn(h.title) for h in heads]
+        # 標準の業務内容は種別に共通の書き方なので、見出しにない項目だけを示す（業務内容にない章は出さない）
+        return [], [i for i in items if not any(_near(_flatn(i), t) for t in titles)], name
     titles = [_flatn(h.title) for h in heads]
     flat_items = [_flatn(i) for i in items]
     missing = [i for i, fi in zip(items, flat_items) if not any(_near(fi, t) for t in titles)]
@@ -1137,7 +1168,12 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
     for h in heads:
         lines.append(("  " * (h.level - 1)) + f"- {h.number} {h.title}")
     extra, missing, spec = contrast(project, heads)
-    if extra or missing:
+    if (extra or missing) and spec.startswith(STANDARD):
+        lines += ["", f"## 業務内容の条との対比（目安。{spec}。項目名と見出しの言葉だけを比べた。実際の業務内容は特記仕様書による）", ""]
+        lines.append("- 見出しにない業務内容の項目（章・節を足すか、どの章に書くかを決める）：" + "、".join(missing))
+        res.notes.append(f"特記仕様書がないので、業務台帳の業務内容に当たる共通仕様書の条（{spec.split('（')[1].split('。')[0]}）の業務内容と章立てを比べました。"
+                         f"見出しにない業務内容の項目：{'、'.join(missing)}。章立て（drafts/{OUTLINE}）の最後に書きました。足し引きは技術者が決める")
+    elif extra or missing:
         lines += ["", f"## 特記仕様書の業務内容との対比（目安。{spec} の業務内容の条の項目名と見出しの言葉だけを比べた）", ""]
         if extra:
             lines.append("- 業務内容の項目にない章（今回の業務にあるか確かめ、なければ消す）：" + "、".join(extra))
