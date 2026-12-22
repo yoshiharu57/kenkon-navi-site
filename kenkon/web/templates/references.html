@@ -25,6 +25,10 @@
 </form>
 {% endif %}
 
+{% set with_words = refs | selectattr('has_words') | list %}
+{% if with_words %}{% set done = with_words | selectattr('review.reviewed') | list %}
+<p class="{{ 'msg ok' if done | length == with_words | length else 'msg warn' }}">写さない言葉の見直し：{{ with_words | length }}業務のうち {{ done | length }}業務が見直し済み{% if done | length < with_words | length %}（未見直し：{% for r in with_words if not r.review.reviewed %}{{ r.kind }}／{{ r.name }}{% if not loop.last %}、{% endif %}{% endfor %}）{% endif %}</p>
+{% endif %}
 {% for k in kinds %}
 <h2>{{ k }}</h2>
 {% set items = refs | selectattr('kind', 'equalto', k) | list %}

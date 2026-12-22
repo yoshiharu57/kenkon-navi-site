@@ -482,6 +482,7 @@ def test_references_page(web):
     r = admin.post("/references/words", data={"csrf": csrf, "kind": "設計", "name": name, "text": "架空川大橋\n", "reviewed": "1"},
                    follow_redirects=True)
     assert "見直し済みにしました" in r.text and "見直し済み（" in r.text
+    assert "写さない言葉の見直し：1業務のうち 1業務が見直し済み" in r.text
     assert references.review_status(d)["reviewed"]
     (d / references.WORDS_NAME).write_text("架空川大橋\n架空町\n", encoding="utf-8-sig")
     assert "見直した後に言葉が変わった" in admin.get("/references").text
