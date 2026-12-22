@@ -64,7 +64,9 @@ class Result:
 
 def find_plan(project: Path) -> Path | None:
     """業務計画書の下書き（drafts/*計画書*.md）。照査計画・変更業務計画書の下書きより業務計画書を優先する。"""
-    mds = sorted(p for p in (project / "drafts").glob("*計画書*.md") if not p.name.startswith((".", "~$")))
+    from .meeting_items import is_report_chapter
+    # 報告書の章の下書き（「報告書_第2章_電線共同溝整備計画書.md」）は業務計画書ではない
+    mds = sorted(p for p in (project / "drafts").glob("*計画書*.md") if not p.name.startswith((".", "~$")) and not is_report_chapter(p.name))
     if not mds:
         return None
     for want in ("業務計画書", "点検計画書", "調査計画書"):

@@ -223,7 +223,7 @@ def steps(project: Path, led) -> list[Step]:
     else:
         s.append(_made(_files(p / "input" / "_text", "*"), pdfs, "発注者資料の文字の取り出し", "extract"))
 
-    plan_md = _files(p / "drafts", "*計画書*.md")
+    plan_md = [f for f in _files(p / "drafts", "*計画書*.md") if not meeting_items.is_report_chapter(f.name)]
     plan_doc = _files(out, "*計画書*.docx")
     refs = _has_references(p, led)
     if plan_doc:
@@ -266,9 +266,9 @@ def steps(project: Path, led) -> list[Step]:
         s.append(st)
 
     if kind == "設計":
-        survey = _files(p / "drafts", "*踏査*.md") + _files(out, "*踏査*.docx")
+        survey = [f for f in _files(p / "drafts", "*踏査*.md") + _files(out, "*踏査*.docx") if not meeting_items.is_report_chapter(f.name)]
         s.append(Step("現地踏査報告書", DONE if survey else TODO, "、".join(f.name for f in survey[:2]) or "まだ作っていません", "docx"))
-        smd = _files(p / "drafts", "*概要書*.md")
+        smd = [f for f in _files(p / "drafts", "*概要書*.md") if not meeting_items.is_report_chapter(f.name)]   # 報告書の章「設計概要書」は除く
         sdoc = _files(out, "*概要書*.docx")
         if sdoc:
             s.append(_made(sdoc, smd, "設計業務成果概要書", "docx"))

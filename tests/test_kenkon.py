@@ -5224,3 +5224,15 @@ def test_report_chapter_is_not_meeting_minutes(sample):
     (d / "打合せ記録簿_第1回.md").write_text("# 打合せ記録簿\n", encoding="utf-8")
     assert [f.name for f in meeting_items.minutes(p)] == ["打合せ記録簿_第1回.md"]
     assert meeting_items.is_report_chapter("報告書_第12章_打合せ記録.docx") and not meeting_items.is_report_chapter("打合せ記録簿_報告書.md")
+    # 「現地踏査」「設計概要書」「整備計画書」の章も、現地踏査報告書・設計業務成果概要書・業務計画書の下書きに数えない
+    from kenkon import plancheck, wordstyle
+    for name in ("報告書_第2章_現地踏査.md", "報告書_第1章_設計概要書.md", "報告書_第3章_電線共同溝整備計画書.md"):
+        (d / name).write_text("# 章\n", encoding="utf-8")
+    for f in d.glob("*計画書*.md"):
+        if not f.name.startswith("報告書_第"):
+            f.unlink()
+    st = {x.label: x for x in progress.steps(p, ledger.load(p))}
+    assert "報告書_第2章" not in st["現地踏査報告書"].detail and st["現地踏査報告書"].status == progress.TODO
+    assert st["設計業務成果概要書"].status == progress.TODO
+    assert plancheck.find_plan(p) is None
+    assert wordstyle.kind_of("報告書_第3章_電線共同溝整備計画書.md") == "報告書" and wordstyle.kind_of("業務計画書.md") == "業務計画書"

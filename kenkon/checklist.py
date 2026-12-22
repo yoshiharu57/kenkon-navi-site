@@ -164,7 +164,9 @@ class _Context:
         self._insp_error = None
 
     def docs(self, *words: str) -> list[tuple[str, str]]:
-        return [(n, t) for n, t in self.documents if any(w in Path(n).name for w in words)]
+        # 報告書の章の下書き・Word（「報告書_第8章_現地踏査.md」「報告書_第1章_設計概要書.md」）は、名前の言葉の書類そのものではない
+        from .meeting_items import is_report_chapter
+        return [(n, t) for n, t in self.documents if any(w in Path(n).name for w in words) and not is_report_chapter(n)]
 
     def by_kind(self, *kinds: str) -> Auto:
         hits = [f for f in self.findings if f.kind in kinds]
@@ -245,8 +247,7 @@ def _review_plan(c: _Context) -> Auto:
 
 
 def _meetings(c: _Context) -> Auto:
-    from .meeting_items import is_report_chapter
-    files = [n for n, _ in c.docs("打合せ") if not is_report_chapter(n)]   # 報告書の章（打合せ記録簿を綴じる章）は除く
+    files = [n for n, _ in c.docs("打合せ")]   # 報告書の章（打合せ記録簿を綴じる章）は docs が除く
     planned = (c.led.get("打合せ") or {}).get("回数") if isinstance(c.led.get("打合せ"), dict) else None
     if not files:
         return Auto(NG, ["打合せ記録（ファイル名に「打合せ」を含む下書き・Word）が見つかりません"])
