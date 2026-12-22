@@ -22,6 +22,7 @@ a { color: var(--blue); }
 .msg { padding: 10px 14px; border-radius: 6px; }
 .msg.ok { background: #e7f5ec; color: var(--ok); }
 .msg.err { background: #fdecea; color: var(--err); }
+.msg.warn { background: #fff4e0; color: var(--warn); }
 .stack { display: flex; flex-direction: column; gap: 12px; }
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
 .grid .span { grid-column: 1 / -1; }
@@ -82,3 +83,10 @@ button.small { padding: 2px 8px; font-size: 12px; }
 .row-form{display:flex;gap:16px;align-items:center;margin:8px 0 16px}
 .fill-q{margin:0}
 .fill-save{background:var(--bg,#f5f7fb)}
+.sheet{overflow-x:auto}
+.sheet td{padding:2px;vertical-align:top;min-width:120px}.sheet td.day{min-width:142px}
+.sheet input::placeholder{color:transparent}.sheet input:focus::placeholder{color:#888}.sheet td:last-child{min-width:44px;white-space:nowrap}
+.sheet th{white-space:nowrap;position:sticky;top:0}
+.sheet input,.sheet textarea{width:100%;box-sizing:border-box;border-color:transparent;background:transparent;font-size:13px;resize:none;overflow:hidden}
+.sheet input:focus,.sheet textarea:focus{border-color:var(--navy);background:#fff}
+.record-links a{display:inline-block;margin:4px 14px 4px 0}

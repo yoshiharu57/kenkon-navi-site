@@ -2,6 +2,7 @@
 {% block body %}
 <p><a href="/p/{{ folder | urlencode }}">← 業務に戻る</a></p>
 <h1>{{ path }}</h1>
+{% if path.lower().endswith('.csv') %}<p><a class="button" href="/p/{{ folder | urlencode }}/table?path={{ path | urlencode }}">表で編集する</a></p>{% endif %}
 <form method="post" action="/p/{{ folder | urlencode }}/edit" class="stack">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="path" value="{{ path }}">

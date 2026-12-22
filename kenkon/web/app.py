@@ -29,7 +29,7 @@ from fastapi.templating import Jinja2Templates
 
 from .. import __version__, outline, tables, todo, agenda, articles, kinds, deliverables, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
-from . import store
+from . import store, tableedit
 
 HERE = Path(__file__).resolve().parent
 COOKIE = "kenkon_session"
@@ -401,6 +401,7 @@ def project_page(request: Request, folder: str):
         hikari_docs=hikari.docs_for(led.data.get("業務区分", "")), attachments=_attachments(p),
         members=store.members(p), all_users=[(u, v.get("表示名", u)) for u, v in users.items() if v.get("有効", True)],
         form_defs=forms.available(p, str(led.data.get("業務区分", ""))),
+        record_tables=[t for t in tableedit.TABLES.values() if led.data.get("業務区分") in t.kinds],
         progress=progress.steps(p, led), deadlines=progress.deadlines(p, led), history=store.read_audit(30, folder),
         refs=_ranking(p)))
 
@@ -565,11 +566,63 @@ def edit_save(request: Request, folder: str, csrf: str = Form(""), path: str = F
     return _redirect(f"/p/{quote(folder)}/edit?path={quote(path)}", "保存しました")
 
 
+@app.get("/p/{folder}/table", response_class=HTMLResponse)
+def table_page(request: Request, folder: str, path: str):
+    """記録の表（CSV）を画面の表で書く。"""
+    p = _project(request, folder)
+    target = _editable(p, path)
+    if target.suffix.lower() != ".csv":
+        raise NotAllowed("表で編集できるのは CSV だけです")
+    rel = target.relative_to(p.resolve()).as_posix()
+    known = tableedit.TABLES.get(target.name) if rel == f"drafts/{target.name}" else None
+    try:
+        head, rows = tableedit.read(target)
+    except tableedit.TableError as e:
+        return _redirect(f"/p/{quote(folder)}/edit?path={quote(rel)}" if target.is_file() else f"/p/{quote(folder)}", str(e), "err")
+    cols = [{"name": c, "day": tableedit.is_day(c, target.name), "choices": (known.choices if known else {}).get(c, ())} for c in head]
+    return templates.TemplateResponse(request, "table.html", _ctx(
+        request, folder=folder, path=rel, label=known.label if known else target.name, cols=cols, rows=rows, seen=tableedit.digest(target),
+        exists=target.is_file(), action=known.action if known else "", button=progress.BUTTONS.get(known.action, "") if known else ""))
+
+
+@app.post("/p/{folder}/table")
+def table_save(request: Request, folder: str, csrf: str = Form(""), path: str = Form(...), seen: str = Form(""), data: str = Form(""),
+               then: str = Form("")):
+    _check_csrf(request, csrf)
+    p = _project(request, folder)
+    target = _editable(p, path)
+    if target.suffix.lower() != ".csv":
+        raise NotAllowed("表で編集できるのは CSV だけです")
+    rel = target.relative_to(p.resolve()).as_posix()
+    back = f"/p/{quote(folder)}/table?path={quote(rel)}"
+    try:
+        rows = tableedit.save(target, json.loads(data), seen)
+        head, _ = tableedit.read(target)
+    except (tableedit.TableError, json.JSONDecodeError) as e:
+        return _redirect(back, str(e) if isinstance(e, tableedit.TableError) else "表を受け取れませんでした（保存していません）。画面を開き直してください", "err")
+    store.audit(_user(request), "編集", folder, f"{rel}（{len(rows)}行）", _ip(request))
+    msg, bad = f"保存しました（{len(rows)}行）", tableedit.bad_days(target.name, head, rows)
+    level = "ok"
+    if bad:
+        msg, level = msg + f"。日付として読めない欄があります：{'、'.join(bad[:3])}{' ほか' if len(bad) > 3 else ''}（2026-10-05 のように書く）", "warn"
+    known = tableedit.TABLES.get(target.name) if rel == f"drafts/{target.name}" else None
+    if then == "run" and known:       # 書いた記録から、つづけて管理表（Excel）を作り直す
+        try:
+            made = _run(p, known.action, "", "", False)
+        except (ValueError, FileNotFoundError, KeyError, OSError) as e:
+            made, level = f"「{progress.BUTTONS.get(known.action, known.action)}」はできませんでした：{e}", "err"
+        store.audit(_user(request), f"実行:{known.action}", folder, made[:300], _ip(request))
+        msg += "。" + made
+    return _redirect(back, msg, level)
+
+
 def _source_link(folder: str, p: Path, source: str) -> str:
     """もとの記録を直す画面。業務台帳は台帳の画面、記録のファイルがあれば編集の画面。まだなければ業務の画面（作るボタン）。"""
     m = re.search(r"((?:drafts|schedule|delivery|quantities)/[^\s（）、*]+\.(?:csv|yaml))", source)
     if m and (p / m.group(1)).is_file():
-        return f"/p/{quote(folder)}/edit?path={quote(m.group(1))}"
+        return f"/p/{quote(folder)}/{'table' if m.group(1).endswith('.csv') else 'edit'}?path={quote(m.group(1))}"
+    if m and m.group(1).removeprefix("drafts/") in tableedit.TABLES:      # まだない記録は、空の表から書き始める
+        return f"/p/{quote(folder)}/table?path={quote(m.group(1))}"
     return f"/p/{quote(folder)}/ledger" if "業務台帳" in source else f"/p/{quote(folder)}"
 
 

@@ -857,3 +857,59 @@ def test_templates_have_no_inline_style_or_script(web):
     c = _login(app, "taro", "taro-password-1")
     assert c.get("/static/app.js").status_code == 200 and '/static/app.js' in c.get("/").text
     assert "unsafe-inline" not in c.get("/").headers["Content-Security-Policy"]
+
+
+def test_table_edit_page(web):
+    """記録の表（CSV）を画面の表で書く。日付はそろえ、読めない日付は知らせる。見出しより列の多い行・先に書き換わったものは書かない。"""
+    import json
+    from kenkon import sitework
+    from kenkon.web import tableedit
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-008", "name": "町道記録線設計", "kind": "設計"})
+    folder = "R8-008_町道記録線設計"
+    p = store.projects_dir() / folder
+    url, path = f"/p/{folder}/table", f"drafts/{sitework.WORK_NAME}"
+    top = taro.get(f"/p/{folder}").text
+    assert "記録の表に書く" in top and "設計条件と承諾" in top and "調査計画と実施日" not in top   # 業務区分に当たる表だけ
+    page = taro.get(url, params={"path": path}).text
+    assert "第三者の土地への立入" in page and '<option value="無">' in page and not (p / path).exists()   # 開いただけでは作らない
+    n = len(sitework.WORK_COLUMNS)
+    row = ["令和8年10月5日", "9:00", "12:00", "架空町", "踏査,写真\n撮影", "試験 一郎", "無", "", ""]
+    data = {"csrf": csrf, "path": path, "seen": "", "data": json.dumps([row, [""] * n, ["10月6日"] + [""] * (n - 1)]), "then": ""}
+    r = taro.post(url, data=data, follow_redirects=True)
+    assert "保存しました（2行）" in r.text and "2行目の作業日「10月6日」" in r.text
+    w = sitework.load_works(p / path, [])[0]
+    assert (w.day.isoformat(), w.content, w.place) == ("2026-10-05", "踏査,写真 撮影", "架空町")
+    assert "書き換えられています" in taro.post(url, data=data, follow_redirects=True).text       # 古い画面からの保存
+    seen = tableedit.digest(p / path)
+    r = taro.post(url, data={**data, "seen": seen, "data": json.dumps([row]), "then": "run"}, follow_redirects=True)
+    assert "現地作業管理表.xlsx" in r.text and (p / "output" / "現地作業管理表.xlsx").exists()
+    seen = tableedit.digest(p / path)
+    for bad in ("[[1,2]]", "{}", "x", json.dumps([row[:-1]])):
+        assert "保存していません" in taro.post(url, data={**data, "seen": seen, "data": bad}, follow_redirects=True).text
+    assert tableedit.digest(p / path) == seen
+    (p / path).write_text((p / path).read_text(encoding="utf-8-sig") + "2026-10-07,,,,,,,,,はみ出した値\n", encoding="utf-8")
+    assert "見出しより列が多く" in taro.get(url, params={"path": path}).text
+    for ng in ("ledger.json", "input/a.csv", "../x.csv", "drafts/a.md"):
+        assert taro.get(url, params={"path": ng}).status_code == 403
+    hanako = _login(app, "hanako", "hanako-password-1")
+    assert hanako.get(url, params={"path": path}).status_code == 403
+
+
+def test_table_edit_covers_records(tmp_path):
+    """画面の表の列は各記録の列と同じ。日付の書き方をそろえる。Shift_JIS の CSV も読む。"""
+    from kenkon.progress import BUTTONS
+    from kenkon.web import tableedit as t
+    assert len(t.TABLES) >= 20 and all(x.action in BUTTONS and set(x.choices) <= set(x.columns) for x in t.TABLES.values())
+    for a, b in (("2026/10/5", "2026-10-05"), ("令和元年5月1日", "2019-05-01"), ("Ｒ８．１０．５", "2026-10-05"), ("2026-13-01", "2026-13-01"),
+                 ("8/10/5", "8/10/5"), ("着手時", "着手時"), ("[要確認]", "[要確認]")):
+        assert t.to_day(a) == b
+    assert t.is_day("提出日") and t.is_day("回答期限") and not t.is_day("実施日") and t.is_day("開始", "調査計画.csv") and not t.is_day("開始", "現地作業.csv")
+    f = tmp_path / "drafts" / "再委託.csv"
+    f.parent.mkdir()
+    f.write_bytes("協力者,再委託の内容\r\n架空社,測量\r\n".encode("cp932"))
+    assert t.read(f) == (["協力者", "再委託の内容"], [["架空社", "測量"]])
+    t.save(f, [["架空社", "印刷"]], t.digest(f))
+    assert f.read_bytes().startswith(b"\xef\xbb\xbf") and t.read(f)[1] == [["架空社", "印刷"]]

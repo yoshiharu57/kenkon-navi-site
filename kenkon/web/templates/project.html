@@ -21,6 +21,8 @@
   {% for s in na %}<tr><td class="nowrap"><span class="tag na">対象外</span></td><td class="nowrap">{{ s.label }}</td><td>{{ s.detail }}{% if s.button %}<br><span class="next">→ <a href="#act-{{ s.action }}">「{{ s.button }}」</a></span>{% endif %}</td></tr>
   {% endfor %}</table></details>{% endif %}
   <p><a class="button" href="/p/{{ folder | urlencode }}/todo">下書きの [要確認] を1件ずつ埋める</a></p>
+  <details class="na"><summary>記録の表に書く（{{ record_tables | length }}種類。画面の表でそのまま書ける）</summary>
+  <p class="record-links">{% for t in record_tables %}<a href="/p/{{ folder | urlencode }}/table?path={{ ('drafts/' ~ t.name) | urlencode }}">{{ t.label }}</a> {% endfor %}</p></details>
   <p class="note">ファイルの有無と更新日時から機械的に調べた目安である。内容の良し悪しは判断しない（照査は照査技術者が行う）。「要確認」は、元のデータが成果より新しい・照査技術者の記入待ち・提出前の指摘が残っている、などの状態。</p>
 </section>
 
@@ -178,7 +180,7 @@
     <tr>
       <td><a href="/p/{{ folder | urlencode }}/file?path={{ f.rel | urlencode }}">{{ f.name }}</a></td>
       <td>{{ (f.size / 1024) | round(1) }} KB</td>
-      <td>{% if f.name.endswith('.md') %}<a href="/p/{{ folder | urlencode }}/view?path={{ f.rel | urlencode }}">見る</a> {% endif %}{% if f.editable %}<a href="/p/{{ folder | urlencode }}/edit?path={{ f.rel | urlencode }}">編集</a>{% endif %}</td>
+      <td>{% if f.name.endswith('.md') %}<a href="/p/{{ folder | urlencode }}/view?path={{ f.rel | urlencode }}">見る</a> {% endif %}{% if f.editable %}{% if f.name.lower().endswith('.csv') %}<a href="/p/{{ folder | urlencode }}/table?path={{ f.rel | urlencode }}">表で編集</a>{% else %}<a href="/p/{{ folder | urlencode }}/edit?path={{ f.rel | urlencode }}">編集</a>{% endif %}{% endif %}</td>
       <td><form method="post" action="/p/{{ folder | urlencode }}/delete" class="inline" data-confirm="{{ (f.rel) ~ ' を削除しますか（元に戻せません）' }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="path" value="{{ f.rel }}"><button class="link danger">削除</button></form></td>
     </tr>
     {% endfor %}
