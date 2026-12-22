@@ -5340,3 +5340,17 @@ def test_written_text_ignores_placeholders(tmp_path):
     assert not found["新技術・新工法の活用の検討（NETIS 等）"]
     (p / "drafts" / "報告書_第1章_設計.md").write_text("# 第1章\n\n新技術（NETIS）の活用を比較した。\n", encoding="utf-8")
     assert {d.name: d.found for d in conditions.deliverables(p, ledger.load(p))}["新技術・新工法の活用の検討（NETIS 等）"]
+
+
+def test_plancheck_ignores_placeholder_words(sample):
+    """業務計画書の記載事項チェックは、ひな形の [要確認：緊急時（事故・災害）の連絡…] の「緊急」を書いたものに数えない。"""
+    from kenkon import plancheck
+    p = sample("design")
+    d = p / "drafts"
+    for f in d.glob("*計画書*.md"):
+        f.unlink()
+    (d / "業務計画書.md").write_text("# 業務計画書\n\n## 連絡体制\n\n[要確認：緊急時（事故・災害）の連絡の順番と夜間・休日の連絡先]\n", encoding="utf-8")
+    row = next(r for r in plancheck.run(p).rows if r.name == "緊急時の連絡体制")
+    assert row.state == plancheck.MISSING
+    (d / "業務計画書.md").write_text("# 業務計画書\n\n## 連絡体制\n\n緊急時は主任技術者から監督職員へ電話で連絡する。\n", encoding="utf-8")
+    assert next(r for r in plancheck.run(p).rows if r.name == "緊急時の連絡体制").state == plancheck.FOUND

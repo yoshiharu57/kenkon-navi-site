@@ -224,7 +224,8 @@ def _plan(c: _Context) -> Auto:
     docs = _plan_docs(c)
     if not docs:
         return Auto(NG, ["業務計画書（drafts/ または output/ の「業務計画書」を含む名前のファイル）が見つかりません"])
-    text = "\n".join(t for _, t in docs)
+    from .report import written   # ひな形の [要確認：…] の案内の言葉は書いたものに数えない
+    text = written("\n".join(t for _, t in docs))
     missing = [label for label, words in _PLAN_ITEMS if not any(w in text for w in words)]
     return Auto(NG, [f"記載が見つかりません: {m}" for m in missing]) if missing else Auto(OK)
 
@@ -236,7 +237,8 @@ def _review_plan(c: _Context) -> Auto:
     docs = _plan_docs(c)
     if not docs:
         return Auto(NG, ["業務計画書が見つかりません"])
-    text = "\n".join(t for _, t in docs)
+    from .report import written
+    text = written("\n".join(t for _, t in docs))
     hits = []
     if "照査" not in text:
         hits.append("業務計画書に照査計画（照査の時期・項目・方法）の記載が見つかりません")

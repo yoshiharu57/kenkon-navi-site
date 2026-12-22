@@ -165,7 +165,8 @@ def check(text: str, led, project: Path) -> list[Row]:
         ok = bool(re.search(rf"(?<!\d){n}\s*回", text))
         rows.append(Row(C, "打合せの回数（業務台帳と同じか）", "第1111条", FOUND if ok else MISSING,
                         f"「{n}回」の記載あり" if ok else f"業務台帳の打合せ回数 {n}回 が見当たらない"))
-    name = str(led.get("業務名") or "")
+    from .report import written
+    name = written(str(led.get("業務名") or "")).strip()   # 台帳の業務名についた [要確認：…] は外して比べる（本文も外して見る）
     if name:
         rows.append(Row(C, "業務名（業務台帳と同じか）", "社内ルール", FOUND if name in text else MISSING,
                         "業務台帳の業務名のとおり" if name in text else f"業務台帳の業務名「{name}」がそのままの形で見当たらない"))
@@ -295,7 +296,8 @@ def run(project_dir: str | Path) -> Result:
     text = roadwork.expand(text, project, led)   # 〔業務内容の条〕 は業務台帳の業務内容に当たる条の項目の表になる
     from . import plantables
     text = plantables.expand(text, project, led)   # 〔業務概要〕〔連絡体制〕 なども業務台帳から作る表になる
-    rows = check(text, led, project)
+    from .report import written
+    rows = check(written(text), led, project)   # ひな形の [要確認：…] の案内の言葉（「緊急時の連絡…」など）は書いたものに数えない
     pending = _PENDING.findall(text)
     notes = [f"[要確認] が {len(pending)}件 残っています（例：{pending[0][:40]}）"] if pending else []
     x = next((i for i in submittals.items(project, led) if i.name == submittals.PLAN), None)
