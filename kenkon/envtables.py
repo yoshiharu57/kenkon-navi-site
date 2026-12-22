@@ -18,6 +18,10 @@ TOKENS = (SPECIES, COUNTS, IMPORTANT, PLAN)
 _NO_OBS = "[要確認：確認記録（env/observations.csv）がない。現地調査の記録を書いてから Word にする]"
 
 
+_EMPTY = ("[要確認：確認記録（env/observations.csv）に記録がない。調査の記録を書いてから Word にする。"
+          "調査して確認種がなかったときは、技術者が確かめてその旨を書く]")
+
+
 def _cell(v) -> str:
     return str(v if v is not None else "").replace("|", "／").replace("\n", " ").strip()
 
@@ -50,7 +54,7 @@ def species_markdown(project: Path) -> str:
         return _NO_OBS
     (seasons, species, important, _), _ = got
     if not species:
-        return "[要確認：確認記録に確認種がない]"
+        return _EMPTY
     imp = {(g, n) for g, n, _, _ in important}
     lines = ["| No. | 分類群 | 和名 | 学名 | 確認時期 | 重要種 |", "|---|---|---|---|---|---|"]
     go = _group_order(species)
@@ -67,6 +71,8 @@ def counts_markdown(project: Path) -> str:
     if not got:
         return _NO_OBS
     (seasons, species, _, counts), _ = got
+    if not species:   # 記録がないのに「0種」の表を出さない
+        return _EMPTY
     lines = ["| 分類群 | " + " | ".join(seasons) + " | 合計（種） |", "|---|" + "---|" * (len(seasons) + 1)]
     total = 0
     go = _group_order(species)
@@ -85,6 +91,8 @@ def important_markdown(project: Path) -> str:
     if not got:
         return _NO_OBS
     (seasons, species, important, _), redlist = got
+    if not species:   # 記録がないのに「該当する種がない」と書かない
+        return _EMPTY
     go = _group_order(species)
     if not redlist:
         return "[要確認：重要種リスト（standards/environment/redlist.csv）がない]"

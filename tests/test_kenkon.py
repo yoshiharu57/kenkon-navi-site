@@ -5398,3 +5398,41 @@ def test_empty_privacy_list_is_not_personal_information(tmp_path):
     assert not privacy.has_records(tmp_path)
     (d / privacy.LIST_NAME).write_text(head + "地権者名簿,貸与,,氏名,,,,,,,\n", encoding="utf-8-sig")
     assert privacy.has_records(tmp_path)
+
+
+def test_blank_env_observations_are_not_zero_species(tmp_path):
+    """確認記録が見出しだけのとき、「0種」の表や「該当する種がない」を出さず、進み具合も済にしない。"""
+    from kenkon import env, envtables, ledger, progress, project
+    p = project.create("1", "架空環境調査", "環境調査", tmp_path)
+    obs = p / "env" / "observations.csv"
+    assert env.is_empty(obs)
+    for fn in (envtables.species_markdown, envtables.counts_markdown, envtables.important_markdown):
+        assert fn(p).startswith("[要確認：確認記録") and "記録がない" in fn(p)
+    for name in ("確認種リスト.xlsx", "重要種の位置の確認.xlsx"):
+        (p / "output" / name).write_bytes(b"x")
+    st = {s.label: s.status for s in progress.steps(p, ledger.load(p))}
+    assert st["確認種リスト・重要種の照合"] == progress.TODO and st["重要種の位置の確認（公開版）"] == progress.TODO
+    with obs.open("a", encoding="utf-8") as f:
+        f.write("春季,St.1,鳥類,スズメ,Passer montanus,2,\n")
+    assert not env.is_empty(obs) and "| 鳥類 |" in envtables.counts_markdown(p)
+
+
+def test_blank_bridge_template_is_not_done(tmp_path):
+    """記入前の点検データのひな形だけでは、点検調書・第三者被害の記録を済にしない。ほかに点検データがあればひな形は数えない。"""
+    from kenkon import bridge, ledger, progress, project, thirdparty
+    p = project.create("1", "架空橋梁点検", "橋梁点検", tmp_path)
+    bridge.run_all(p)
+    thirdparty.run(p)
+    label, tp = "点検調書・国交省様式・点検結果総括表", "第三者被害・応急措置の記録（様式3 特記事項）"
+    st = {s.label: s.status for s in progress.steps(p, ledger.load(p))}
+    assert bridge.filled_files(p) == [] and st[label] == progress.TODO and st[tp] == progress.TODO
+    for f in (p / "output").glob("*.xlsx"):
+        f.unlink()
+    blank = p / "bridge" / "inspection.yaml"
+    text = blank.read_text(encoding="utf-8").replace('橋梁名: "[橋梁名]"', '橋梁名: "架空橋"', 1)
+    (p / "bridge" / "架空橋.yaml").write_text(text.replace('定期点検実施年月日: ""', '定期点検実施年月日: "2026-10-01"', 1), encoding="utf-8")
+    bridge.run_all(p)
+    thirdparty.run(p)
+    st = {s.label: s for s in progress.steps(p, ledger.load(p))}
+    assert [f.name for f in bridge.filled_files(p)] == ["架空橋.yaml"]
+    assert st[label].status == progress.DONE and st[label].detail.startswith("1橋") and st[tp].status == progress.DONE

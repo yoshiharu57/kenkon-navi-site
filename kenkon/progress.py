@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import basis, bridgestatus, conditions, deliverables, roadwork, ecodesign, studyresults, envplan, infosec, incidents, inquiries, thirdparty, sensitive, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
+from . import basis, bridgestatus, env, conditions, deliverables, roadwork, ecodesign, studyresults, envplan, infosec, incidents, inquiries, thirdparty, sensitive, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
 PLAN_DAYS = 14   # 業務計画書：契約締結後14日（休日等を含む）以内（栃木県 業務委託共通仕様書 第1112条）
@@ -136,6 +136,8 @@ def _sensitive_step(p: Path) -> Step:
     label = "重要種の位置の確認（公開版）"
     if not (p / "env" / "observations.csv").exists():
         return Step(label, TODO, "確認記録（env/observations.csv）がありません", "sensitive")
+    if env.is_empty(p / "env" / "observations.csv"):
+        return Step(label, TODO, "確認記録（env/observations.csv）にまだ記録がありません", "sensitive")
     docs = [f for f in sensitive.target_files(p) if f.name != "確認種リスト.xlsx"]
     st = _made(_files(p / "output", sensitive.OUT_NAME), docs + [p / "env" / "observations.csv"], label, "sensitive",
                "報告書の公開版を作る前に確かめる")
@@ -176,6 +178,9 @@ def _thirdparty_step(p: Path) -> Step:
                label, "thirdparty")
     if st.status == DONE and n:
         st.status, st.detail = CHECK, f"対応が残っている記録 {n}件（措置なし・未報告、または措置の要否が空欄）"
+    elif (st.status == DONE and not thirdparty.read_list(p / "drafts" / thirdparty.LIST_NAME)
+          and not any(r.done_on_site for r in bridgestatus.build(p).rows)):
+        st.status, st.detail = TODO, "現地点検をした橋（定期点検実施年月日のある点検データ）がまだありません"
     return st
 
 
@@ -318,10 +323,12 @@ def steps(project: Path, led) -> list[Step]:
         else:
             s.append(Step("数量計算書・数量集計表", TODO, "quantities/ に数量計算データがありません（記入前のひな形は数えない）", "quantity"))
     if kind == "橋梁点検":
-        from .bridge import SUMMARY_NAME, data_files
-        data = data_files(p)
+        from .bridge import SUMMARY_NAME, filled_files
+        data = filled_files(p)
         st = _made(_files(out, "点検記録様式_*.xlsx") + _files(out, SUMMARY_NAME), data + _files(p / "photos", "*"),
-                   "点検調書・国交省様式・点検結果総括表", "bridge", "" if data else "bridge/ に点検データ（*.yaml）がありません")
+                   "点検調書・国交省様式・点検結果総括表", "bridge", "" if data else "bridge/ に点検データ（*.yaml）がありません（記入前のひな形は数えない）")
+        if not data:
+            st.status, st.detail = TODO, "bridge/ に点検データ（*.yaml）がありません（記入前のひな形は数えない）"
         made = len(_files(out, "点検記録様式_*.xlsx"))
         if st.status == DONE:
             st.detail = f"{len(data)}橋（国交省様式 {made}件、{SUMMARY_NAME}）"
@@ -340,7 +347,10 @@ def steps(project: Path, led) -> list[Step]:
                 st.status, st.detail = CHECK, (f"予定期間を過ぎて記録がない調査 {len(ep.late)}件（"
                                                + "、".join(f"{x.group}・{x.season}" for x in ep.late[:3]) + "）")
             s.append(st)
-        s.append(_made(_files(out, "確認種リスト*.xlsx"), _files(p / "env", "*"), "確認種リスト・重要種の照合", "env"))
+        st = _made(_files(out, "確認種リスト*.xlsx"), _files(p / "env", "*"), "確認種リスト・重要種の照合", "env")
+        if (p / "env" / "observations.csv").exists() and env.is_empty(p / "env" / "observations.csv"):
+            st.status, st.detail = TODO, "確認記録（env/observations.csv）にまだ記録がありません"
+        s.append(st)
         s.append(_sensitive_step(p))
 
     chs = report.chapters(p)
