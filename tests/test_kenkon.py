@@ -3546,8 +3546,10 @@ def test_outline_plan(sample, monkeypatch):
     (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
     monkeypatch.setattr(pdftext, "extract", lambda path: (OUTLINE_TEXT, []))
     references.prepare(p.parent)
-    with pytest.raises(outline.OutlineError):
-        outline.run(p, doc_kind="業務計画書")  # 業務計画書がない
+    res = outline.run(p, doc_kind="業務計画書")  # 業務計画書も業務計画書に当たる章もない：第1112条の記載事項の標準のひな形
+    assert any("標準のひな形" in n for n in res.notes)
+    assert "業務計画書.md" in [w.name for w in res.written]
+    (p / "drafts" / "業務計画書.md").unlink()
     (d / "業務計画書.pdf").write_bytes(b"%PDF-1.4 dummy")
     (d / "変更業務計画書.pdf").write_bytes(b"%PDF-1.4 dummy")
     monkeypatch.setattr(pdftext, "extract", lambda path: (
@@ -4294,8 +4296,25 @@ def test_outline_plan_from_report_chapter(sample, monkeypatch):
     assert "## 1. 業務概要\n" in plan and "### 1.1 業務の目的" in plan and "## 2. 実施方針" in plan and "## 5. 打合せ計画" in plan
     assert "護岸" not in plan.split("## 6.")[0]
     assert any("業務計画書に当たる章" in n for n in res.notes) and any("「第1章 業務概要」から" in n for n in res.notes)
-    # 業務計画書に当たる章がない報告書ではエラー
+    # 業務計画書に当たる章がない報告書：指定したときはエラー、指定しないときは同じ業務区分のほかの参考報告書から探す
     assert outline.plan_part([outline.Heading(1, "第1章", "護岸設計", 1), outline.Heading(2, "1.1", "工法", 1)]) == []
+    q = d.parent / "参考Q"
+    q.mkdir()
+    (q / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    other = ("===== 報告書.pdf p.1 =====\n表紙\n===== 報告書.pdf p.2 =====\n第１章　護岸設計\n1.1 護岸工法の選定\n1.2 護岸配置計画\n"
+             "1.3 根固工\n===== 報告書.pdf p.3 =====\n第２章　数量計算\n2.1 数量\n2.2 集計\n===== 報告書.pdf p.4 =====\n第３章　照査\n3.1 照査\n3.2 記録\n")
+    monkeypatch.setattr(pdftext, "extract", lambda path: (other if Path(path).parent.name == "参考Q" else text, []))
+    references.prepare(p.parent, force=True)
+    with pytest.raises(outline.OutlineError):
+        outline.run(p, ref="設計/参考Q", doc_kind="業務計画書", force=True)
+    monkeypatch.setattr(outline, "score", lambda project, r, d: (1.0 if r.path.name == "参考Q" else 0.0, ""))
+    res = outline.run(p, doc_kind="業務計画書", force=True)
+    assert any("業務計画書に当たる章がないので、設計/参考P/報告書.pdf" in n for n in res.notes), res.notes
+    assert "## 5. 打合せ計画" in (p / "drafts" / "業務計画書.md").read_text(encoding="utf-8")
+    shutil.rmtree(d)
+    res = outline.run(p, doc_kind="業務計画書", force=True)   # どの参考報告書にもなければ第1112条の記載事項の標準のひな形
+    assert any("標準のひな形" in n for n in res.notes)
+    assert "打合せ計画" in (p / "drafts" / "業務計画書.md").read_text(encoding="utf-8")
 
 
 def test_outline_prefill_from_spec_and_ledger(sample, monkeypatch):

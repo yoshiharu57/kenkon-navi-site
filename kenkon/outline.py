@@ -830,7 +830,8 @@ def _project_stamp(project: Path) -> float:
 
 
 def choose(projects: Path, kind: str, ref: str = "", file: str = "", plan: bool = False,
-           project: Path | None = None, why: list[str] | None = None) -> tuple[references.Ref, references.Doc, list[str]]:
+           project: Path | None = None, why: list[str] | None = None,
+           ranked: list | None = None) -> tuple[references.Ref, references.Doc, list[str]]:
     """使う参考報告書と文書を選ぶ。ref は「種類/参考業務」か参考業務の名前、file はファイル名。
     ref を指定しなければ、同じ業務区分の参考報告書のうち、今回の業務（project）に近いものを選ぶ（score）。"""
     res = references.prepare(projects)
@@ -873,6 +874,8 @@ def choose(projects: Path, kind: str, ref: str = "", file: str = "", plan: bool 
     if why is not None and scores and len(cands) > 1:
         why.append(f"参考報告書は今回の業務に近いものを選びました（{scores[id(cands[0][1])][1]}）")
     others = [f"{r.kind}/{r.name}/{d.pdf.name}" for r, d in cands[1:]]
+    if ranked is not None:
+        ranked[:] = cands
     return cands[0][0], cands[0][1], others
 
 
@@ -1067,7 +1070,8 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
         raise OutlineError(f"作る書類は {'・'.join(KINDS)} のどれかです：{doc_kind}")
     plan = doc_kind == "業務計画書"
     why: list[str] = []
-    r, doc, others = choose(project.parent, kind, ref, file, plan, project=project, why=why)
+    ranked: list = []
+    r, doc, others = choose(project.parent, kind, ref, file, plan, project=project, why=why, ranked=ranked)
     heads = _ref_headings(r, doc)
     name = f"{r.kind}/{r.name}/{doc.pdf.name}"
     res = Result(name, heads)
@@ -1082,12 +1086,27 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
     unit = "シート" if doc.pdf.suffix.lower() == ".xlsx" else "p."
     if plan:
         if not _is_plan(doc.pdf.stem):
-            heads = plan_part(heads)
-            if not heads:
-                raise OutlineError(f"参考報告書（{name}）に業務計画書に当たる章（業務概要・実施方針・業務工程などの見出しのある章）が見つかりません。"
-                                   "名前に「計画書」を含む業務計画書のファイルを参考報告書に入れてください")
+            part = plan_part(heads)
+            if not part and not (ref or file):
+                # 近い参考報告書に業務計画書に当たる章がなければ、同じ業務区分のほかの参考報告書（近い順）から探す
+                for r2, d2 in ranked[1:]:
+                    part = plan_part(_ref_headings(r2, d2))
+                    if part:
+                        res.notes.append(f"参考報告書（{name}）に業務計画書に当たる章がないので、"
+                                         f"{r2.kind}/{r2.name}/{d2.pdf.name} の業務計画書に当たる章を使いました")
+                        r, doc, name = r2, d2, f"{r2.kind}/{r2.name}/{d2.pdf.name}"
+                        res.ref = name
+                        break
+            if not part:
+                if ref or file:
+                    raise OutlineError(f"参考報告書（{name}）に業務計画書に当たる章（業務概要・実施方針・業務工程などの見出しのある章）が見つかりません。"
+                                       "名前に「計画書」を含む業務計画書のファイルを参考報告書に入れるか、ほかの参考報告書を選んでください")
+                res.notes.append(f"参考報告書に業務計画書に当たる章が見つからないので、{name} の見出しは使わず、"
+                                 "共通仕様書 第1112条の記載事項を章にした標準のひな形にしました")
+            heads = part
             res.headings = heads
-            res.notes.append(f"業務計画書の章立ては、参考報告書の「{heads[0].number} {heads[0].title}」から始まる見出しを使いました")
+            if heads:
+                res.notes.append(f"業務計画書の章立ては、参考報告書の「{heads[0].number} {heads[0].title}」から始まる見出しを使いました")
         _plan(project, led, r, doc, name, heads, force, res, unit)
         _finish(drafts, res, name, doc, others, "業務計画書の章立て")
         return res
