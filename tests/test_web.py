@@ -811,3 +811,49 @@ def test_todo_button(web):
     taro.post(f"/p/{folder}/run/todo", data={"csrf": csrf})
     wb = load_workbook(store.projects_dir() / folder / "output" / "要確認の一覧.xlsx")
     assert wb["一覧"].cell(5, 8).value == "試験 太郎"
+
+
+def test_todo_page(web):
+    """[要確認] を画面で1件ずつ埋める。ほかの人が先に書き換えていたら書かない。担当でない人は開けない。"""
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-007", "name": "町道記入線設計", "kind": "設計"})
+    folder = "R8-007_町道記入線設計"
+    url = f"/p/{folder}/todo"
+    assert "まだありません" in taro.get(url).text and "[要確認] を1件ずつ埋める" in taro.get(f"/p/{folder}").text
+    name = "報告書_第1章_概要.md"
+    taro.post(f"/p/{folder}/upload", data={"csrf": csrf, "area": "drafts"},
+              files={"files": (name, "# 第1章\n\n幅員は[要確認：<b>幅員</b>]、延長は[要確認：延長]である。\n\n〔業務概要〕\n".encode())})
+    page = taro.get(url).text
+    assert "&lt;b&gt;幅員" in page and "<b>幅員" not in page and "もとの記録を書くと消えるもの" in page and f"/p/{folder}/ledger" in __import__("urllib.parse", fromlist=["unquote"]).unquote(page)
+    seen = re.search(r'name="seen" value="(\w+)"', page).group(1)
+    data = {"csrf": csrf, "doc": name, "seen": seen, "n": ["0", "1"], "v": ["7.0 m", ""]}
+    r = taro.post(url, data=data, follow_redirects=True)
+    assert "1件を書き" in r.text
+    f = store.projects_dir() / folder / "drafts" / name
+    assert "幅員は7.0 m、延長は[要確認：延長]である。" in f.read_text(encoding="utf-8")
+    r = taro.post(url, data={**data, "v": ["8.0 m", ""]}, follow_redirects=True)     # 古い画面からの保存
+    assert "書き換えられています" in r.text and "7.0 m" in f.read_text(encoding="utf-8")
+    assert taro.post(url, data={**data, "doc": "../ledger.json"}).status_code == 403
+    assert taro.post(url, data={**data, "csrf": "x"}).status_code == 403
+    hanako = _login(app, "hanako", "hanako-password-1")
+    assert hanako.get(url).status_code == 403
+    assert "[要確認] の記入" in [a["操作"] for a in store.read_audit(10)]
+
+
+def test_templates_have_no_inline_style_or_script(web):
+    """CSP（style-src 'self'・script は default-src 'self'）で止められる書き方を、テンプレートに書かない（削除の確認が出なくなる）。"""
+    from pathlib import Path
+    import kenkon.web as w
+    store, app = web
+    base = Path(w.__file__).parent
+    for f in (base / "templates").glob("*.html"):
+        s = f.read_text(encoding="utf-8")
+        assert not re.search(r"<style|<script(?![^>]*\bsrc=)|\sstyle=|\son(?:click|change|submit|input|load)=", s), f.name
+    refs = (base / "templates" / "references.html").read_text(encoding="utf-8")
+    assert refs.count("data-confirm=") == refs.count('action="/references/delete"') == 2
+    assert 'data-confirm=' in (base / "templates" / "project.html").read_text(encoding="utf-8")
+    c = _login(app, "taro", "taro-password-1")
+    assert c.get("/static/app.js").status_code == 200 and '/static/app.js' in c.get("/").text
+    assert "unsafe-inline" not in c.get("/").headers["Content-Security-Policy"]

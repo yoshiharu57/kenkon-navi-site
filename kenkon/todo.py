@@ -6,11 +6,14 @@
 - 「もとの記録ごと」のシートは、どの記録を書けば何件消えるかを多い順に並べる（先に書くと早く減るもの）。
 - 担当・予定日・メモは技術者が Excel に書く。作り直しても、残っている [要確認] の記入は引き継ぐ
   （画面では、記入した一覧を「下書き」にアップロードしてから作り直す）。
+- 画面の「[要確認] を1件ずつ埋める」は、下書きの文にある [要確認] を一覧から直接書き換える（fill）。
+  差し込みから出るものは、もとの記録を直すと消える。
 - 内容は判断しない。一覧は社内の作業用で、成果品に入れない。
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -50,6 +53,7 @@ class Item:
     way: str          # 何をすれば消えるか
     source: str = ""  # もとの記録（表の差し込み・台帳から出るもの）
     notes: tuple[str, str, str] = ("", "", "")   # 担当・予定日・メモ（技術者が Excel に書く）
+    pos: int = -1     # 下書きの文にある [要確認] の、その下書きの中での順番（0 から）。差し込みから出るものは -1
 
     @property
     def key(self) -> tuple[str, str, str, str]:
@@ -132,6 +136,7 @@ def collect(project: Path, path: Path, led) -> list[Item]:
     out: list[Item] = []
     trail: dict[int, str] = {}
     lines = _Lines()
+    pos = 0
     for line in path.read_text(encoding="utf-8-sig").splitlines():
         h = re.match(r"^(#{1,6})\s+(.*)$", line)
         if h:
@@ -142,7 +147,8 @@ def collect(project: Path, path: Path, led) -> list[Item]:
         for place, mark in lines.marks(line):
             if mark.startswith("["):
                 text = _inside(mark)
-                out.append(Item(path.name, section, place, text or "空欄になっている値", _way(text)))
+                out.append(Item(path.name, section, place, text or "空欄になっている値", _way(text), pos=pos))
+                pos += 1
                 continue
             made = review_plan.render(mark, project, led)
             if made == mark:      # 置き換わらない印は「表の差し込みの確認」で知らせる
@@ -154,6 +160,51 @@ def collect(project: Path, path: Path, led) -> list[Item]:
                         spot = "／".join(x for x in (mark, where or place) if x)
                         out.append(Item(path.name, section, spot, _inside(m) or "空欄になっている値", RECORD, _source(mark)))
     return out
+
+
+def digest(path: Path) -> str:
+    """下書きの中身の印。画面を開いてから保存するまでに、ほかの人が書き換えていないかを確かめる。"""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def fill(path: Path, answers: dict[int, str], drop: set[int] = frozenset(), seen: str = "") -> tuple[int, int]:
+    """下書きの文にある [要確認] を、順番（Item.pos）で選んで書いた文に置き換える。drop は印ごと消すもの。
+    （書いた件数, 消した件数）を返す。seen（画面を開いたときの digest）と違えば書き換えずに TodoError。
+
+    - 表の欄・文の途中の [要確認] は1行にして入れる（表がくずれないよう「|」は「／」にする）。
+    - 消して空になった行は、行ごと消す。
+    """
+    if seen and digest(path) != seen:
+        raise TodoError(f"{path.name} は、画面を開いたあとに書き換えられています。開き直してから書いてください（書き込んでいません）")
+    out: list[str] = []
+    pos = wrote = gone = 0
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        marks = [m for m in _MARK.finditer(line) if m.group(0).startswith("[")]
+        made, last, dropped = "", 0, False
+        for m in marks:
+            text = answers.get(pos, "").replace("\r\n", "\n").strip()
+            made += line[last:m.start()]
+            last = m.end()
+            if pos in drop:
+                gone, dropped = gone + 1, True
+            elif text:
+                alone = line.strip() == m.group(0)
+                made += text if alone else re.sub(r"\s*\n\s*", " ", text).replace("|", "／" if line.lstrip().startswith("|") else "|")
+                wrote += 1
+            else:
+                made += m.group(0)
+            pos += 1
+        made += line[last:]
+        if dropped and not made.strip(" 　-*・"):
+            if out and not out[-1].strip():     # 消した行の前の空行も詰める
+                out.pop()
+            continue
+        out.append(made if marks else line)
+    if wrote or gone:
+        tmp = path.with_name(f".{path.name}.tmp")
+        tmp.write_text("\n".join(out).rstrip("\n") + "\n", encoding="utf-8")
+        tmp.replace(path)
+    return wrote, gone
 
 
 def _previous(path: Path) -> tuple[dict[tuple, list[tuple[str, str, str]]], int | None]:

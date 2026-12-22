@@ -5541,3 +5541,22 @@ def test_todo_list(tmp_path):
     assert (res.before, len(res.items), res.kept) == (4, 3, 1)
     assert res.items[2].notes == ("試験 二郎", "", "図面で確かめる") and res.items[1].notes == ("", "", "")
     assert todo.run(p).kept == 1                    # output/ の新しい一覧からも引き継ぐ
+
+
+def test_todo_fill(tmp_path):
+    """一覧から選んだ [要確認] だけを下書きの中で書き換える。表・文の途中は1行に、消して空になった行は行ごと消す。"""
+    from kenkon import ledger, project, todo
+    p = project.create("1", "架空設計", "設計", tmp_path)
+    f = p / "drafts" / "報告書_第1章_概要.md"
+    f.write_text("# 第1章\n\n[要確認：この節の本文を今回の業務台帳と資料から書く。]\n\n[要確認：今回の資料の手がかり：特記 p.1]\n\n〔設計条件〕\n\n"
+                 "| 項目 | 値 | 根拠 |\n|---|---|---|\n| 幅員 | [要確認] | [要確認：根拠] |\n\n本業務は[要確認：目的]である。\n", encoding="utf-8")
+    items = [i for i in todo.collect(p, f, ledger.load(p))]
+    assert [i.pos for i in items] == [0, 1, -1, 2, 3, 4]
+    seen = todo.digest(f)
+    assert todo.fill(f, {0: "一段落目。\r\n\r\n二段落目。", 2: "7.0 m | 片側\n歩道別", 4: "道路の\n設計"}, {1}, seen) == (3, 1)
+    text = f.read_text(encoding="utf-8")
+    assert text == ("# 第1章\n\n一段落目。\n\n二段落目。\n\n〔設計条件〕\n\n| 項目 | 値 | 根拠 |\n|---|---|---|\n"
+                    "| 幅員 | 7.0 m ／ 片側 歩道別 | [要確認：根拠] |\n\n本業務は道路の 設計である。\n")
+    with pytest.raises(todo.TodoError):          # 画面を開いたあとに書き換わっていれば書かない
+        todo.fill(f, {0: "x"}, set(), seen)
+    assert f.read_text(encoding="utf-8") == text and todo.fill(f, {0: " "}, set(), todo.digest(f)) == (0, 0)

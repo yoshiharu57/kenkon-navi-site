@@ -63,3 +63,22 @@ pre.code { font-family: "BIZ UDGothic", "MS Gothic", monospace; font-size: 14px;
 .summary .tag { margin-right: 4px; }
 details.na summary { font-weight: normal; color: #555; font-size: 0.9em; }
 button.small { padding: 2px 8px; font-size: 12px; }
+
+/* 画面ごとの見た目（CSP のため、テンプレートには <style>・style= を書かない） */
+.mdview table{border-collapse:collapse;margin:.5em 0 1em;font-size:.9em}
+.mdview th,.mdview td{border:1px solid #999;padding:.2em .5em;vertical-align:top}
+.mdview th{background:#eaf1f9}
+.mdview mark{background:#fde2e2}
+.mdview li.d1{margin-left:1.5em}.mdview li.d2{margin-left:3em}.mdview li.d3{margin-left:4.5em}
+.fill{display:grid;grid-template-columns:minmax(220px,280px) 1fr;gap:20px;align-items:start}
+.fill-docs ul{list-style:none;padding:0;margin:0}.fill-docs li{margin:0 0 10px;font-size:13px;overflow-wrap:anywhere}
+.fill-item{border-left:4px solid var(--line);padding:4px 0 4px 12px;margin:0 0 16px}
+.fill-item textarea{width:100%;box-sizing:border-box;margin:6px 0}
+.fill-item .check{font-size:12px}
+.fill-save{position:sticky;bottom:0;background:#fff;padding:10px 0;border-top:1px solid var(--line)}
+@media (max-width:760px){.fill{grid-template-columns:1fr}}
+.unhandled{background:#f2f2f2}
+.auto{width:auto}
+.row-form{display:flex;gap:16px;align-items:center;margin:8px 0 16px}
+.fill-q{margin:0}
+.fill-save{background:var(--bg,#f5f7fb)}

@@ -565,6 +565,52 @@ def edit_save(request: Request, folder: str, csrf: str = Form(""), path: str = F
     return _redirect(f"/p/{quote(folder)}/edit?path={quote(path)}", "保存しました")
 
 
+def _source_link(folder: str, p: Path, source: str) -> str:
+    """もとの記録を直す画面。業務台帳は台帳の画面、記録のファイルがあれば編集の画面。まだなければ業務の画面（作るボタン）。"""
+    m = re.search(r"((?:drafts|schedule|delivery|quantities)/[^\s（）、*]+\.(?:csv|yaml))", source)
+    if m and (p / m.group(1)).is_file():
+        return f"/p/{quote(folder)}/edit?path={quote(m.group(1))}"
+    return f"/p/{quote(folder)}/ledger" if "業務台帳" in source else f"/p/{quote(folder)}"
+
+
+@app.get("/p/{folder}/todo", response_class=HTMLResponse)
+def todo_page(request: Request, folder: str, doc: str = ""):
+    """下書きに残っている [要確認] を、下書きごとに並べてその場で書く画面。"""
+    p = _project(request, folder)
+    led = ledger.load(p)
+    files = todo.drafts(p)
+    items = {f.name: todo.collect(p, f, led) for f in files}
+    counts = [(f.name, sum(1 for i in items[f.name] if i.pos >= 0), sum(1 for i in items[f.name] if i.pos < 0)) for f in files]
+    if doc and doc not in items:
+        raise NotAllowed("下書きが見つかりません")
+    doc = doc or next((n for n, a, _ in counts if a), files[0].name if files else "")
+    here = items.get(doc, [])
+    rows = [{"i": i, "text": _link_reference_pages(str(escape(i.text)))} for i in here if i.pos >= 0]
+    made = [{"i": i, "url": _source_link(folder, p, i.source)} for i in here if i.pos < 0]
+    return templates.TemplateResponse(request, "todo.html", _ctx(
+        request, folder=folder, doc=doc, counts=counts, rows=rows, made=made, W=todo,
+        seen=todo.digest(p / "drafts" / doc) if doc else ""))
+
+
+@app.post("/p/{folder}/todo")
+def todo_save(request: Request, folder: str, csrf: str = Form(""), doc: str = Form(...), seen: str = Form(...),
+              n: list[int] = Form([]), v: list[str] = Form([]), drop: list[int] = Form([])):
+    _check_csrf(request, csrf)
+    p = _project(request, folder)
+    target = next((f for f in todo.drafts(p) if f.name == doc), None)
+    if target is None or len(n) != len(v):
+        raise NotAllowed("下書きが見つかりません")
+    back = f"/p/{quote(folder)}/todo?doc={quote(doc)}"
+    try:
+        wrote, gone = todo.fill(target, dict(zip(n, v)), set(drop), seen)
+    except todo.TodoError as e:
+        return _redirect(back, str(e), "err")
+    if not wrote and not gone:
+        return _redirect(back, "書いた欄がありません", "err")
+    store.audit(_user(request), "[要確認] の記入", folder, f"drafts/{doc}: 書いた {wrote}件、消した {gone}件", _ip(request))
+    return _redirect(back, f"{doc} に {wrote}件を書き" + (f"、{gone}件を消し" if gone else "") + "ました")
+
+
 @app.post("/p/{folder}/newfile")
 def new_file(request: Request, folder: str, csrf: str = Form(""), area: str = Form(...), name: str = Form(...)):
     _check_csrf(request, csrf)
