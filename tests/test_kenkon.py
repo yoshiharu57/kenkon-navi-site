@@ -5264,3 +5264,17 @@ def test_reference_person_like_words(tmp_path):
     got = references.person_like(d, existing=["高橋 試一"], allowed=["高橋"])
     assert [(g["word"], g["count"]) for g in got] == [("佐藤 試郎", 2)] and got[0]["context"].startswith("報告書.pdf p.1：")
     assert references.person_like(d, existing=[], allowed=["佐藤試郎"])[0]["word"] == "高橋 試一"   # 姓だけが写してよい言葉でも氏名は出す
+
+
+def test_references_notes_person_like(tmp_path, monkeypatch):
+    """読み込みのとき、氏名らしい言葉の候補が残っている参考報告書を知らせる。"""
+    from kenkon import pdftext, references
+    d = references.ensure_root(tmp_path) / "設計" / "架空設計_サンプル1"
+    d.mkdir()
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    text = "===== 報告書.pdf p.1 =====\n第１章 業務概要\n地図 佐藤 試郎 宅\n===== 報告書.pdf p.2 =====\n第２章 設計\n本文\n"
+    monkeypatch.setattr(pdftext, "extract", lambda path: (text, []))
+    res = references.prepare(tmp_path)
+    assert any("氏名らしい言葉" in n and "設計/架空設計_サンプル1（1件）" in n for n in res.notes)
+    references.add_allowed(tmp_path, ["佐藤 試郎"])
+    assert not any("氏名らしい言葉" in n for n in references.prepare(tmp_path).notes)

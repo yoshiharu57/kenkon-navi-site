@@ -709,6 +709,12 @@ def prepare(projects: str | Path, force: bool = False) -> Result:
         ref.words = read_words(words_path)
         (d / INDEX_NAME).write_text(_index(ref), encoding="utf-8")
         res.refs.append(ref)
+    allowed = allowed_words(projects)
+    people = [(x, len(person_like(x.path, x.words, allowed))) for x in res.refs if (x.path / WORDS_NAME).exists()]
+    people = [f"{x.kind}/{x.name}（{n}件）" for x, n in people if n]
+    if people:
+        res.notes.append("氏名らしい言葉（本文の「姓 名」の形）で、写さない言葉にも写してよい言葉にもないものがある参考報告書：" + "、".join(people)
+                         + "（画面の「写さない言葉を見直す」の「氏名らしい言葉（候補）」で、住民・関係者の氏名は写さない言葉に、社内の人の氏名は写してよい言葉に足す）")
     todo = [f"{x.kind}/{x.name}" + ("（見直した後に言葉が変わった）" if review_status(x.path)["changed"] else "")
             for x in res.refs if (x.path / WORDS_NAME).exists() and not review_status(x.path)["reviewed"]]
     if todo:
