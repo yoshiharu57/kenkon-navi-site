@@ -29,7 +29,7 @@ from fastapi.templating import Jinja2Templates
 
 from .. import __version__, outline, tables, todo, agenda, articles, kinds, deliverables, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
-from . import bridgeedit, scheduleedit, store, tableedit
+from . import bridgeedit, quantityedit, scheduleedit, store, tableedit
 
 HERE = Path(__file__).resolve().parent
 COOKIE = "kenkon_session"
@@ -404,6 +404,7 @@ def project_page(request: Request, folder: str):
         record_tables=[t for t in tableedit.TABLES.values() if led.data.get("業務区分") in t.kinds],
         bridges=[(f.relative_to(p).as_posix(), bridge._bridge_name_of(f) or f.name) for f in bridge.data_files(p)]
         if led.data.get("業務区分") == "橋梁点検" else [],
+        quantity_files=[f.name for f in sorted((p / "quantities").glob("*.yaml"))] if led.data.get("業務区分") == "設計" else [],
         progress=progress.steps(p, led), deadlines=progress.deadlines(p, led), history=store.read_audit(30, folder),
         refs=_ranking(p)))
 
@@ -681,6 +682,59 @@ def bridge_save(request: Request, folder: str, csrf: str = Form(""), path: str =
     return _redirect(back, msg, level)
 
 
+def _quantity_file(p: Path, path: str) -> tuple[Path, str]:
+    target = _editable(p, path)
+    if target.parent != (p / "quantities").resolve() or target.suffix.lower() != ".yaml" or not target.is_file():
+        raise NotAllowed("数量計算データ（quantities/ の .yaml）ではありません")
+    return target, target.relative_to(p.resolve()).as_posix()
+
+
+def _quantity_view(request: Request, folder: str, p: Path, target: Path, rel: str, got: dict, seen: str, error: str = ""):
+    return templates.TemplateResponse(request, "quantity.html", _ctx(
+        request, folder=folder, path=rel, v=got["fields"], sheets=got["sheets"], count=got["count"], seen=seen, error=error, Q=quantityedit,
+        default_round=quantity.DEFAULT_ROUND, default_row_round=quantity.DEFAULT_ROW_ROUND,
+        parts=quantityedit.parts(), results=quantityedit.results(target), blank=quantity.is_blank(target),
+        others=[f.relative_to(p).as_posix() for f in sorted((p / "quantities").glob("*.yaml"))]))
+
+
+@app.get("/p/{folder}/quantity", response_class=HTMLResponse)
+def quantity_page(request: Request, folder: str, path: str):
+    """数量計算データを画面で書く。計算は保存のときにプログラムが行う。"""
+    p = _project(request, folder)
+    target, rel = _quantity_file(p, path)
+    try:
+        now = quantityedit.read(target)
+    except bridgeedit.NeedText as e:
+        return _redirect(f"/p/{quote(folder)}/edit?path={quote(rel)}", str(e), "err")
+    return _quantity_view(request, folder, p, target, rel, now, tableedit.digest(target))
+
+
+@app.post("/p/{folder}/quantity")
+def quantity_save(request: Request, folder: str, csrf: str = Form(""), path: str = Form(...), seen: str = Form(""), data: str = Form(""),
+                  then: str = Form("")):
+    _check_csrf(request, csrf)
+    p = _project(request, folder)
+    target, rel = _quantity_file(p, path)
+    back = f"/p/{quote(folder)}/quantity?path={quote(rel)}"
+    if tableedit.digest(target) != seen:      # 種別の数が変わると書いた欄と合わないので、先に確かめる
+        return _redirect(back, "この数量計算データは、画面を開いたあとに書き換えられています（保存していません）。いまの内容を出したので、書き直してください", "err")
+    try:
+        got = quantityedit.clean(json.loads(data), quantityedit.read(target))
+    except ValueError:
+        return _redirect(back, "画面の内容を受け取れませんでした（保存していません）。開き直してください", "err")
+    try:
+        items = quantityedit.save(target, got, seen)
+    except quantity.QuantityError as e:       # 書いた内容を消さずに、直すところを知らせる
+        return _quantity_view(request, folder, p, target, rel, got, seen, str(e))
+    store.audit(_user(request), "編集", folder, rel, _ip(request))
+    msg, level = f"保存して計算しました（種別 {len(items)}件）", "ok"
+    if then == "run":
+        made = _run(p, "quantity", "", "", False)
+        store.audit(_user(request), "実行:quantity", folder, made[:300], _ip(request))
+        msg += "。" + made
+    return _redirect(back, msg, level)
+
+
 def _schedule_view(request: Request, folder: str, p: Path, data: dict, seen: str, error: str = ""):
     led = ledger.load(p)
     return templates.TemplateResponse(request, "schedule.html", _ctx(
@@ -792,7 +846,7 @@ def new_file(request: Request, folder: str, csrf: str = Form(""), area: str = Fo
     template = {"quantities": "quantity_sample.yaml", "forms": "form_sample.yaml"}.get(area)
     target.write_text((project.TEMPLATE_DIR / template).read_text(encoding="utf-8") if template else "", encoding="utf-8")
     store.audit(_user(request), "新規作成", folder, f"{area}/{name}", _ip(request))
-    return _redirect(f"/p/{quote(folder)}/edit?path={quote(area + '/' + name)}")
+    return _redirect(f"/p/{quote(folder)}/{'quantity' if area == 'quantities' and name.lower().endswith('.yaml') else 'edit'}?path={quote(area + '/' + name)}")
 
 
 # ---- 業務台帳 ----

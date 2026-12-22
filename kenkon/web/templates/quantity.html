@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}数量計算 {{ path }} - 建コンナビ{% endblock %}
+{% macro text(key, label, hint='') %}<label>{{ label }}<input type="text" data-key="{{ key }}" value="{{ v[key] }}"{% if hint %} placeholder="{{ hint }}"{% endif %}></label>{% endmacro %}
+{% macro sheet(id, cols, rows) %}<div data-sheet="{{ id }}"><div class="sheet"><table class="list small"><thead><tr>{% for c in cols %}<th>{{ c }}</th>{% endfor %}<th></th></tr></thead><tbody>{% for r in rows + [none] %}<tr>{% for c in cols %}{% set x = r[loop.index0] if r else '' %}<td>{% if c in ('部品', '控除') %}<input type="text" value="{{ x }}" aria-label="{{ c }}" list="{{ 'd-part' if c == '部品' else 'd-minus' }}">{% else %}<textarea rows="1" aria-label="{{ c }}">{{ x }}</textarea>{% endif %}</td>{% endfor %}<td><button type="button" class="link danger" data-row-delete>消す</button></td></tr>{% endfor %}</tbody></table></div><p><button type="button" class="link" data-row-add>＋ 行を足す</button></p></div>{% endmacro %}
+{% block body %}
+<p><a href="/p/{{ folder | urlencode }}">← 業務に戻る</a>　<a href="/p/{{ folder | urlencode }}/edit?path={{ path | urlencode }}">文字のまま編集</a>　<a href="/parts" target="_blank">部品の一覧</a></p>
+<h1>数量計算（{{ path }}）</h1>
+{% if others | length > 1 %}<p class="record-links">ほかのファイル： {% for o in others %}{% if o != path %}<a href="?path={{ o | urlencode }}">{{ o }}</a> {% endif %}{% endfor %}</p>{% endif %}
+{% if error %}<p class="msg err" role="alert">{{ error }}</p>{% endif %}
+<p class="note">式と値を書くと、保存のときにプログラムが計算する。値は「A1=12.5、A2=14.3、L=20」のように書く。式には + - * / ** ( ) と min・max・abs・sqrt が使える（× ÷ ^ と全角も可）。式の代わりに部品を選ぶこともできる。寸法・丸めの桁は技術者が図面と要領で確かめる。</p>
+{% if results and not blank %}<h2>計算の結果（保存してある内容）</h2>
+<table class="list small"><thead><tr><th>工種</th><th>種別</th><th>規格</th><th>数量</th><th>単位</th><th>計算（明細値は丸めた値）</th></tr></thead><tbody>
+{% for r in results %}<tr><td>{{ r.item.category }}</td><td>{{ r.item.kind }}</td><td>{{ r.item.spec }}</td><td class="num"><strong>{{ r.total }}</strong></td><td>{{ r.item.unit }}</td><td><details><summary>{{ r.rows | length }}行</summary><table class="list small">{% for x in r.rows %}<tr>{% for c in x %}<td{% if loop.index == 4 %} class="num"{% endif %}>{{ c }}</td>{% endfor %}</tr>{% endfor %}</table></details></td></tr>{% endfor %}</tbody></table>{% endif %}
+{% if blank %}<p class="msg warn">記入例のままです。寸法と根拠の図面番号を書くまで、数量計算書・数量集計表には入りません。</p>{% endif %}
+<datalist id="d-part">{% for x in parts %}<option value="{{ x.name }}">{{ x.expr }}（{{ x['values'].items() | map('join', '：') | join('、') }}）</option>{% endfor %}</datalist>
+<datalist id="d-minus"><option value="控除"></option></datalist>
+<form method="post" action="/p/{{ folder | urlencode }}/quantity" data-unsaved data-table-form>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="path" value="{{ path }}"><input type="hidden" name="seen" value="{{ seen }}"><input type="hidden" name="data" value="">
+  <div class="fields">{{ text('表題', '表題') }}{{ text('区間', '区間（このファイル全体。不要なら空欄）', '例：第1工区') }}</div>
+  {% for n in range(count + 1) %}{% set k = n ~ '/' %}{% set new = n == count %}
+  <details class="part"{% if not new or v[k ~ '種別'] or v[k ~ '工種'] or sheets['計算:' ~ n] %} open{% endif %}><summary>{% if new %}＋ 種別を足す（保存すると、次の欄が出る）{% else %}{{ n + 1 }}. {{ v[k ~ '工種'] }}／{{ v[k ~ '種別'] }} {{ v[k ~ '規格'] }}{% endif %}</summary>
+    <div class="fields">{{ text(k ~ '工種', '工種', '例：土工') }}{{ text(k ~ '種別', '種別', '例：掘削') }}{{ text(k ~ '規格', '規格', '例：土砂') }}{{ text(k ~ '単位', '単位', '例：m3') }}{{ text(k ~ '根拠', '根拠（図面番号・図面名）', '例：図面No.12 横断図') }}{{ text(k ~ '区間', '区間（この種別だけ違うとき）') }}{{ text(k ~ '丸め', '数量の小数の桁', '書かなければ ' ~ default_round) }}{{ text(k ~ '明細丸め', '明細の小数の桁', '書かなければ ' ~ default_row_round) }}{{ text(k ~ '共通値', '共通値（どの行でも使う値）', '例：t=0.30') }}</div>
+    <p><strong>計算</strong></p>{{ sheet('計算:' ~ n, Q.CALC, sheets['計算:' ~ n]) }}
+    <details{% if sheets['断面:' ~ n] %} open{% endif %}><summary>断面表（測点ごとの断面積から、平均断面法で区間ごとに計算する）</summary><div class="fields">{{ text(k ~ '断面積列', '断面積の名前', '例：掘削') }}</div>{{ sheet('断面:' ~ n, Q.SECTION, sheets['断面:' ~ n]) }}</details>
+    {% if new %}<input type="hidden" data-key="{{ k }}消す" value="">{% else %}<p><label>この種別 <select class="auto" data-key="{{ k }}消す"><option value="">残す</option><option value="消す"{% if v[k ~ '消す'] %} selected{% endif %}>保存するときに消す</option></select></label></p>{% endif %}
+  </details>{% endfor %}
+  <p class="fill-save"><button name="then" value="">保存して計算する</button> <button name="then" value="run">保存して数量計算書・数量集計表（Excel）を作る</button></p>
+</form>
+<noscript><p class="msg warn">この画面は JavaScript が要ります。「文字のまま編集」を使ってください。</p></noscript>
+{% endblock %}

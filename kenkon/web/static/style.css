@@ -104,3 +104,4 @@ button.small { padding: 2px 8px; font-size: 12px; }
 details.part{border:1px solid var(--line);border-radius:8px;padding:8px 14px;margin:0 0 12px;background:#fff}
 details.part>summary{font-weight:bold;cursor:pointer}
 .check-row{display:flex;gap:8px;align-items:center}
+td.num{text-align:right;white-space:nowrap}

@@ -1020,3 +1020,67 @@ def test_bridge_edit_page(web):
     assert "画面の表にない項目" in taro.get(url, params={"path": path}).text              # 黙って落とさない
     for ng in ("bridge/橋梁一覧.csv", "ledger.json", "bridge/ない.yaml", "../x.yaml"):
         assert taro.get(url, params={"path": ng}).status_code == 403
+
+
+def test_quantity_edit_page(web):
+    """数量計算データを画面で書く。計算はプログラム。変えない行は値も計算結果も同じ。計算できない内容は保存しない。"""
+    import json
+    import shutil
+    from decimal import Decimal
+    from pathlib import Path
+    from kenkon import quantity
+    from kenkon.web import quantityedit as qe, tableedit
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-011", "name": "町道数量線設計", "kind": "設計"})
+    folder = "R8-011_町道数量線設計"
+    p = store.projects_dir() / folder
+    url = f"/p/{folder}/quantity"
+    page = taro.get(url, params={"path": "quantities/sample.yaml"}).text
+    assert "記入例のままです" in page and "quantities/sample.yaml" in page and "sample.yaml</a>" in taro.get(f"/p/{folder}").text
+    src = Path(__file__).parent.parent / "samples" / "design" / "quantities"
+    for s in src.glob("*.yaml"):                      # 開いてそのまま保存しても、計算の結果は同じ
+        shutil.copy(s, p / "quantities" / s.name)
+    show = lambda f: [(i.category, i.kind, i.spec, i.unit, i.basis, i.section, i.total, [(r.name, r.expr, r.value, r.note) for r in i.rows])  # noqa: E731
+                      for i in quantity.load(f)[1]]
+    f = next(x for x in sorted((p / "quantities").glob("*.yaml")) if "擁壁工" in x.read_text(encoding="utf-8"))
+    path = f"quantities/{f.name}"
+
+    def post(change=None, rows=None, seen=None, then="", at=None):
+        at = at or f
+        now = qe.read(at)
+        data = {"@": {**now["fields"], **(change or {})}, **now["sheets"], **(rows or {})}
+        return taro.post(url, data={"csrf": csrf, "path": f"quantities/{at.name}", "seen": seen or tableedit.digest(at), "then": then,
+                                    "data": json.dumps(data, ensure_ascii=False)}, follow_redirects=True)
+
+    for s in src.glob("*.yaml"):
+        g = p / "quantities" / s.name
+        before = show(g)
+        assert "保存して計算しました" in post(at=g).text and show(g) == before
+    seen, n = tableedit.digest(f), qe.read(f)["count"]
+    calc = qe.read(f)["sheets"]["計算:0"]
+    for change, rows, why in (({"0/根拠": ""}, None, "根拠"), (None, {"計算:0": calc + [["x", "B * H", "", "B=1", "", ""]]}, "「H」の値がありません"),
+                              (None, {"計算:0": calc + [["x", "B * 2", "", "B は 1", "", ""]]}, "「A1=12.5」のように"),
+                              (None, {"計算:0": calc + [["x", "", "ない部品", "", "", ""]]}, "ありません"),
+                              (None, {"計算:0": calc + [["x", "1/0", "", "", "", ""]]}, "0で割って"), ({"0/丸め": "二桁"}, None, "計算できない"),
+                              (None, {"断面:0": [["No.0", "0", "1"], ["No.1", "20", "2"]]}, "断面積の名前")):
+        r = post({**(change or {}), "0/規格": "書きかけの規格"}, rows)
+        assert why in r.text and "保存していません" in r.text and "書きかけの規格" in r.text and tableedit.digest(f) == seen, why
+    # 行を足す（全角・×・^ も可）、控除、種別を足す（断面表）、種別を消す
+    r = post({f"{n}/工種": "土工", f"{n}/種別": "床掘り", f"{n}/単位": "m3", f"{n}/根拠": "図面No.30", f"{n}/断面積列": "床掘り", f"{n - 1}/消す": "消す"},
+             {"計算:0": calc + [["足した行", "Ｂ × Ｈ^2", "", "Ｂ＝１０，Ｈ＝2.5", "", "確認"], ["引く行", "", "長方形面積", "B=2 L=0.1", "控除", ""]],
+              f"断面:{n}": [["No.0", "0", "1.25"], ["No.1", "20", "3.75"]]}, then="run")
+    assert "数量計算書を" in r.text and "床掘り" in r.text
+    items = quantity.load(f)[1]
+    assert items[0].subtotal == quantity.load(src / f.name)[1][0].subtotal + Decimal("62.3")       # 10×2.5^2 − 2×0.1
+    assert len(items) == n and (items[-1].kind, items[-1].total) == ("床掘り", quantity.round_half_up(Decimal("50"), items[-1].digits))
+    assert "書き換えられています" in taro.post(url, data={"csrf": csrf, "path": path, "seen": seen, "data": "{}"}, follow_redirects=True).text
+    assert "受け取れませんでした" in taro.post(url, data={"csrf": csrf, "path": path, "seen": tableedit.digest(f), "data": "{}"}, follow_redirects=True).text
+    assert qe._num("0.10") == 0.1 and qe._num("12345678901234567890.5") == "12345678901234567890.5" and qe.parse_values("t:0.30", "") == {"t": 0.3}
+    f.write_text("工種一覧:\n  - {工種: 土工, 種別: 掘削, 断面積列: 掘削, 断面表: [{測点: No.0, 追加距離: 0, 掘削: 1, 盛土: 2}]}\n", encoding="utf-8")
+    assert "画面の表にない項目" in taro.get(url, params={"path": path}).text
+    r = taro.post(f"/p/{folder}/newfile", data={"csrf": csrf, "area": "quantities", "name": "舗装"}, follow_redirects=True)
+    assert "数量計算（quantities/舗装.yaml）" in r.text
+    for ng in ("quantities/ない.yaml", "ledger.json", "schedule/工程表.yaml"):
+        assert taro.get(url, params={"path": ng}).status_code == 403
