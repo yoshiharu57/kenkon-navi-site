@@ -21,8 +21,9 @@
   {% for s in na %}<tr><td class="nowrap"><span class="tag na">対象外</span></td><td class="nowrap">{{ s.label }}</td><td>{{ s.detail }}{% if s.button %}<br><span class="next">→ <a href="#act-{{ s.action }}">「{{ s.button }}」</a></span>{% endif %}</td></tr>
   {% endfor %}</table></details>{% endif %}
   <p><a class="button" href="/p/{{ folder | urlencode }}/todo">下書きの [要確認] を1件ずつ埋める</a></p>
-  <details class="na"><summary>記録の表に書く（{{ record_tables | length + record_forms | length + 3 }}種類。画面の表でそのまま書ける）</summary>
-  <p class="record-links"><a href="/p/{{ folder | urlencode }}/schedule">業務工程（作業・打合せ・照査の日）</a> <a href="/p/{{ folder | urlencode }}/delivery">成果品の構成（名称・部数・ファイル）</a> <a href="/p/{{ folder | urlencode }}/photos">写真の説明（写真を見ながら書く）</a> {% for f in record_forms %}<a href="/p/{{ folder | urlencode }}/form/{{ f.name }}">{{ f.title }}</a> {% endfor %}{% for t in record_tables %}<a href="/p/{{ folder | urlencode }}/table?path={{ t.path | urlencode }}">{{ t.label }}</a> {% endfor %}</p>
+  {% if locmap_missing %}<p class="msg warn">位置図がまだ入っていない下書きがあります：{{ locmap_missing | join('、') }}。<a href="/p/{{ folder | urlencode }}/locmap">位置図を入れる</a></p>{% endif %}
+  <details class="na"><summary>記録の表に書く（{{ record_tables | length + record_forms | length + 4 }}種類。画面の表でそのまま書ける）</summary>
+  <p class="record-links"><a href="/p/{{ folder | urlencode }}/schedule">業務工程（作業・打合せ・照査の日）</a> <a href="/p/{{ folder | urlencode }}/delivery">成果品の構成（名称・部数・ファイル）</a> <a href="/p/{{ folder | urlencode }}/locmap">位置図（設計書の PDF から業務計画書・報告書へ）</a> <a href="/p/{{ folder | urlencode }}/photos">写真の説明（写真を見ながら書く）</a> {% for f in record_forms %}<a href="/p/{{ folder | urlencode }}/form/{{ f.name }}">{{ f.title }}</a> {% endfor %}{% for t in record_tables %}<a href="/p/{{ folder | urlencode }}/table?path={{ t.path | urlencode }}">{{ t.label }}</a> {% endfor %}</p>
   {% if quantity_files %}<p class="record-links"><strong>数量計算データ：</strong> {% for n in quantity_files %}<a href="/p/{{ folder | urlencode }}/quantity?path={{ ('quantities/' ~ n) | urlencode }}">{{ n }}</a> {% endfor %}</p>{% endif %}
   {% if bridges %}<p class="record-links"><strong>橋梁点検の点検データ：</strong> {% for rel, name in bridges %}<a href="/p/{{ folder | urlencode }}/bridge?path={{ rel | urlencode }}">{{ name }}</a> {% endfor %}</p>{% endif %}</details>
   <p class="note">ファイルの有無と更新日時から機械的に調べた目安である。内容の良し悪しは判断しない（照査は照査技術者が行う）。「要確認」は、元のデータが成果より新しい・照査技術者の記入待ち・提出前の指摘が残っている、などの状態。</p>
@@ -177,7 +178,7 @@
   {% for a in areas %}
   <details {% if a.files %}open{% endif %}>
     <summary>{{ a.label }}（{{ a.key }}/）{{ a.files | length }}件</summary>
-    {% if a.key == 'figures' %}<p class="note">報告書の下書きに 〔図：ファイル名｜題〕 と1行で書くと、Word に図と「図1　題」が入る。文の中の 〔図番号：ファイル名〕 は「図1」になる（番号は出てくる順にふる）。PDF・CAD の図は画像に書き出してから置く。</p>{% endif %}
+    {% if a.key == 'figures' %}<p><a href="/p/{{ folder | urlencode }}/locmap">位置図を入れる（設計書の PDF から切り出して、業務計画書・報告書に反映する）</a></p><p class="note">報告書の下書きに 〔図：ファイル名｜題〕 と1行で書くと、Word に図と「図1　題」が入る。文の中の 〔図番号：ファイル名〕 は「図1」になる（番号は出てくる順にふる）。PDF・CAD の図は画像に書き出してから置く。</p>{% endif %}
     <table class="list small">
     {% for f in a.files %}
     <tr>

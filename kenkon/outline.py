@@ -635,6 +635,9 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
                 "[要確認：表のほかに書くこと（緊急的な対策が必要と判断した損傷とその報告など）があれば書き、なければこの行を消す]", ""]
     if any(w in t for w in ("点検調書", "点検調査資料", "点検記録様式")):
         return [x.replace("この章は", "この節は") for x in binder(title)]
+    from .locmap import TITLES, TOKEN
+    if t in TITLES:
+        return [TOKEN, "", "（Word にするとき、画面の「位置図」で入れた業務の位置図に置き換わる）", ""]
     if t in ("業務場所", "作業場所"):
         from .docx_writer import company_info
         info = company_info()
@@ -1121,6 +1124,16 @@ def sibling(project: Path, kind: str, used: str, heads: list[Heading]) -> tuple[
 
 
 def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = False, doc_kind: str = "報告書") -> Result:
+    from . import locmap
+    res = _build(project_dir, ref, file, force, doc_kind)
+    if locmap.current(Path(project_dir)):       # もう位置図があれば、いま作ったひな形にも入れる
+        done, _ = locmap.place(Path(project_dir), only=res.written)
+        if done:
+            res.notes.append(f"位置図を入れました：{'、'.join(done)}")
+    return res
+
+
+def _build(project_dir: str | Path, ref: str = "", file: str = "", force: bool = False, doc_kind: str = "報告書") -> Result:
     from . import ledger
     project = Path(project_dir)
     led = ledger.load(project)

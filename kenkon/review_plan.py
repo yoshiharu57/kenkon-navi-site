@@ -164,6 +164,7 @@ TABLE_SOURCES = {
     "〔現地作業〕": ("drafts/現地作業.csv",),
     "〔写真": ("photos/写真台帳.csv",),
     "〔図": ("figures/**/*",),
+    "〔位置図〕": ("figures/位置図.*",),
 }
 
 

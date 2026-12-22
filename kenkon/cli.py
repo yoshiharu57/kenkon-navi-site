@@ -602,6 +602,39 @@ def cmd_meetings(a):
         print(f"  確認: {w}")
 
 
+def cmd_locmap(a):
+    from . import locmap
+    p = _project(a.project)
+    try:
+        if a.source:
+            src = Path(a.source) if Path(a.source).is_file() else p / a.source
+            if not src.is_file():
+                sys.exit(f"エラー: ファイルがありません: {a.source}")
+            if src.suffix.lower() == ".pdf" and not a.page:
+                for pg in locmap.pages(src)[:20]:
+                    print(f"  p.{pg.no}  {pg.word or ('文字なし' if not pg.chars else '')}")
+                print("--page でページを選んでください（「位置図」などの言葉があるページが先）")
+                return
+            if src.suffix.lower() == ".pdf":
+                box = [float(v) for v in a.area.split(",")] if a.area else [0, 0, 100, 100]
+                if len(box) != 4:
+                    raise ValueError("--area は 左,上,右,下（％）で書いてください")
+                name = locmap.store(p, locmap.NAME, locmap.cut(src, a.page, box, a.rotate), ".png", f"{src.name} p.{a.page}")
+            else:
+                name = locmap.store(p, locmap.NAME, src.read_bytes(), src.suffix.lower(), src.name)
+            print(f"位置図を入れました: figures/{name}")
+        if not locmap.current(p):
+            sys.exit("エラー: 位置図がありません（設計書の PDF か画像を指定してください）")
+        done, notes = locmap.place(p)
+    except ValueError as e:
+        sys.exit(f"エラー: {e}")
+    for x in done:
+        print(f"  下書きに入れました: {x}")
+    for x in notes:
+        print(f"  確認: {x}")
+    print("Word は「docx」「report」で作り直すと変わります")
+
+
 def cmd_photos(a):
     res = photobook.run(_project(a.project), draft=not a.final)
     print(f"写真台帳を出力しました: {res.path}（{res.photos}枚）" + ("" if a.final else "（下書き表示つき）"))
@@ -779,6 +812,14 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_schedule)
+
+    s = sub.add_parser("locmap", help="設計書の PDF のページ（または画像）から業務の位置図を作り、業務計画書・報告書などの下書きに入れる")
+    s.add_argument("project")
+    s.add_argument("source", nargs="?", help="input/設計書.pdf など（省略時は、いまの位置図を下書きに入れるだけ）")
+    s.add_argument("--page", type=int, default=0, help="PDF のページ（省略時はページの候補を出す）")
+    s.add_argument("--area", help="切り出す範囲（左,上,右,下。％。例：5,10,95,80）")
+    s.add_argument("--rotate", type=int, default=0, choices=(0, 90, 180, 270))
+    s.set_defaults(func=cmd_locmap)
 
     s = sub.add_parser("photos", help="photos/ の写真と写真一覧から写真台帳（Excel、A4に3枚）を作る")
     s.add_argument("project")

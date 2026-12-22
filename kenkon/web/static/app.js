@@ -100,3 +100,29 @@ document.querySelectorAll("form[data-table-form]").forEach(function (form) {
     });
   });
 });
+// 位置図の切り出し：図の上をドラッグした範囲を、左・上・右・下（％）の欄に入れる（欄に数字を書いてもよい）
+document.querySelectorAll("form[data-crop]").forEach(function (form) {
+  var area = form.querySelector(".crop"), box = form.querySelector(".crop-box"), from = null;
+  function get(n) { return Number(form.elements[n].value) || 0; }
+  function draw() {
+    box.hidden = !(get("x2") > get("x1") && get("y2") > get("y1")) || (get("x1") <= 0 && get("y1") <= 0 && get("x2") >= 100 && get("y2") >= 100);
+    box.style.left = get("x1") + "%"; box.style.top = get("y1") + "%";
+    box.style.width = get("x2") - get("x1") + "%"; box.style.height = get("y2") - get("y1") + "%";
+  }
+  function at(e) {
+    var r = area.getBoundingClientRect();
+    return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height].map(function (v) { return Math.round(Math.min(1, Math.max(0, v)) * 1000) / 10; });
+  }
+  area.addEventListener("pointerdown", function (e) { if (e.button) { return; } from = at(e); area.setPointerCapture(e.pointerId); e.preventDefault(); });
+  area.addEventListener("pointermove", function (e) {
+    if (!from) { return; }
+    var to = at(e);
+    if (Math.abs(to[0] - from[0]) < 1 || Math.abs(to[1] - from[1]) < 1) { return; }      // 押しただけのときは変えない
+    form.elements.x1.value = Math.min(from[0], to[0]); form.elements.x2.value = Math.max(from[0], to[0]);
+    form.elements.y1.value = Math.min(from[1], to[1]); form.elements.y2.value = Math.max(from[1], to[1]);
+    draw();
+  });
+  ["pointerup", "pointercancel"].forEach(function (n) { area.addEventListener(n, function () { from = null; }); });
+  form.addEventListener("input", draw);
+  draw();
+});

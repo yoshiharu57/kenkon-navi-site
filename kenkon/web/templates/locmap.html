@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}位置図 - 建コンナビ{% endblock %}
+{% block body %}
+<p><a href="/p/{{ folder | urlencode }}">← 業務に戻る</a></p>
+<h1>位置図（業務計画書・報告書に反映する）</h1>
+<h2>① 位置図を入れる</h2>
+<form method="post" action="/p/{{ folder | urlencode }}/locmap" enctype="multipart/form-data" class="grid">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>設計書などの PDF、または位置図の画像（PNG・JPEG）<input type="file" name="file" accept=".pdf,.png,.jpg,.jpeg" required></label>
+  <label class="check span"><input type="checkbox" name="place" value="1" checked> 業務計画書・報告書などの下書きにも入れる</label>
+  <button class="span">アップロードする</button>
+</form>
+<p class="note">PDF なら、次の画面でページと範囲を選ぶ。PDF は発注者資料（input/）に入る。Excel・Word の設計書は「PDF として保存」してから入れる。</p>
+{% if pdfs %}<p>アップロードしてある PDF から選ぶ：</p><ul class="files">{% for f in pdfs %}<li><a href="/p/{{ folder | urlencode }}/locmap/pdf?file={{ f | urlencode }}">{{ f }}</a></li>{% endfor %}</ul>{% endif %}
+{% if now %}<h2>いまの位置図</h2><figure><a href="/p/{{ folder | urlencode }}/photo?area=figures&amp;size=1600&amp;file={{ now | urlencode }}" target="_blank"><img src="/p/{{ folder | urlencode }}/photo?area=figures&amp;file={{ now | urlencode }}&amp;t={{ stamp }}" alt="いまの位置図"></a><figcaption>figures/{{ now }}</figcaption></figure>
+<p class="note">入れ直すと、前の図は「位置図_前」として残る。地図をもとにした図は、地図の出典・使用の条件を技術者が確かめる。</p>
+<h2>② 下書きに入れる</h2>
+{% if targets %}<form method="post" action="/p/{{ folder | urlencode }}/locmap/place">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <table class="list small"><thead><tr><th>書類</th><th>入れる節（節の最後に入る）</th></tr></thead><tbody>{% for t in targets %}<tr><td>{{ t.name }}</td><td>{% if t.has %}入っている（図を入れ直しても、下書きはそのままでよい）{% else %}<select name="t:{{ t.name }}" aria-label="{{ t.name }}の入れる節"><option value="">（入れない）</option>{% for h in t.heads %}<option value="{{ h.key }}"{% if h.key == t.best %} selected{% endif %}>{{ h.title }}{% if t.files | length > 1 %}（{{ h.file }}）{% endif %}</option>{% endfor %}</select>{% endif %}</td></tr>{% endfor %}</tbody></table>
+  {% if targets | rejectattr('has') | list %}<p><button>選んだ節に位置図を入れる</button></p>{% endif %}
+</form>{% else %}<p class="note">業務計画書・報告書の下書きがまだない。これから参考報告書のひな形を作れば、位置図も入る。ほかの方法で作るときは、下書きに {{ token }} と1行で書く。</p>{% endif %}
+<p class="note">③ 業務の画面で Word を作り直すと、図と「図1　業務位置図」の題が入る。</p>{% endif %}
+{% endblock %}

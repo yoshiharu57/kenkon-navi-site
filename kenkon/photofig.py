@@ -74,15 +74,27 @@ def figures(project: Path) -> list[str]:
 
 
 def _expand_figures(text: str, project: Path) -> str:
-    from . import photobook
+    from . import locmap, photobook
     root = Path(project) / FIG_DIR
+    if locmap.TOKEN in text:      # 位置図（1つの図をどの書類にも入れる）
+        now = locmap.current(project)
+        text = re.sub(rf"[ \t　]*{locmap.TOKEN}[ \t　]*", f"\n\n〔図：{now}｜{locmap.TITLE}〕\n\n" if now else
+                      "\n\n[要確認：位置図（画面の「位置図」で、設計書の PDF から切り出すか画像を入れる）]\n\n", text)
+    have = [n for n in figures(project) if "/" not in n]
+
+    def full(name: str) -> str:       # 拡張子を省いた名前（〔図番号：位置図〕）
+        if "/" not in name and Path(name).stem == locmap.NAME:       # 位置図は、差し替えて形式（.png・.jpg）が変わっても同じ図
+            return locmap.current(project) or name
+        hit = [n for n in have if Path(n).stem == name]
+        return hit[0] if len(hit) == 1 else name
+
     order: dict[str, int] = {}
     for m in _DRAW.finditer(text):       # 番号は出てくる順。同じ図を2回入れたら同じ番号
         for name, _ in _names(m.group(1)):
-            order.setdefault(name, len(order) + 1)
+            order.setdefault(full(name), len(order) + 1)
 
     def number(m: re.Match) -> str:
-        name = _name(m.group(1) or "")[0]
+        name = full(_name(m.group(1) or "")[0])
         if not name:
             return f"[要確認：{FIG_HOW}]"
         if name in order:
@@ -92,6 +104,7 @@ def _expand_figures(text: str, project: Path) -> str:
     def figure(m: re.Match) -> str:
         out = []
         for name, title in _names(m.group(1)):
+            name = full(name)
             head = f"図{order[name]}　{title or Path(name).stem}"
             src = photobook._resolve(root, name)
             if src is None or src.suffix.lower() not in photobook.IMAGE_SUFFIX or not src.is_file() or not _readable(src):
@@ -111,12 +124,15 @@ def _placed(project: Path) -> set[str]:
             text = f.read_text(encoding="utf-8-sig")
         except (OSError, UnicodeDecodeError):
             continue
+        if "〔位置図〕" in text:
+            from .locmap import current
+            out.add(current(project))
         out |= {name for m in _DRAW.finditer(text) for name, _ in _names(m.group(1))}
     return out
 
 
 def expand(text: str, project: Path) -> str:
-    if "〔図" in text:
+    if "〔図" in text or "〔位置図〕" in text:
         text = _expand_figures(text, project)
     if "〔写真" not in text:
         return text

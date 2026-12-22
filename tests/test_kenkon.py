@@ -4356,9 +4356,9 @@ def test_outline_prefill_from_spec_and_ledger(sample, monkeypatch):
     led2 = ledger.load(p)
     led2.data["業務内容"] = []
     assert "| 1 | 設計計画 | [要確認] | [要確認] |" in "\n".join(outline.prefill("業務項目", p, led2))
-    assert "## 1.5 位置図\n\n[要確認：この節の本文を" in ch1              # 写せない節はこれまでどおり
-    assert res.filled == 4 and any("4節を、特記仕様書と業務台帳から写して埋めました" in n for n in res.notes)
-    assert outline.prefill("位置図", p, led) is None
+    assert "## 1.5 位置図\n\n〔位置図〕" in ch1
+    assert res.filled == 5 and any("5節を、特記仕様書と業務台帳から写して埋めました" in n for n in res.notes)
+    assert outline.prefill("地形概要", p, led) is None
 
 
 def test_outline_prefill_schedule_team_place(sample):
@@ -5657,3 +5657,84 @@ def test_figure_tokens(sample):
         assert why in got and review_plan.pending(got) == 1 and "![" not in got and not review_plan.leftover(got), t
     assert "〔図：位置図.png｜業務位置図〕" in tables.find(p) and d / "位置図.png" in review_plan.table_sources(p, ["〔図：a.png〕"])
     assert not todo.collect(p, one, led)
+
+
+def _map_pdf(path, pages=3, map_page=2):
+    """架空の設計書（1ページ目は文章、map_page に位置図の枠と赤い丸）。"""
+    from io import BytesIO
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+    w = PdfWriter()
+    for n in range(1, pages + 1):
+        page = w.add_blank_page(400, 600)
+        s = DecodedStreamObject()
+        s.set_data(b"4 w 100 200 200 250 re S 1 0 0 rg 180 300 40 40 re f" if n == map_page else b"1 w 50 50 m 60 60 l S")
+        page[NameObject("/Contents")] = w._add_object(s)
+        page[NameObject("/Resources")] = DictionaryObject()
+    buf = BytesIO()
+    w.write(buf)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(buf.getvalue())
+
+
+def test_locmap(sample):
+    """設計書の PDF から位置図を切り出すと、業務計画書と報告書の両方の Word に入る。差し替えればどちらも変わる。"""
+    from io import BytesIO
+    from docx import Document
+    from PIL import Image
+    from kenkon import locmap, report, review_plan, tables
+    from kenkon.docx_writer import docx_text, markdown_to_docx
+    p = sample("design")
+    pdf = p / "input" / "設計書.pdf"
+    _map_pdf(pdf)
+    assert "input/設計書.pdf" in locmap.pdfs(p) and [x.no for x in locmap.pages(pdf)] == [1, 2, 3]
+    whole = Image.open(BytesIO(locmap.cut(pdf, 2, trim=False)))
+    assert whole.size == (1600, 2400)
+    data = locmap.cut(pdf, 2)            # まわりの白いところを除く
+    im = Image.open(BytesIO(data))
+    assert abs(im.width / im.height - 204 / 254) < 0.03 and im.format == "PNG"
+    turned = Image.open(BytesIO(locmap.cut(pdf, 2, rotate=90)))
+    assert turned.width > turned.height
+    for args, why in (((9,), "p.9 はありません"), ((2, (10, 10, 10.5, 90)), "小さすぎます"), ((2, (0, 0, 10, 10)), "何もありません")):
+        with pytest.raises(locmap.LocmapError, match=why):
+            locmap.cut(pdf, *args)
+    (p / "input" / "壊れ.pdf").write_bytes(b"x")
+    with pytest.raises(locmap.LocmapError, match="開けません"):
+        locmap.pages(p / "input" / "壊れ.pdf")
+
+    for f in [*(p / "drafts").glob("報告書_*.md"), *(p / "drafts").glob("*計画書*.md")]:
+        f.unlink()
+    plan, one, two = (p / "drafts" / n for n in ("業務計画書.md", "報告書_第1章_概要.md", "報告書_第2章_設計.md"))
+    plan.write_text("# 業務計画書\n\n## 1. 業務概要\n\n〔業務概要〕\n\n## 2. 実施方針\n\n方針。\n", encoding="utf-8")
+    one.write_text("# 第1章 業務概要\n\n## 1.1 業務の目的\n\n目的。\n\n## 1.2 位置図\n\n[要確認：この節の本文を書く]\n\n<!-- pagebreak -->\n\n## 1.3 工程\n", encoding="utf-8")
+    two.write_text("# 第2章 設計\n\n〔図番号：位置図〕の位置で設計した。\n", encoding="utf-8")
+    led = ledger.load(p)
+    assert review_plan.pending(review_plan.expand_all("〔位置図〕", p)) == 1 and locmap.missing(p) == []      # まだ位置図がない
+    assert locmap.store(p, "位置図", data, ".png", "設計書.pdf p.2") == "位置図.png" and set(locmap.missing(p)) == {"業務計画書", "報告書"}
+    done, notes = locmap.place(p)
+    assert done == ["業務計画書.md「1. 業務概要」", "報告書_第1章_概要.md「1.2 位置図」"] and not notes
+    assert "〔業務概要〕\n\n〔位置図〕\n\n## 2. 実施方針" in plan.read_text(encoding="utf-8")
+    text = one.read_text(encoding="utf-8")
+    assert "## 1.2 位置図\n\n〔位置図〕\n\n<!-- pagebreak -->" in text and "[要確認：この節" not in text and "〔位置図〕" not in two.read_text(encoding="utf-8")
+    assert locmap.place(p) == ([], []) and locmap.missing(p) == [] and plan.read_text(encoding="utf-8").count("〔位置図〕") == 1     # 2回入れない
+    out = markdown_to_docx(review_plan.render(plan.read_text(encoding="utf-8"), p, led), p / "output" / "業務計画書.docx", photos=p)
+    rep = report.run(p).path
+    for f in (out, rep):
+        assert "図1　業務位置図" in docx_text(f) and len(Document(str(f)).element.xpath("//pic:pic")) == 1
+    assert "図1の位置で設計した。" in docx_text(rep)
+    assert p / "figures" / "位置図.png" in review_plan.table_sources(p, [text]) and "〔位置図〕" in tables.find(p)
+    # 差し替え：前の図は残り、下書きはそのままで新しい図になる
+    buf = BytesIO()
+    Image.new("RGB", (300, 200), "blue").save(buf, "JPEG")
+    locmap.store(p, "位置図", buf.getvalue(), ".jpg", "位置図の画像")
+    assert locmap.current(p) == "位置図.jpg" and (p / "figures" / "位置図_前.png").is_file() and "(figures/位置図.jpg)" in review_plan.expand_all("〔位置図〕", p)
+    assert (p / "figures" / locmap.SOURCES).read_text(encoding="utf-8-sig").count("設計書.pdf p.2") == 1
+    for name, data2, why in (("a/b", b"x", "使えません"), ("位置図", b"x", "読めません")):
+        with pytest.raises(locmap.LocmapError, match=why):
+            locmap.store(p, name, data2, ".png")
+    assert locmap.current(p) == "位置図.jpg"
+    # 合う見出しがなければ知らせ、選んだ節に入れる。画面を開いた後に下書きが変わっていれば入れない
+    plan.write_text("# 業務計画書\n\n## 1. 方針\n\n本文\n## 2. 体制\n", encoding="utf-8")
+    assert locmap.place(p)[1][0].startswith("業務計画書：位置図を入れる節")
+    assert "書き換えられている" in locmap.place(p, {"業務計画書": "業務計画書.md|9|なし"})[1][0]
+    assert locmap.place(p, {"業務計画書": "業務計画書.md|2|1. 方針"})[0] and "本文\n\n〔位置図〕\n\n## 2. 体制" in plan.read_text(encoding="utf-8")

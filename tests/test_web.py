@@ -1369,3 +1369,44 @@ def test_mapping_page(web):
     assert "画面にない項目" in taro.get(url).text
     for ng in ("drafts/a.yaml", "forms/a/b.yaml", "forms/../ledger.yaml", "forms/着手届.xlsx"):
         assert taro.get(f"/p/{folder}/mapping?path={ng}").status_code == 403
+
+
+def test_locmap_page(web):
+    """位置図の画面：設計書の PDF を入れてページと範囲を選ぶと、業務計画書・報告書の下書きに入る。"""
+    from io import BytesIO
+    from PIL import Image
+    from test_kenkon import _map_pdf
+    from kenkon import locmap
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-026", "name": "位置図の業務", "kind": "設計"})
+    folder = "R8-026_位置図の業務"
+    p, url = store.projects_dir() / folder, f"/p/{folder}/locmap"
+    (p / "drafts" / "業務計画書.md").write_text("# 業務計画書\n\n## 1. 業務概要\n\n概要。\n", encoding="utf-8")
+    (p / "drafts" / "報告書_第1章_概要.md").write_text("# 第1章 総則\n\n## 1.1 方針\n\n本文。\n", encoding="utf-8")
+    assert "位置図を入れる" in taro.get(url).text and "まだ入っていない下書き" not in taro.get(f"/p/{folder}").text
+    _map_pdf(p / "x.pdf")
+    pdf = (p / "x.pdf").read_bytes()
+    (p / "x.pdf").unlink()
+    up = lambda name, data: taro.post(url, data={"csrf": csrf, "place": "1"}, files={"file": (name, data)}, follow_redirects=True)  # noqa: E731
+    r = up("設計書.pdf", pdf)
+    assert "ページを選んでください" in r.text and r.text.count("/locmap/image?") == 3 and (p / "input" / "設計書.pdf").read_bytes() == pdf
+    assert "同じ名前で中身の違う" in up("設計書.pdf", pdf + b"\n").text and "PDF として保存" in up("設計書.xlsx", b"x").text and "読めません" in up("図.png", b"x").text
+    q = {"file": "input/設計書.pdf", "page": 2}
+    r = taro.get(f"{url}/image", params=q)
+    assert Image.open(BytesIO(r.content)).size == (200, 300)
+    assert taro.get(f"{url}/image", params=q, headers={"If-None-Match": r.headers["etag"]}).status_code == 304
+    assert "data-crop" in taro.get(f"{url}/pdf", params=q).text and "p.8 はありません" in taro.get(f"{url}/pdf", params={**q, "page": 8}).text
+    for ng in ("../ledger.json", "ledger.json", "input/ない.pdf", "drafts/業務計画書.md"):
+        assert taro.get(f"{url}/pdf", params={"file": ng}).status_code == 403
+    cut = lambda **kw: taro.post(f"{url}/cut", data={"csrf": csrf, **q, "trim": "1", "place": "1", **kw}, follow_redirects=True).text  # noqa: E731
+    assert "小さすぎます" in cut(x1=50, x2=50.2) and not locmap.current(p)
+    text = cut(x1=10, y1=10, x2=90, y2=80)
+    assert "位置図を入れました（設計書.pdf p.2 から）" in text and "業務計画書.md「1. 業務概要」" in text and "報告書：位置図を入れる節" in text
+    assert "まだ入っていない下書き" in taro.get(f"/p/{folder}").text
+    key = "報告書_第1章_概要.md|2|1.1 方針"
+    r = taro.post(f"{url}/place", data={"csrf": csrf, "t:報告書": key}, follow_redirects=True)
+    assert "下書きに入れました：報告書_第1章_概要.md" in r.text and "〔位置図〕" in (p / "drafts" / "報告書_第1章_概要.md").read_text(encoding="utf-8")
+    assert "まだ入っていない下書き" not in taro.get(f"/p/{folder}").text
+    assert "figures/平面図.png を作りました" in cut(name="平面図") and "もうあります" in cut(name="平面図")

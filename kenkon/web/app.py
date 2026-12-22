@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, outline, tables, todo, agenda, articles, kinds, deliverables, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, photofig, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, outline, tables, todo, agenda, articles, kinds, deliverables, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import bridgeedit, deliveryedit, formedit, mappingedit, photoedit, quantityedit, scheduleedit, store, tableedit
 
@@ -402,7 +402,7 @@ def project_page(request: Request, folder: str):
         hikari_docs=hikari.docs_for(led.data.get("業務区分", "")), attachments=_attachments(p),
         members=store.members(p), all_users=[(u, v.get("表示名", u)) for u, v in users.items() if v.get("有効", True)],
         form_defs=forms.available(p, str(led.data.get("業務区分", ""))),
-        figures={f"{photofig.FIG_DIR}/{n}": n for n in photofig.figures(p)}, mappings=mappingedit.links(p), record_forms=list(formedit.FORMS.values()), record_tables=[t for t in tableedit.TABLES.values() if led.data.get("業務区分") in t.kinds],
+        locmap_now=locmap.current(p), locmap_missing=locmap.missing(p), figures={f"{photofig.FIG_DIR}/{n}": n for n in photofig.figures(p)}, mappings=mappingedit.links(p), record_forms=list(formedit.FORMS.values()), record_tables=[t for t in tableedit.TABLES.values() if led.data.get("業務区分") in t.kinds],
         bridges=[(f.relative_to(p).as_posix(), bridge._bridge_name_of(f) or f.name) for f in bridge.data_files(p)]
         if led.data.get("業務区分") == "橋梁点検" else [],
         quantity_files=[f.name for f in sorted((p / "quantities").glob("*.yaml"))] if led.data.get("業務区分") == "設計" else [],
@@ -929,6 +929,125 @@ def mapping_save(request: Request, folder: str, path: str, csrf: str = Form(""),
         store.audit(_user(request), "実行:form", folder, made[:300], _ip(request))
         msg += "。" + made
     return _redirect(back, msg, level)
+
+
+# ---- 位置図 ----
+
+def _pdf(p: Path, file: str) -> Path:
+    target = _safe_path(p, file)
+    if target.relative_to(p.resolve()).parts[:1] not in [(a,) for a in locmap.PDF_AREAS] or target.suffix.lower() != ".pdf" or not target.is_file():
+        raise NotAllowed("PDF が見つかりません")
+    return target
+
+
+def _placed(done: list[str], notes: list[str]) -> str:
+    return (f"。下書きに入れました：{'、'.join(done)}。Word を作り直すと図が入ります" if done else "") + (f"。{'／'.join(notes)}" if notes else "")
+
+
+@app.get("/p/{folder}/locmap", response_class=HTMLResponse)
+def locmap_page(request: Request, folder: str):
+    """位置図を入れて、業務計画書・報告書などの下書きに反映する。"""
+    p = _project(request, folder)
+    now = locmap.current(p)
+    return templates.TemplateResponse(request, "locmap.html", _ctx(
+        request, folder=folder, now=now, stamp=(p / "figures" / now).stat().st_mtime_ns if now else 0, pdfs=locmap.pdfs(p), targets=locmap.targets(p), token=locmap.TOKEN))
+
+
+@app.post("/p/{folder}/locmap")
+def locmap_upload(request: Request, folder: str, csrf: str = Form(""), file: UploadFile = File(...), place: str = Form("")):
+    _check_csrf(request, csrf)
+    p = _project(request, folder)
+    back = f"/p/{quote(folder)}/locmap"
+    name = _safe_name(file.filename or "")
+    suffix = Path(name).suffix.lower()
+    if suffix not in (".pdf", *photobook.IMAGE_SUFFIX):
+        return _redirect(back, f"{name}：PDF か画像（PNG・JPEG）にしてください。Excel・Word の設計書は「PDF として保存」してから入れます", "err")
+    data = file.file.read(MAX_UPLOAD + 1)
+    if len(data) > MAX_UPLOAD:
+        raise NotAllowed(f"{name}: 1ファイル200MBまでです")
+    if suffix == ".pdf":
+        dest = _safe_path(p, f"input/{name}")
+        if dest.exists() and dest.read_bytes() != data:
+            return _redirect(back, f"発注者資料に同じ名前で中身の違う {name} があります。名前を変えてから入れてください", "err")
+        if not dest.exists():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dest.with_name(f".upload-{secrets.token_hex(6)}")
+            tmp.write_bytes(data)
+            os.replace(tmp, dest)
+            store.audit(_user(request), "アップロード", folder, f"input: {name}", _ip(request))
+        return _redirect(f"{back}/pdf?file={quote('input/' + name)}", f"{name} を発注者資料に入れました。位置図のページを選んでください")
+    try:
+        made = locmap.store(p, locmap.NAME, data, suffix, name)
+    except locmap.LocmapError as e:
+        return _redirect(back, str(e), "err")
+    done, notes = locmap.place(p) if place else ([], [])
+    store.audit(_user(request), "位置図", folder, f"figures/{made}（{name}）{'、'.join(done)}", _ip(request))
+    return _redirect(back, f"位置図を入れました{_placed(done, notes)}")
+
+
+@app.post("/p/{folder}/locmap/place")
+async def locmap_place(request: Request, folder: str):
+    form = await request.form()
+    _check_csrf(request, str(form.get("csrf", "")))
+    p = _project(request, folder)
+    picks = {str(k)[2:]: str(v) for k, v in form.items() if str(k).startswith("t:")}
+    done, notes = locmap.place(p, picks)
+    if done:
+        store.audit(_user(request), "位置図", folder, "下書きに入れた：" + "、".join(done), _ip(request))
+    return _redirect(f"/p/{quote(folder)}/locmap", (_placed(done, notes) or "。入れる節が選ばれていません").removeprefix("。"), "ok" if done else "err")
+
+
+@app.get("/p/{folder}/locmap/pdf", response_class=HTMLResponse)
+def locmap_pdf(request: Request, folder: str, file: str, page: int = 0, rotate: int = 0, start: int = 0):
+    """PDF のページの一覧（page なし）か、1ページから範囲を選ぶ画面。"""
+    p = _project(request, folder)
+    target = _pdf(p, file)
+    try:
+        found = [] if page else locmap.pages(target)
+        if page:
+            locmap.render(target, page, 50)
+    except locmap.LocmapError as e:
+        return _redirect(f"/p/{quote(folder)}/locmap", str(e), "err")
+    start = max(0, start)
+    return templates.TemplateResponse(request, "locmap_pdf.html", _ctx(
+        request, folder=folder, file=file, page=page, rotate=rotate % 360 // 90 * 90, pages=found[start:start + 24], start=start, total=len(found), name=locmap.NAME))
+
+
+@app.get("/p/{folder}/locmap/image")
+def locmap_image(request: Request, folder: str, file: str, page: int, rotate: int = 0, size: int = 300):
+    p = _project(request, folder)
+    target = _pdf(p, file)
+    st, size = target.stat(), 1400 if size > 300 else 300
+    head = {"Cache-Control": "private, no-cache", "ETag": f'"{st.st_mtime_ns:x}-{st.st_size:x}-{page}-{rotate}-{size}"'}
+    if request.headers.get("if-none-match") == head["ETag"]:
+        return Response(status_code=304, headers=head)
+    try:
+        im = locmap.render(target, page, size, rotate)
+    except locmap.LocmapError as e:
+        raise NotAllowed(str(e)) from None
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=82)
+    return Response(buf.getvalue(), media_type="image/jpeg", headers=head)
+
+
+@app.post("/p/{folder}/locmap/cut")
+def locmap_cut(request: Request, folder: str, csrf: str = Form(""), file: str = Form(...), page: int = Form(...), rotate: int = Form(0),
+               x1: float = Form(0), y1: float = Form(0), x2: float = Form(100), y2: float = Form(100), trim: str = Form(""), name: str = Form(""),
+               place: str = Form("")):
+    """PDF の範囲を図にする。名前が「位置図」なら、業務計画書・報告書などの下書きにも入れる。"""
+    _check_csrf(request, csrf)
+    p = _project(request, folder)
+    target, name = _pdf(p, file), name.strip() or locmap.NAME
+    try:
+        made = locmap.store(p, name, locmap.cut(target, page, (x1, y1, x2, y2), rotate, bool(trim)), ".png", f"{target.name} p.{page}")
+    except locmap.LocmapError as e:
+        return _redirect(f"/p/{quote(folder)}/locmap/pdf?file={quote(file)}&page={page}&rotate={rotate}", str(e), "err")
+    is_map = name == locmap.NAME
+    done, notes = locmap.place(p) if place and is_map else ([], [])
+    store.audit(_user(request), "位置図" if is_map else "図の切り出し", folder, f"figures/{made}（{file} p.{page}）{'、'.join(done)}", _ip(request))
+    if not is_map:
+        return _redirect(f"/p/{quote(folder)}", f"figures/{made} を作りました。下書きに 〔図：{made}｜{name}〕 と書くと Word に入ります")
+    return _redirect(f"/p/{quote(folder)}/locmap", f"位置図を入れました（{target.name} p.{page} から）{_placed(done, notes)}")
 
 
 @app.get("/p/{folder}/photo")
