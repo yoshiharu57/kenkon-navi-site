@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import date
+from io import BytesIO
 from pathlib import Path
 
 from docx import Document
@@ -23,6 +24,7 @@ from docx.oxml import OxmlElement
 from docx.shared import Mm, Pt, RGBColor
 
 from .ledger import Ledger
+from .photofig import IMAGE
 
 ROOT = Path(__file__).resolve().parent.parent
 COMPANY_FILE = ROOT / "standards" / "company" / "company.json"
@@ -312,6 +314,44 @@ def _table(doc: Document, rows: list[list[str]], styled: bool = False) -> None:
     doc.add_paragraph()
 
 
+def _figures(doc: Document, project: Path, figs: list[tuple[str, str]], font: str | None) -> None:
+    """写真と題。1枚なら中央に大きく、続けて2枚以上あれば2枚ずつ横に並べる。"""
+    from .photobook import PHOTO_MAX_PX, thumbnail
+
+    def put(p, title: str, rel: str, caption, box: tuple[float, float]) -> None:
+        from PIL import Image
+        base = (project / "photos").resolve()
+        src = (project / rel).resolve()
+        p.alignment = caption.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        try:
+            if not src.is_relative_to(base):
+                raise ValueError(rel)
+            data = thumbnail(src, PHOTO_MAX_PX)
+            with Image.open(BytesIO(data)) as im:
+                w, h = im.size
+            k = min(box[0] / w, box[1] / h)
+            p.add_run().add_picture(BytesIO(data), width=Mm(w * k), height=Mm(h * k))
+        except Exception:  # noqa: BLE001 - 読めない写真で Word 全体を止めない
+            _add_inline(p, f"[要確認：{rel} を読めない]", 9.5, font)
+        _add_inline(caption, title, 9.5, font)
+
+    sec = doc.sections[-1]
+    width = (sec.page_width - sec.left_margin - sec.right_margin) / Mm(1)
+    if len(figs) == 1:
+        p = doc.add_paragraph()
+        p.paragraph_format.keep_with_next = True      # 写真と題を同じページに置く（表では行を分けないので要らない。つけると表全体が次のページへ送られる）
+        put(p, figs[0][0], figs[0][1], doc.add_paragraph(), (min(120, width), 90))
+        return
+    table = doc.add_table(rows=(len(figs) + 1) // 2, cols=2)
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    for n, (title, rel) in enumerate(figs):
+        cell = table.cell(n // 2, n % 2)
+        put(cell.paragraphs[0], title, rel, cell.add_paragraph(), (width / 2 - 6, 62))
+    for row in table.rows:
+        row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+    doc.add_paragraph()
+
+
 def _split_row(line: str) -> list[str]:
     line = line.strip()
     if line.startswith("|"):
@@ -323,8 +363,9 @@ def _split_row(line: str) -> list[str]:
 
 def markdown_to_docx(markdown: str, out_path: str | Path, ledger: Ledger | None = None,
                      title: str | None = None, draft: bool = True, toc: bool = False, page_numbers: bool = False,
-                     style: str | Path | None = None) -> Path:
-    """style：書式の見本（wordstyle.py。参考報告書の用紙・余白・スタイル）。なければ会社の標準の書式。"""
+                     style: str | Path | None = None, photos: str | Path | None = None) -> Path:
+    """style：書式の見本（wordstyle.py。参考報告書の用紙・余白・スタイル）。なければ会社の標準の書式。
+    photos：写真の行（![題](photos/…)。印 〔写真：…〕 から作る）の写真がある業務フォルダ。なければ文字のまま。"""
     styled = bool(style)
     doc, own_cover = _new_document(draft, style, ledger, cover=ledger is not None and bool(title), title=title or "")
     bfont, bsize = (None, None) if styled else (BODY_FONT, 10.5)
@@ -386,6 +427,14 @@ def markdown_to_docx(markdown: str, out_path: str | Path, ledger: Ledger | None 
             _set_font(r, HEAD_FONT, size, bold=True)
             r.font.color.rgb = RGBColor(0, 0, 0)
             r.italic = False
+        elif photos is not None and IMAGE.fullmatch(stripped):
+            flush()
+            figs = []
+            while i < len(lines) and (m := IMAGE.fullmatch(lines[i].strip())):
+                figs.append(m.groups())
+                i += 1
+            _figures(doc, Path(photos), figs, bfont)
+            continue
         elif stripped.startswith("|"):
             flush()
             rows = []

@@ -155,5 +155,5 @@ def run(project_dir: str | Path, title: str | None = None, final: bool = False) 
                                   f"（{wordstyle.DIR}/{style.name} を Word で開いて今回の名称にする）")
             notes.append(f"書式の見本の表紙に [要確認] が {left}件 あります（{wordstyle.DIR}/{style.name} を Word で開いて今回の名称にする）")
     out = markdown_to_docx(body, project / "output" / f"{name}.docx", ledger=led, title=name, draft=not final,
-                           toc=True, page_numbers=True, style=style)
+                           toc=True, page_numbers=True, style=style, photos=project)
     return Result(out, chs, notes)

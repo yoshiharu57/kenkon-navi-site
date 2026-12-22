@@ -10,7 +10,7 @@ import csv
 from datetime import date
 from pathlib import Path
 
-from .. import photobook
+from .. import photobook, photofig
 from .bridgeedit import NeedText
 from .tableedit import TableError, _one_line, digest, read as read_table, to_day
 
@@ -79,6 +79,11 @@ def save(project: Path, rows: list[list[str]], seen: str, renumber: bool = False
         for p in photos:
             if p.skip:
                 p.number = ""
+    try:
+        before = {p.file: p.number for p in photobook.read_list(path) if p.number} if path.is_file() else {}
+    except (UnicodeDecodeError, csv.Error):
+        before = {}
+    moved = any(p.file in before and before[p.file] != p.number for p in photos)
     tmp = path.with_name(f".{path.name}.tmp")
     photobook.write_list(tmp, photos)
     tmp.replace(path)
@@ -90,4 +95,6 @@ def save(project: Path, rows: list[list[str]], seen: str, renumber: bool = False
     numbers = [p.number for p in used if p.number]
     if len(set(numbers)) != len(numbers):
         notes.append("同じ写真番号が2つ以上ある")
+    if moved and (names := photofig.direct_numbers(project)):
+        notes.append(f"写真番号が変わった。下書きに番号を直接書いたところがあるので、合っているか確かめる：{'、'.join(names[:3])}{' ほか' if len(names) > 3 else ''}")
     return notes

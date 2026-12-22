@@ -112,3 +112,5 @@ td.beside{color:#555;white-space:nowrap;vertical-align:middle}
 .photo-list .photo .note{word-break:break-all;margin:4px 0}
 .photo-tools{display:flex;gap:16px;align-items:center;margin:0}.photo-tools label,.fill-save .inline{display:inline-flex;flex-direction:row;gap:6px;align-items:center;font-size:13px}
 .photo-tools input,.fill-save .inline input{width:auto}
+figure{margin:12px 0;text-align:center}figure img{max-width:400px;max-height:300px}figcaption{font-size:13px}
+.photo-list code{user-select:all}

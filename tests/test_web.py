@@ -1268,6 +1268,11 @@ def test_photos_page(web):
     text = [str(c.value) for r in load_workbook(p / "output" / photobook.OUT_NAME).active.iter_rows() for c in r if c.value]
     assert "全景" in text and "壊れた.jpg" not in text
     assert photobook.sync_list(p)[1] == [] and [r[0] for r in photoedit.read(p)] == [r[0] for r in rows]     # 入れない写真も一覧に残る
+    from kenkon.web.mdview import render
+    assert '<img src="photo?file=%E6%A9%8B%20A/3.jpg"' in render("![写真1　全景<b>](photos/橋 A/3.jpg)") and "<b>" not in render("![<b>](photos/a.jpg)")
+    (p / "drafts" / "報告書_第1章_概要.md").write_text("写真1 に示す。\n", encoding="utf-8")
+    assert "番号を直接書いた" not in post(rows, renumber="1").text and "番号を直接書いた" in post(rows[::-1], renumber="1").text
+    post(rows, renumber="1")
     from kenkon import checklist, ledger
     hits = checklist._photobook(checklist._Context(p, ledger.load(p), [], [])).details
     assert hits == ["写真2（1.jpg）: 説明が空です"]

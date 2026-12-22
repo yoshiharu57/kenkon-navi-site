@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import html
 import re
+from urllib.parse import quote
+
+from ..photofig import IMAGE
 
 _PENDING = re.compile(r"\[要確認[^\]]*\]")
 
@@ -51,6 +54,13 @@ def render(md: str) -> str:
             flush()
             n = len(m.group(1))
             out.append(f"<h{n + 1 if n < 6 else 6}>{_inline(m.group(2))}</h{n + 1 if n < 6 else 6}>")
+            i += 1
+            continue
+        fig = IMAGE.fullmatch(s)
+        if fig:      # 表の差し込みの確認にある写真（業務の画面の写真の配信から）
+            flush()
+            name = fig.group(2).removeprefix("photos/")
+            out.append(f'<figure><img src="photo?file={quote(name)}" alt="" loading="lazy"><figcaption>{_inline(fig.group(1))}</figcaption></figure>')
             i += 1
             continue
         if s.startswith("|") and i + 1 < len(lines) and re.match(r"^\|?\s*:?-{2,}", lines[i + 1].strip()):

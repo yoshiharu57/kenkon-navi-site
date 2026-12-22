@@ -162,7 +162,7 @@ def cmd_docx(a):
         except ValueError as e:
             sys.exit(f"エラー: {e}")
     markdown_to_docx(body, out, ledger=led, title=title,
-                     draft=not a.final, style=style)
+                     draft=not a.final, style=style, photos=p)
     print(f"Wordを出力しました: {out}" + ("" if a.final else "（下書き表示つき）")
           + (f"。書式の見本（{wordstyle.DIR}/{style.name}）の書式で作りました" if style else ""))
 

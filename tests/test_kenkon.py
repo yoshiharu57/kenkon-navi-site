@@ -5571,3 +5571,48 @@ def test_schedule_template_with_punctuated_names(tmp_path):
     f.parent.mkdir()
     f.write_text(schedule.template(led), encoding="utf-8")
     assert [t.name for t in schedule.load(tmp_path, led).tasks][1:len(names) + 1] == names
+
+
+def test_photo_tokens(sample):
+    """〔写真：…〕 は写真と写真台帳の番号・説明の題に、〔写真番号：…〕 は番号になる。番号を振り直しても本文とずれない。"""
+    from docx import Document
+    from kenkon import photobook, photofig, review_plan, tables, todo
+    from kenkon.docx_writer import docx_text, markdown_to_docx
+    p = sample("bridge")
+    path = p / "photos" / photobook.LIST_NAME
+    photobook.sync_list(p)
+    photos = photobook.read_list(path)
+    first, second = photos[1], photos[2]
+    text = f"# 1 現地踏査\n\n腐食を〔写真番号：{first.file}〕に示す。\n\n〔写真：{first.file}〕\n\n続き\n〔写真：{first.file}、{second.file}〕\n"
+    body = review_plan.render(text, p, ledger.load(p))
+    assert f"腐食を写真{first.number}に示す。" in body and body.count(f"![写真{first.number}　{first.text}](photos/{first.file})") == 2
+    assert not review_plan.leftover(body) and not review_plan.pending(body)
+    out = markdown_to_docx(body, p / "output" / "写真入り.docx", photos=p)
+    doc = Document(str(out))
+    assert len(doc.element.xpath("//pic:pic")) == 3 and len(doc.tables) == 1
+    assert not doc.tables[0]._tbl.xpath(".//w:keepNext") and doc.tables[0]._tbl.xpath(".//w:cantSplit")     # 段ごとにページを分けられる
+    assert f"写真{second.number}　{second.text}" in docx_text(out) and "photos/" not in docx_text(out)
+    # 番号を振り直すと、印の番号も変わる
+    first.number = "77"
+    photobook.write_list(path, photos)
+    assert "写真77に示す" in review_plan.expand_all(text, p)
+    # 一覧にない・説明や番号が空・台帳に入れない・ファイル名なし・壊れた写真は [要確認]
+    first.number, first.text, second.book = "", "", photobook.SKIP
+    photobook.write_list(path, photos)
+    for t, why in ((f"〔写真：{first.file}〕", "の写真番号]　[要確認：写真の説明]"), (f"〔写真番号：{second.file}〕", "台帳に入れない"), ("〔写真：ない.jpg〕", "写真一覧にない"),
+                   ("〔写真〕", "ファイル名をつける"), ("〔写真番号〕", "ファイル名をつける"), ("〔写真：〕", "ファイル名をつける")):
+        got = review_plan.expand_all(t, p)
+        assert why in got and not review_plan.leftover(got), t
+    (p / "photos" / photos[3].file).write_bytes(b"x")
+    got = review_plan.expand_all(f"〔写真：{photos[3].file}〕", p)
+    assert "見つからないか読めない" in got and "![" not in got
+    photos[3].file = "../ledger.json"
+    photobook.write_list(path, photos)
+    assert "見つからないか読めない" in review_plan.expand_all("〔写真：ledger.json〕", p)
+    # 確認の一覧・件数・作り直しの目安にも入る
+    d = p / "drafts" / "報告書_第1章_踏査.md"
+    d.parent.mkdir(exist_ok=True)
+    d.write_text(f"# 第1章 踏査\n\n〔写真：{first.file}〕\n\n写真 3 のとおり\n", encoding="utf-8")
+    assert f"〔写真：{first.file}〕" in tables.find(p) and path in review_plan.table_sources(p, [d.read_text(encoding="utf-8")])
+    assert len(todo.collect(p, d, ledger.load(p))) == 2 == review_plan.table_pending(p, d.read_text(encoding="utf-8"))
+    assert photofig.direct_numbers(p) == [d.name]

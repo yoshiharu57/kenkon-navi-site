@@ -1362,7 +1362,7 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         if final:
             review_plan.final_guard(body, raw)
         out = markdown_to_docx(body, p / "output" / f"{name}.docx",
-                               ledger=led, title=name, draft=not final, style=style)
+                               ledger=led, title=name, draft=not final, style=style, photos=p)
         return (f"{out.name} を作成しました" + ("（下書き表示なし：技術者確認済み）" if final else "（下書き表示つき）")
                 + (f"。書式の見本（{wordstyle.DIR}/{style.name}）の書式で作りました" if style else ""))
     raise ValueError(f"不明な操作です: {action}")
