@@ -70,6 +70,7 @@ python -m kenkon photos  projects/<業務フォルダ> [--final]            # �
 python -m kenkon check   projects/<業務フォルダ>                      # 整合チェックと照査チェックリスト（Excel）。review/ の記入済みのものから記入を引き継ぐ
 python -m kenkon delivery projects/<業務フォルダ>                     # 成果品の取りまとめ（下書き・[要確認]の残りを調べ、なければZIP）
 python -m kenkon edelivery projects/<業務フォルダ>                    # 電子納品の事前確認（栃木県 電子納品運用ガイドライン 第11版。図面の SFC のレイヤ名・禁則文字・表題欄も）
+python -m kenkon todo projects/<業務フォルダ>                         # 下書きに残っている [要確認] の一覧表（書類・章節・何をすれば消えるか・もとの記録。担当などの記入を引き継ぐ。output/要確認の一覧.xlsx）
 python -m kenkon tables projects/<業務フォルダ>                       # 表の差し込みの確認（〔設計条件〕〔業務工程表〕などが Word でどんな表になるか。output/表の差し込みの確認.md）
 python -m kenkon report projects/<業務フォルダ>                       # 報告書のとりまとめ（drafts/報告書_第n章*.md を順につなぎ、表紙・目次・ページ番号つきWord）
 python -m kenkon monthly projects/<業務フォルダ> [--month 2026-10]     # 履行状況報告書（工程表から予定の進捗率を計算。実績は drafts/履行状況.csv に技術者が記入）

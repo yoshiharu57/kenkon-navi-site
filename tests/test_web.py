@@ -785,3 +785,29 @@ def test_reference_page_link_from_template(web):
     page = taro.get("/references").text
     assert 'file=%E5%A0%B1%E5%91%8A%E6%9B%B8.pdf&amp;page=2" target="_blank">p.2</a>〜3' in page or \
         'file=%E5%A0%B1%E5%91%8A%E6%9B%B8.pdf&page=2" target="_blank">p.2</a>〜3' in page
+
+
+def test_todo_button(web):
+    """[要確認] の一覧を画面で作り、記入した一覧を「下書き」にアップロードすると引き継ぐ。"""
+    import io
+    from openpyxl import load_workbook
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-006", "name": "町道一覧線設計", "kind": "設計"})
+    folder = "R8-006_町道一覧線設計"
+    assert "[要確認] の一覧表を作る" in taro.get(f"/p/{folder}").text
+    r = taro.post(f"/p/{folder}/run/todo", data={"csrf": csrf}, follow_redirects=True)
+    assert "下書き（drafts/*.md）がありません" in r.text
+    taro.post(f"/p/{folder}/upload", data={"csrf": csrf, "area": "drafts"},
+              files={"files": ("報告書_第1章.md", "# 第1章\n\n[要確認：幅員]\n".encode())})
+    r = taro.post(f"/p/{folder}/run/todo", data={"csrf": csrf}, follow_redirects=True)
+    assert "[要確認] 1件" in r.text
+    wb = load_workbook(store.projects_dir() / folder / "output" / "要確認の一覧.xlsx")
+    wb["一覧"].cell(5, 8, "試験 太郎")
+    buf = io.BytesIO()
+    wb.save(buf)
+    taro.post(f"/p/{folder}/upload", data={"csrf": csrf, "area": "drafts"}, files={"files": ("要確認の一覧.xlsx", buf.getvalue())})
+    taro.post(f"/p/{folder}/run/todo", data={"csrf": csrf})
+    wb = load_workbook(store.projects_dir() / folder / "output" / "要確認の一覧.xlsx")
+    assert wb["一覧"].cell(5, 8).value == "試験 太郎"

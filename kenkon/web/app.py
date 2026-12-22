@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, outline, tables, agenda, articles, kinds, deliverables, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, outline, tables, todo, agenda, articles, kinds, deliverables, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import store
 
@@ -889,6 +889,13 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         return (f"{res.path.name} を作成しました（{res.base['区分']}（{res.base['日付']}）から変わった項目 {len(res.diffs)}、"
                 f"確認事項 {len(res.notes)}件）。変更業務計画書を提出したとき・不要と判断したときは "
                 f"drafts/{planchange.LIST_NAME} に書いてから、もう一度押してください")
+    if action == "todo":
+        res = todo.run(p)
+        top = res.by_source()[:1]
+        return (f"{res.path.name} を作成しました（下書き {len(res.docs)}ファイル、[要確認] {len(res.items)}件"
+                + (f"、前の一覧は {res.before}件" if res.before is not None else "") + "）。"
+                + (f"もとの記録を書くと早く減ります：{top[0][0]}（{top[0][1]}件）。" if top else "")
+                + "担当・予定日・メモを書いた一覧を「下書き」にアップロードしてから作り直すと、記入を引き継ぎます")
     if action == "tables":
         res = tables.run(p)
         if not res.uses:

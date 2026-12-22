@@ -5506,3 +5506,38 @@ def test_blank_cells_in_report_tables_are_marked(tmp_path):
     assert all(f"[要確認：{x}]" in row for x in ("調査時期", "期間", "地点", "手法"))
     (e / "env" / "observations.csv").write_text("調査時期,地点,分類群,和名,学名,個体数,備考\n,,,スズメ,,,\n", encoding="utf-8")
     assert "[要確認：分類群]" in envtables.species_markdown(e) and "[要確認：調査時期]" in envtables.counts_markdown(e)
+
+
+def test_todo_list(tmp_path):
+    """[要確認] の一覧：件数は --final を止めるものと同じ。章節・どこ・もとの記録を示し、担当などの記入は作り直しても引き継ぐ。"""
+    from openpyxl import load_workbook
+    from kenkon import ledger, project, review_plan, todo
+    p = project.create("1", "架空設計", "設計", tmp_path)
+    with pytest.raises(todo.TodoError):
+        todo.run(p)
+    f = p / "drafts" / "報告書_第1章_概要.md"
+    f.write_text("# 第1章 概要\n\n## 1.1 目的\n\n[要確認：この節の本文を今回の業務台帳と資料から書く。]\n\n## 1.2 条件\n\n〔設計条件〕\n\n"
+                 "| No. | 項目 | 値 |\n|---|---|---|\n| 1 | 設計速度 | [要確認] |\n| 2 | 幅員 | [要確認] |\n\n〔書き違い〕\n", encoding="utf-8")
+    (p / "drafts" / "報告書_章立て.md").write_text("[要確認：数えない]", encoding="utf-8")
+    res = todo.run(p)
+    assert len(res.items) == review_plan.pending(review_plan.render(f.read_text(encoding="utf-8"), p, ledger.load(p))) == 4
+    a, b, c, d = res.items
+    assert (a.section, a.way) == ("第1章 概要 ＞ 1.1 目的", todo.WRITE)
+    assert b.way == todo.RECORD and "設計条件.csv" in b.source and res.by_source()[0][1] == 1
+    assert (c.place, d.place) == ("設計速度／値", "幅員／値") and c.section.endswith("1.2 条件")
+    for name in ("報告書_第10章_照査.md", "報告書_第2章_設計.md", "業務計画書.md"):
+        (p / "drafts" / name).write_text("書いた。\n", encoding="utf-8")
+    assert [x.name for x in todo.drafts(p)] == ["業務計画書.md", f.name, "報告書_第2章_設計.md", "報告書_第10章_照査.md"]
+    # 記入（担当・メモ）は残っている行に引き継ぐ。書き終えた行は消える
+    wb = load_workbook(res.path)
+    ws = wb[todo.MAIN]
+    assert [ws.cell(5, x).value for x in (2, 5)] == [f.name, a.text]
+    ws.cell(5, 8, "消える 一郎")
+    ws.cell(8, 8, "試験 二郎")
+    ws.cell(8, 10, "図面で確かめる")
+    wb.save(p / "drafts" / todo.OUT_NAME)          # 画面では「下書き」にアップロードする
+    f.write_text(f.read_text(encoding="utf-8").replace("[要確認：この節の本文を今回の業務台帳と資料から書く。]", "目的を書いた。"), encoding="utf-8")
+    res = todo.run(p)
+    assert (res.before, len(res.items), res.kept) == (4, 3, 1)
+    assert res.items[2].notes == ("試験 二郎", "", "図面で確かめる") and res.items[1].notes == ("", "", "")
+    assert todo.run(p).kept == 1                    # output/ の新しい一覧からも引き継ぐ
