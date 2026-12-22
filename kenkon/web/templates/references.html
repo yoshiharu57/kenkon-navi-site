@@ -59,7 +59,7 @@
       <button class="small">この参考報告書を削除</button>
     </form></p>
   {% endif %}
-  {% if r.index %}<pre class="code">{{ r.index }}</pre>{% endif %}
+  {% if r.index %}<pre class="code">{{ r.index | refpages(r.kind, r.name) }}</pre>{% endif %}
 </details>
 {% else %}
 <p>まだありません。</p>

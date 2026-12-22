@@ -776,3 +776,8 @@ def test_reference_page_link_from_template(web):
     assert "文字が取れません" in taro.get("/references/page", params={"kind": "設計", "name": "参考A", "file": "報告書.pdf", "page": 3}).text
     assert taro.get("/references/page", params={"kind": "設計", "name": "../x", "file": "報告書.pdf", "page": 1}).status_code == 403
     assert "参考報告書の閲覧" in [a["操作"] for a in store.read_audit(20)]
+    # 参考報告書の画面の目次の「p.2」もリンクにする
+    (d / references.INDEX_NAME).write_text("# 参考報告書\n\n## 報告書.pdf\n| 第1章 | 業務概要 | p.2〜3 | _text/報告書_第1章.txt |\n", encoding="utf-8")
+    page = taro.get("/references").text
+    assert 'file=%E5%A0%B1%E5%91%8A%E6%9B%B8.pdf&amp;page=2" target="_blank">p.2</a>〜3' in page or \
+        'file=%E5%A0%B1%E5%91%8A%E6%9B%B8.pdf&page=2" target="_blank">p.2</a>〜3' in page

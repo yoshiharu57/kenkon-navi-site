@@ -20,6 +20,8 @@ import zipfile
 from pathlib import Path
 from urllib.parse import quote
 
+from markupsafe import Markup, escape
+
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -52,6 +54,32 @@ _BAD_NAME = re.compile(r"[\\/:*?\"<>|\x00-\x1f]")
 app = FastAPI(title="建コンナビ", docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 templates = Jinja2Templates(directory=HERE / "templates")
+
+
+def _ref_page_links(text: str, kind: str, name: str) -> Markup:
+    """参考報告書の目次・出てくるところの「報告書.pdf p.31」「p.4〜16」を、そのページを読む画面へのリンクにする（文字はエスケープする）。
+    ファイル名のない「p.4」は、前の「## 報告書.pdf」の見出しのファイルとみなす。"""
+    out, current = [], ""
+    for line in str(text).split("\n"):
+        m = re.match(r"^##\s+(\S+\.(?:pdf|docx|xlsx))\s*$", line, re.I)
+        if m:
+            current = m.group(1)
+        pos, parts = 0, []
+        for mm in re.finditer(r"(?:(?P<file>[^\s：「」|]+\.(?:pdf|docx|xlsx))\s+)?p\.(?P<page>\d+)", line, re.I):
+            file = mm.group("file") or current
+            parts.append(str(escape(line[pos:mm.start()])))
+            if file:
+                url = f"/references/page?kind={quote(kind)}&name={quote(name)}&file={quote(file)}&page={mm.group('page')}"
+                parts.append(f'<a href="{url}" target="_blank">{escape(mm.group(0))}</a>')
+            else:
+                parts.append(str(escape(mm.group(0))))
+            pos = mm.end()
+        parts.append(str(escape(line[pos:])))
+        out.append("".join(parts))
+    return Markup("\n".join(out))
+
+
+templates.env.filters["refpages"] = _ref_page_links
 
 
 class NotAllowed(Exception):

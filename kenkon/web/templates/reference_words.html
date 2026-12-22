@@ -19,7 +19,7 @@
   <table>
     <tr><th></th><th>言葉</th><th>回数</th><th>はじめに出てくるところ</th></tr>
     {% for p in people %}
-    <tr><td><input type="checkbox" name="words" value="{{ p.word }}"></td><td>{{ p.word }}</td><td>{{ p.count }}</td><td>{{ p.context }}</td></tr>
+    <tr><td><input type="checkbox" name="words" value="{{ p.word }}"></td><td>{{ p.word }}</td><td>{{ p.count }}</td><td>{{ p.context | refpages(kind, name) }}</td></tr>
     {% endfor %}
   </table>
   <p><button name="to" value="words">選んだ言葉を写さない言葉に足す</button> <button name="to" value="allowed">選んだ言葉を写してよい言葉に足す（社内の人）</button></p>
@@ -32,7 +32,7 @@
   <tr><th>言葉</th><th>回数</th><th>出てくるところ</th></tr>
   {% for r in rows %}
   <tr><td>{{ r.word }}{% if r.allowed %} <span class="msg warn">写してよい言葉にもある</span>{% endif %}</td><td>{{ r.count }}</td>
-      <td>{% for c in r.contexts %}<div>{{ c }}</div>{% else %}—{% endfor %}</td></tr>
+      <td>{% for c in r.contexts %}<div>{{ c | refpages(kind, name) }}</div>{% else %}—{% endfor %}</td></tr>
   {% endfor %}
 </table>
 {% endif %}
