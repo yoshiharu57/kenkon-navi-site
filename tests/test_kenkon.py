@@ -5278,3 +5278,16 @@ def test_references_notes_person_like(tmp_path, monkeypatch):
     assert any("氏名らしい言葉" in n and "設計/架空設計_サンプル1（1件）" in n for n in res.notes)
     references.add_allowed(tmp_path, ["佐藤 試郎"])
     assert not any("氏名らしい言葉" in n for n in references.prepare(tmp_path).notes)
+
+
+def test_marked_section_stops_at_restarted_mark():
+    """「§9 概算工事費」の後ろに綴じた別の資料の「§1.積算用鋼材数量」から先の「(2)規格エキストラ」などは §9 の項にしない。
+    ページの頭にくり返す同じ番号の「§2 設計条件」では切らない。"""
+    from kenkon import outline
+    body = ["§1. 事業概要", "本文。", "§2 設計条件", "2-1．一般条件", "本文。", "2-2．線形条件", "本文。",
+            "§2 設計条件", "2-3．交差条件", "本文。", "§3. 概算工事費", "本文。", "■数量内訳書", "§1.積算用鋼材数量",
+            "(1)パネル本体質量", "W = 9.280 t", "(2)規格エキストラ", "W = 0.000 t", "§4. 橋梁一般図", "本文。"]
+    heads, _ = outline.scan(4, body)
+    got = [(h.number, h.title) for h in heads]
+    assert ("2-3", "交差条件") in got and ("§3", "概算工事費") in got and ("§4", "橋梁一般図") in got
+    assert not any("規格エキストラ" in t or "パネル本体質量" in t for _, t in got)

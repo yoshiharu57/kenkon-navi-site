@@ -166,7 +166,7 @@ def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, 
             want = item[0] + 1
     first_sec = next((i for n, _, _, i in found if len(n) == 2 and n[0] == no), None)
     if len(mchain) >= 2 and (first_sec is None or mchain[0][3] < first_sec):
-        return _marked(mchain, found, singles, tables, body)
+        return _marked(mchain, found, singles, tables, body, [(m[0], m[3]) for m in marks])
     chain, want = [], 1
     for item in singles:
         if item[0] == want:
@@ -252,17 +252,22 @@ def _sep(body: list[str] | None, idxs: list[int]) -> str:
     return "-"
 
 
-def _marked(mchain, found, singles, tables, body=None):
+def _marked(mchain, found, singles, tables, body=None, all_marks=None):
     """「§１．設計条件」を節（「§1」）、その下の「（１）…」か「１．…」（先に出てくる方）を項にする。"""
     parens = [(n[0], t, pg, i) for n, t, pg, i in found if len(n) == 1]
     out, at = [], []
     bounds = [idx for _, _, _, idx in mchain] + [10 ** 9]
+    # 節の後ろに綴じた別の資料の「§1.積算用鋼材数量」（続かない番号の§）から先は、その節の項にしない
+    # （ページの頭にくり返す同じ番号の「§2 設計条件」では切らない。番号が戻る§だけ）
+    ends = [next((i for n, i in sorted(all_marks or [], key=lambda m: m[1]) if bounds[j] < i < bounds[j + 1] and n < mchain[j][0]),
+                 bounds[j + 1]) for j in range(len(mchain))]
     for j, (k, title, page, idx) in enumerate(mchain):
         out.append(Heading(2, f"§{k}", title, page))
         at.append(idx)
-        a, b = _run(parens, bounds[j], bounds[j + 1]), _run(singles, bounds[j], bounds[j + 1])
+        lo, hi = bounds[j], ends[j]
+        a, b = _run(parens, lo, hi), _run(singles, lo, hi)
         # 「§１ 業務概要及び適用基準」の下の「１-１ 業務の目的」「１-２ 業務概要」（§の番号-項の番号）
-        c = _run([(n[1], t, pg, i) for n, t, pg, i in found if len(n) == 2 and n[0] == k], bounds[j], bounds[j + 1])
+        c = _run([(n[1], t, pg, i) for n, t, pg, i in found if len(n) == 2 and n[0] == k], lo, hi)
         runs = [(x, f) for x, f in ((a, "（{}）"), (b, "{}."), (c, f"{k}{_sep(body, [i for *_, i in c])}{{}}")) if len(x) >= 2]
         use, fmt = min(runs, key=lambda r: r[0][0][3]) if runs else ([], "")
         if len(use) < 2:
