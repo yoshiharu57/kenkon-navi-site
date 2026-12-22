@@ -29,7 +29,7 @@ from fastapi.templating import Jinja2Templates
 
 from .. import __version__, outline, tables, todo, agenda, articles, kinds, deliverables, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
-from . import scheduleedit, store, tableedit
+from . import bridgeedit, scheduleedit, store, tableedit
 
 HERE = Path(__file__).resolve().parent
 COOKIE = "kenkon_session"
@@ -402,6 +402,8 @@ def project_page(request: Request, folder: str):
         members=store.members(p), all_users=[(u, v.get("表示名", u)) for u, v in users.items() if v.get("有効", True)],
         form_defs=forms.available(p, str(led.data.get("業務区分", ""))),
         record_tables=[t for t in tableedit.TABLES.values() if led.data.get("業務区分") in t.kinds],
+        bridges=[(f.relative_to(p).as_posix(), bridge._bridge_name_of(f) or f.name) for f in bridge.data_files(p)]
+        if led.data.get("業務区分") == "橋梁点検" else [],
         progress=progress.steps(p, led), deadlines=progress.deadlines(p, led), history=store.read_audit(30, folder),
         refs=_ranking(p)))
 
@@ -616,6 +618,69 @@ def table_save(request: Request, folder: str, csrf: str = Form(""), path: str = 
     return _redirect(back, msg, level)
 
 
+def _bridge_file(p: Path, path: str) -> tuple[Path, str]:
+    target = _editable(p, path)
+    rel = target.relative_to(p.resolve()).as_posix()
+    if target.parent != (p / "bridge").resolve() or target.suffix.lower() not in (".yaml", ".yml") or not target.is_file():
+        raise NotAllowed("点検データ（bridge/ の .yaml）ではありません")
+    return target, rel
+
+
+def _photo_names(p: Path) -> list[str]:
+    d = p / "photos"
+    return sorted(f.name for f in d.iterdir() if f.is_file() and f.suffix.lower() in (".jpg", ".jpeg", ".png")) if d.is_dir() else []
+
+
+def _bridge_view(request: Request, folder: str, p: Path, rel: str, got: dict, now: dict, seen: str, error: str = ""):
+    others = [f.relative_to(p).as_posix() for f in bridge.data_files(p)]
+    return templates.TemplateResponse(request, "bridge.html", _ctx(
+        request, folder=folder, path=rel, v=got["fields"], sheets=got["sheets"], locked=now["locked"], used=now["used"], seen=seen, error=error,
+        B=bridgeedit, components=bridge.COMPONENTS, situations=bridge.SITUATIONS, events=bridge.SPECIFIC_EVENTS, evals=bridge.EVAL,
+        soundness=bridge.SOUNDNESS, photos=_photo_names(p), others=[(o, bridge._bridge_name_of(p / o) or o) for o in others]))
+
+
+@app.get("/p/{folder}/bridge", response_class=HTMLResponse)
+def bridge_page(request: Request, folder: str, path: str):
+    """橋梁点検の点検データ（1橋）を画面で書く。"""
+    p = _project(request, folder)
+    target, rel = _bridge_file(p, path)
+    try:
+        now = bridgeedit.read(target)
+    except bridgeedit.NeedText as e:
+        return _redirect(f"/p/{quote(folder)}/edit?path={quote(rel)}", str(e), "err")
+    return _bridge_view(request, folder, p, rel, now, now, tableedit.digest(target))
+
+
+@app.post("/p/{folder}/bridge")
+def bridge_save(request: Request, folder: str, csrf: str = Form(""), path: str = Form(...), seen: str = Form(""), data: str = Form(""),
+                then: str = Form("")):
+    _check_csrf(request, csrf)
+    p = _project(request, folder)
+    target, rel = _bridge_file(p, path)
+    back = f"/p/{quote(folder)}/bridge?path={quote(rel)}"
+    try:
+        got = bridgeedit.clean(json.loads(data))
+        now = bridgeedit.read(target)
+    except ValueError:
+        return _redirect(back, "画面の内容を受け取れませんでした（保存していません）。開き直してください", "err")
+    try:
+        notes = bridgeedit.save(target, got, seen, set(_photo_names(p)))
+    except bridge.BridgeError as e:       # 書いた内容を消さずに、直すところを知らせる
+        got["fields"] = {**now["fields"], **got["fields"]}
+        return _bridge_view(request, folder, p, rel, got, now, seen, str(e))
+    store.audit(_user(request), "編集", folder, rel, _ip(request))
+    msg = "保存しました" + (f"（確認 {len(notes)}件：{'／'.join(notes[:3])}{' ほか' if len(notes) > 3 else ''}）" if notes else "")
+    level = "warn" if notes else "ok"
+    if then == "run":
+        try:
+            made = _run(p, "bridge", "", "", False)
+        except (ValueError, FileNotFoundError, KeyError, OSError) as e:
+            made, level = f"点検調書はできませんでした：{e}", "err"
+        store.audit(_user(request), "実行:bridge", folder, made[:300], _ip(request))
+        msg += "。" + made[:400]
+    return _redirect(back, msg, level)
+
+
 def _schedule_view(request: Request, folder: str, p: Path, data: dict, seen: str, error: str = ""):
     led = ledger.load(p)
     return templates.TemplateResponse(request, "schedule.html", _ctx(
@@ -661,6 +726,9 @@ def schedule_save(request: Request, folder: str, csrf: str = Form(""), seen: str
 def _source_link(folder: str, p: Path, source: str) -> str:
     """もとの記録を直す画面。業務台帳は台帳の画面、記録のファイルがあれば編集の画面。まだなければ業務の画面（作るボタン）。"""
     m = re.search(r"((?:drafts|schedule|delivery|quantities)/[^\s（）、*]+\.(?:csv|yaml))", source)
+    if "点検データ" in source:
+        first = next(iter(bridge.data_files(p)), None)
+        return f"/p/{quote(folder)}/bridge?path={quote(first.relative_to(p).as_posix())}" if first else f"/p/{quote(folder)}"
     if "工程" in source and (m is None or m.group(1) == schedule.FILE.as_posix()):
         return f"/p/{quote(folder)}/schedule"
     if m and (p / m.group(1)).is_file():

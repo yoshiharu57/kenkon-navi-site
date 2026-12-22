@@ -961,3 +961,62 @@ def test_schedule_edit_page(web):
     assert "書き方に誤りがあり" in taro.get(url).text
     hanako = _login(app, "hanako", "hanako-password-1")
     assert hanako.get(url).status_code == 403
+
+
+def test_bridge_edit_page(web):
+    """橋梁点検の点検データを画面で書く。変えていないところ・画面にない項目は変えない。誤りは保存せず、書いた内容を残す。"""
+    import html
+    import json
+    import shutil
+    from pathlib import Path
+    import yaml
+    from kenkon import bridge
+    from kenkon.web import bridgeedit, tableedit
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-010", "name": "架空橋梁点検", "kind": "橋梁点検"})
+    folder = "R8-010_架空橋梁点検"
+    p = store.projects_dir() / folder
+    f = p / "bridge" / "inspection.yaml"
+    shutil.copy(Path(__file__).parent.parent / "samples" / "bridge" / "bridge" / "inspection.yaml", f)
+    text = f.read_text(encoding="utf-8").replace("特記事項: 応急措置なし。", "特記事項: 応急措置なし。\n社内メモ: {担当: 二班}")
+    f.write_text(text.replace("定期点検者: 担当 一郎", "定期点検者: [架空設計, 担当 一郎]"), encoding="utf-8")
+    url, path = f"/p/{folder}/bridge", "bridge/inspection.yaml"
+    assert "サンプル橋</a>" in taro.get(f"/p/{folder}").text
+    page = taro.get(url, params={"path": path}).text
+    assert "Mg0101" in page and "診断（技術者記入）" in page and "架空の橋梁" not in page
+    before, now = bridge.load(f), bridgeedit.read(f)
+    assert now["locked"] == ["橋梁/定期点検者"]
+
+    def post(change=None, rows=None, seen=None, then=""):
+        fields = {k: v for k, v in now["fields"].items() if k not in now["locked"]} | (change or {})
+        data = {"@": fields, **now["sheets"], **(rows or {})}
+        return taro.post(url, data={"csrf": csrf, "path": path, "seen": seen or tableedit.digest(f), "then": then,
+                                    "data": json.dumps(data, ensure_ascii=False)}, follow_redirects=True)
+
+    assert "保存しました" in post().text and bridge.load(f) == before                # 何も変えなければ中身は同じ
+    doc = yaml.safe_load(f.read_text(encoding="utf-8"))
+    assert doc["社内メモ"] == {"担当": "二班"} and doc["橋梁"]["架設年度"] == 1978 and doc["橋梁"]["定期点検者"] == ["架空設計", "担当 一郎"]
+    assert f.read_text(encoding="utf-8").startswith("# 架空の橋梁による記入例")
+    seen = tableedit.digest(f)
+    for change, why in (({"橋梁/定期点検実施年月日": "10月ごろ"}, "日付として読めません"), ({"橋梁/橋梁名": ""}, "橋梁名"),
+                        ({"上部構造/技術的な評価（案）/地震": "D"}, "A / B / C"), ({"健全性の診断の区分（案）": "V"}, "I / II / III / IV")):
+        r = post({**change, "特記事項": "書きかけの文"})
+        assert why in r.text and "保存していません" in r.text and "書きかけの文" in r.text and tableedit.digest(f) == seen
+    rec = ["1", "Mg0201", "主桁", "亀裂", "新規", "活荷重、豪雨・出水", "P100.jpg、P101.jpg", ""]
+    r = post({"橋梁/定期点検実施年月日": "令和8年10月20日", "下部構造/技術的な評価（案）/地震": "", "その他（フェールセーフ）/技術的な評価（案）/地震": "B",
+              "上部構造/特定事象（案）/疲労": "有", "診断（技術者記入）/健全性の診断の区分": "III", "措置の方針（案）": "一行目\n二行目"},
+             {"上部構造": now["sheets"]["上部構造"][:1] + [rec]}, then="run")
+    assert "photos/ にない写真" in html.unescape(r.text) or "確認" in r.text
+    x = bridge.load(f)
+    up = x.components[0]
+    assert [c.name for c in x.components] == [c for c in bridge.COMPONENTS if c != "その他"]     # 足した構成要素は決まった順に
+    assert (up.records[1].photos, up.records[1].situations, up.events["疲労"]) == (["P100.jpg", "P101.jpg"], ["活荷重", "豪雨・出水"], "有")
+    assert x.components[1].evaluation["地震"] is None and x.measures == "一行目\n二行目" and str(x.bridge["定期点検実施年月日"]) == "2026-10-20"
+    assert x.final["健全性の診断の区分"] == "III" and not x.final.get("確定者") and list((p / "output").glob("点検記録様式_*.xlsx"))
+    assert "書き換えられています" in post(seen=seen).text
+    f.write_text("橋梁: {橋梁名: 架空橋}\n構成要素:\n  - {構成要素: 上部構造, 状態の記録: [{径間: 1, 色: 赤}]}\n", encoding="utf-8")
+    assert "画面の表にない項目" in taro.get(url, params={"path": path}).text              # 黙って落とさない
+    for ng in ("bridge/橋梁一覧.csv", "ledger.json", "bridge/ない.yaml", "../x.yaml"):
+        assert taro.get(url, params={"path": ng}).status_code == 403

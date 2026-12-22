@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% set name = v['橋梁/橋梁名'] or path %}
+{% block title %}{{ name }} の点検データ - 建コンナビ{% endblock %}
+{% macro text(key, label, hint='') %}<label>{{ label }}<input type="text" data-key="{{ key }}" value="{{ v[key] }}"{% if hint %} placeholder="{{ hint }}"{% endif %}{% if key in locked %} disabled title="一覧の形で書いてあるため、文字のまま編集で直す"{% endif %}></label>{% endmacro %}
+{% macro pick(key, label, options) %}<label>{{ label }}<select data-key="{{ key }}"><option value=""></option>{% for o, t in options %}<option value="{{ o }}"{% if v[key] == o %} selected{% endif %}>{{ t }}</option>{% endfor %}{% if v[key] and v[key] not in options | map('first') | list %}<option value="{{ v[key] }}" selected>{{ v[key] }}</option>{% endif %}</select></label>{% endmacro %}
+{% macro area(key, label) %}<label>{{ label }}<textarea rows="1" data-key="{{ key }}">{{ v[key] }}</textarea></label>{% endmacro %}
+{% macro sheet(id, cols, rows, lists={}) %}<div data-sheet="{{ id }}"><div class="sheet"><table class="list small"><thead><tr>{% for c in cols %}<th>{{ c }}</th>{% endfor %}<th></th></tr></thead><tbody>{% for r in rows + [none] %}<tr>{% for c in cols %}{% set x = r[loop.index0] if r else '' %}<td>{% if c in lists %}<input type="text" value="{{ x }}" aria-label="{{ c }}" list="{{ lists[c] }}">{% else %}<textarea rows="1" aria-label="{{ c }}">{{ x }}</textarea>{% endif %}</td>{% endfor %}<td><button type="button" class="link danger" data-row-delete>消す</button></td></tr>{% endfor %}</tbody></table></div><p><button type="button" class="link" data-row-add>＋ 行を足す</button></p></div>{% endmacro %}
+{% set yn = [('有', '有'), ('無', '無')] %}
+{% set ranks = [('I', 'I 健全'), ('II', 'II 予防保全段階'), ('III', 'III 早期措置段階'), ('IV', 'IV 緊急措置段階')] %}
+{% set abc = [('A', 'A'), ('B', 'B'), ('C', 'C')] %}
+{% block body %}
+<p><a href="/p/{{ folder | urlencode }}">← 業務に戻る</a>　<a href="/p/{{ folder | urlencode }}/edit?path={{ path | urlencode }}">文字のまま編集</a></p>
+<h1>{{ name }} の点検データ</h1>
+{% if others | length > 1 %}<p class="record-links">ほかの橋： {% for rel, n in others %}{% if rel != path %}<a href="?path={{ rel | urlencode }}">{{ n }}</a> {% endif %}{% endfor %}</p>{% endif %}
+{% if error %}<p class="msg err" role="alert">{{ error }}</p>{% endif %}
+<p class="note">{{ path }}　書いた内容から、点検調書・国交省の点検記録様式1〜3・報告書の表ができる（道路橋定期点検要領 令和6年3月）。「（案）」は担当者が書く案。区分の確定は、下の「診断（技術者記入）」に技術者が書く。</p>
+<datalist id="d-change">{% for x in ('進行', '変化なし', '新規') %}<option value="{{ x }}"></option>{% endfor %}</datalist>
+<datalist id="d-situation">{% for x in situations %}<option value="{{ x }}"></option>{% endfor %}</datalist>
+<datalist id="d-photo">{% for x in photos %}<option value="{{ x }}"></option>{% endfor %}</datalist>
+<datalist id="d-history">{% for x in ('点検', '調査', '補修', '補強') %}<option value="{{ x }}"></option>{% endfor %}</datalist>
+<form method="post" action="/p/{{ folder | urlencode }}/bridge" data-unsaved data-table-form>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="path" value="{{ path }}"><input type="hidden" name="seen" value="{{ seen }}"><input type="hidden" name="data" value="">
+  <h2>諸元（様式1）</h2>
+  <div class="fields">{% for k in B.SPEC %}{% set key = '橋梁/' ~ k %}{% if k == '代替路の有無' %}{{ pick(key, k, yn) }}{% elif k == '自専道or一般道' %}{{ pick(key, k, [('自専道', '自専道'), ('一般道', '一般道')]) }}{% elif k == '緊急輸送道路' %}{{ pick(key, k, [('一次', '一次'), ('二次', '二次'), ('三次', '三次'), ('市町村指定', '市町村指定'), ('指定無し', '指定無し')]) }}{% else %}{{ text(key, k, {'架設年度': '不明なら「不明」', '定期点検実施年月日': '例：2026-10-05', '全景写真': 'photos/ のファイル名'}.get(k, '')) }}{% endif %}{% endfor %}</div>
+  <h2>前回点検と履歴</h2>
+  <div class="fields">{{ text('前回点検/実施年月日', '前回の実施年月日', '例：2021-10-05') }}{{ pick('前回点検/健全性の診断の区分', '前回の区分（前回の点検調書から写す）', ranks) }}</div>
+  {{ sheet('履歴', B.HISTORY, sheets['履歴'], {'区分': 'd-history'}) }}
+  <h2>構成要素ごとの記録（様式1・様式2・様式3）</h2>
+  <p class="note">技術的な評価：{% for k, t in evals.items() %}{{ k }} {{ t }}{% if not loop.last %}／{% endif %}{% endfor %}。写真・想定する状況は「、」で区切って2つ以上書ける。{% if photos %}photos/ に写真 {{ photos | length }}枚。{% else %}photos/ に写真はまだない。{% endif %}</p>
+  {% for c in components %}<details class="part"{% if c in used or sheets[c] %} open{% endif %}><summary>{{ c }}{% if c not in used %}（まだ記録なし）{% endif %}</summary>
+    <div class="fields">{% for s in situations %}{{ pick(c ~ '/技術的な評価（案）/' ~ s, '評価（案）' ~ s, abc) }}{% endfor %}</div>
+    <div class="wide">{% for k in B.COMP_TEXT %}{% if k != 'その他の状況' or v[c ~ '/' ~ k] or v[c ~ '/技術的な評価（案）/その他'] %}{{ area(c ~ '/' ~ k, k) }}{% else %}{{ area(c ~ '/' ~ k, k ~ '（評価「その他」を書くときの内容。暴風など）') }}{% endif %}{% endfor %}</div>
+    <p><strong>状態の記録</strong></p>
+    {{ sheet(c, B.RECORD, sheets[c], {'前回との比較': 'd-change', '想定する状況': 'd-situation', '写真': 'd-photo'}) }}
+    <details><summary>この構成要素の特定事象（様式3。任意）</summary><div class="fields">{% for e in events %}{{ pick(c ~ '/特定事象（案）/' ~ e, e, yn) }}{% endfor %}</div></details>
+  </details>{% endfor %}
+  <h2>特定事象と区分の案（様式3）</h2>
+  <div class="fields">{% for e in events %}{% if e == 'その他' %}{{ text('特定事象（案）/' ~ e, e) }}{% else %}{{ pick('特定事象（案）/' ~ e, e, yn) }}{% endif %}{% endfor %}</div>
+  <div class="fields">{{ pick('健全性の診断の区分（案）', '健全性の診断の区分（案）', ranks) }}</div>
+  <div class="wide">{% for k in B.WHOLE_TEXT if k != '健全性の診断の区分（案）' %}{{ area(k, k) }}{% endfor %}</div>
+  <section class="engineer"><h2>診断（技術者記入）</h2>
+  <p class="note">知識と技能を有する技術者が確定した内容だけを書く。区分と確定者の両方を書くと、点検調書・報告書で確定した区分として扱う。</p>
+  <div class="fields">{{ pick(B.FINAL ~ '/健全性の診断の区分', '健全性の診断の区分', ranks) }}{{ text(B.FINAL ~ '/確定者', '確定者') }}{{ text(B.FINAL ~ '/確定日', '確定日', '例：2026-11-05') }}</div>
+  <details{% if v[B.FINAL ~ '/技術的な評価/橋（全体として）'] %} open{% endif %}><summary>技術的な評価の確定（例：活荷重B 地震B 豪雨・出水A。該当しない状況は －）</summary><div class="fields">{% for c in ('橋（全体として）',) + components %}{{ text(B.FINAL ~ '/技術的な評価/' ~ c, c) }}{% endfor %}</div></details></section>
+  <p class="fill-save"><button name="then" value="">保存する</button> <button name="then" value="run">保存して点検調書・国交省様式を作る</button></p>
+</form>
+<noscript><p class="msg warn">この画面は JavaScript が要ります。「文字のまま編集」を使ってください。</p></noscript>
+{% endblock %}

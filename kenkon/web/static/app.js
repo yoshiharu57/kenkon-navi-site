@@ -24,6 +24,10 @@ document.querySelectorAll("form[data-table-form]").forEach(function (form) {
   function fit(el) { if (el.tagName === "TEXTAREA") { el.style.height = "auto"; el.style.height = el.scrollHeight + 2 + "px"; } }
   function changed() { form.dispatchEvent(new Event("input", { bubbles: true })); }
   form.querySelectorAll("textarea").forEach(fit);
+  form.querySelectorAll("textarea[data-key]").forEach(function (el) { el.addEventListener("input", function () { fit(el); }); });
+  form.querySelectorAll("details").forEach(function (d) {      // 閉じていた間は高さを測れないので、開いたときに合わせる
+    d.addEventListener("toggle", function () { d.querySelectorAll("textarea").forEach(fit); });
+  });
   var sheets = Array.from(form.querySelectorAll("[data-sheet]"));
   sheets.forEach(function (sheet) {
     var body = sheet.querySelector("tbody");
@@ -64,6 +68,11 @@ document.querySelectorAll("form[data-table-form]").forEach(function (form) {
   form.addEventListener("submit", function () {
     var named = {};
     sheets.forEach(function (s) { named[s.getAttribute("data-sheet")] = rows(s); });
+    var single = form.querySelectorAll("[data-key]");      // 表のほかの欄（点検データの諸元など）
+    if (single.length) {
+      named["@"] = {};
+      single.forEach(function (f) { if (!f.disabled) { named["@"][f.getAttribute("data-key")] = f.value; } });
+    }
     form.elements.data.value = JSON.stringify("" in named ? named[""] : named);
   });
 });
