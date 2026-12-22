@@ -1163,8 +1163,36 @@ def references_words(request: Request, kind: str, name: str):
     roster = {re.sub(r"\s+", "", a) for a in references.allowed_words(store.projects_dir())}
     rows = [{"word": w, "count": ctx.get(w, {}).get("count", 0), "contexts": ctx.get(w, {}).get("contexts", []),
              "allowed": re.sub(r"\s+", "", w) in roster} for w in words]
+    people = references.person_like(d, words, references.allowed_words(store.projects_dir()))
     return templates.TemplateResponse(request, "reference_words.html", _ctx(request, kind=kind, name=d.name, text=text,
-                                                                            review=references.review_status(d), rows=rows))
+                                                                            review=references.review_status(d), rows=rows,
+                                                                            people=people))
+
+
+@app.post("/references/words/people")
+def references_words_people(request: Request, csrf: str = Form(""), kind: str = Form(...), name: str = Form(...),
+                            to: str = Form(""), words: list[str] = Form([])):
+    """見直しの画面の「氏名らしい言葉」を、写さない言葉か写してよい言葉に足す。"""
+    _check_csrf(request, csrf)
+    me = _admin(request)
+    d = _ref_dir(kind, name)
+    if not d.is_dir():
+        raise NotAllowed("参考報告書が見つかりません")
+    words = [w.strip() for w in words if w.strip()]
+    back = f"/references/words?kind={quote(kind)}&name={quote(d.name)}"
+    if not words:
+        return _redirect(back, "足す言葉を選んでください", "err")
+    if to == "allowed":
+        added, _ = references.add_allowed(store.projects_dir(), words)
+        store.audit(me, "写してよい言葉の編集", detail="、".join(added), ip=_ip(request))
+        return _redirect(back, f"写してよい言葉に {len(added)}語を足しました（{'、'.join(added)}）")
+    path = d / references.WORDS_NAME
+    have = {re.sub(r"\s+", "", w) for w in references.read_words(path)}
+    new = [w for w in words if re.sub(r"\s+", "", w) not in have]
+    text = path.read_text(encoding="utf-8-sig") if path.exists() else ""
+    path.write_text(text.rstrip("\n") + ("\n" if text.strip() else "") + "\n".join(new) + "\n", encoding="utf-8-sig")
+    store.audit(me, "写さない言葉の編集", detail=f"{kind}/{d.name}: {'、'.join(new)}", ip=_ip(request))
+    return _redirect(back, f"写さない言葉に {len(new)}語を足しました（{'、'.join(new)}）")
 
 
 @app.post("/references/words")

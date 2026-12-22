@@ -5250,3 +5250,17 @@ def test_reference_word_contexts(tmp_path):
     assert got["架空川大橋"]["count"] == 2 and got["架空川大橋"]["contexts"][0].startswith("報告書.pdf p.1：")
     assert got["試験 一郎"]["count"] == 1 and "p.2" in got["試験 一郎"]["contexts"][0]
     assert got["無い言葉"] == {"count": 0, "contexts": []}
+
+
+def test_reference_person_like_words(tmp_path):
+    """本文の「姓 名」の形の言葉（よくある姓で始まるもの）を、写さない言葉・写してよい言葉にないものだけ候補に出す。
+    「関 連」「荒川 縦断図」のような言葉のかけらは出さない。"""
+    from kenkon import references
+    d = references.root(tmp_path) / "設計" / "架空設計_サンプル1"
+    (d / references.TEXT_DIR).mkdir(parents=True)
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    (d / references.TEXT_DIR / "報告書.txt").write_text(
+        "===== 報告書.pdf p.1 =====\n地図 佐藤 試郎 宅\n関 連法規\n荒川 縦断図\n高橋 試一\n===== 報告書.pdf p.2 =====\n佐藤　試郎\n", encoding="utf-8")
+    got = references.person_like(d, existing=["高橋 試一"], allowed=["高橋"])
+    assert [(g["word"], g["count"]) for g in got] == [("佐藤 試郎", 2)] and got[0]["context"].startswith("報告書.pdf p.1：")
+    assert references.person_like(d, existing=[], allowed=["佐藤試郎"])[0]["word"] == "高橋 試一"   # 姓だけが写してよい言葉でも氏名は出す

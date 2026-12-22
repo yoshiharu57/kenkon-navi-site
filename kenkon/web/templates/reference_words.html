@@ -11,6 +11,20 @@
   <label class="check"><input type="checkbox" name="reviewed" value="1"> 見直した（ほかの業務の業務名・地名・氏名などが残っていないか、社内の人の氏名が入っていないかを確かめた）</label>
   <button>保存</button>
 </form>
+{% if people %}
+<h2>氏名らしい言葉（候補）</h2>
+<p class="note">本文の「姓 名」の形の言葉で、写さない言葉にも写してよい言葉にもないもの（よくある姓で始まるものだけ）。地図・名簿の住民や関係者の氏名なら「写さない言葉に足す」、社内の人の氏名なら「写してよい言葉に足す」。どちらでもなければ何もしない。</p>
+<form method="post" action="/references/words/people" class="stack">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="name" value="{{ name }}">
+  <table>
+    <tr><th></th><th>言葉</th><th>回数</th><th>はじめに出てくるところ</th></tr>
+    {% for p in people %}
+    <tr><td><input type="checkbox" name="words" value="{{ p.word }}"></td><td>{{ p.word }}</td><td>{{ p.count }}</td><td>{{ p.context }}</td></tr>
+    {% endfor %}
+  </table>
+  <p><button name="to" value="words">選んだ言葉を写さない言葉に足す</button> <button name="to" value="allowed">選んだ言葉を写してよい言葉に足す（社内の人）</button></p>
+</form>
+{% endif %}
 {% if rows %}
 <h2>言葉ごとの出てくるところ（見直しの手がかり）</h2>
 <p class="note">参考報告書の本文に出てくる回数と、はじめのページの前後の文字。社内の人の氏名なら「写してよい言葉」に足す。0回の言葉は表紙・図面の画像の中にあるか、言葉のかけら。</p>

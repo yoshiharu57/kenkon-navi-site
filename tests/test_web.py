@@ -487,12 +487,24 @@ def test_references_page(web):
     assert "見直した後に言葉が変わった" in admin.get("/references").text
     page = admin.get("/references/words", params={"kind": "設計", "name": name}).text
     assert "言葉ごとの出てくるところ" in page and "架空町" in page
+    # 氏名らしい言葉（候補）を写さない言葉・写してよい言葉に足す
+    (d / references.TEXT_DIR / "報告書.txt").write_text("===== 報告書.pdf p.1 =====\n地図 佐藤 試郎 宅\n設計 鈴木 試子\n", encoding="utf-8")
+    page = admin.get("/references/words", params={"kind": "設計", "name": name}).text
+    assert "氏名らしい言葉（候補）" in page and "佐藤 試郎" in page and "鈴木 試子" in page
+    r = admin.post("/references/words/people", data={"csrf": csrf, "kind": "設計", "name": name, "to": "words", "words": ["佐藤 試郎"]},
+                   follow_redirects=True)
+    assert "写さない言葉に 1語を足しました" in r.text and "佐藤 試郎" in references.read_words(d / references.WORDS_NAME)
+    r = admin.post("/references/words/people", data={"csrf": csrf, "kind": "設計", "name": name, "to": "allowed", "words": ["鈴木 試子"]},
+                   follow_redirects=True)
+    assert "写してよい言葉に 1語を足しました" in r.text and "氏名らしい言葉（候補）" not in r.text
+    assert taro.post("/references/words/people", data={"csrf": csrf, "kind": "設計", "name": name, "to": "words",
+                                                       "words": ["x"]}).status_code == 403
     # 写してよい言葉（社内の技術者の氏名など）
     assert taro.get("/references/allowed").status_code == 403
     assert "写してよい言葉" in admin.get("/references/allowed").text
     r = admin.post("/references/allowed", data={"csrf": csrf, "text": "# 説明\r\n架空町\r\n", "drop": "1"}, follow_redirects=True)
     assert "写してよい言葉を保存しました" in r.text and "架空町" in r.text
-    assert references.read_words(d / references.WORDS_NAME) == ["架空川大橋"]
+    assert references.read_words(d / references.WORDS_NAME) == ["架空川大橋", "佐藤 試郎"]
     # 削除（PDF・参考報告書）
     r = admin.post("/references/delete", data={"csrf": csrf, "kind": "設計", "name": name, "file": "報告書.pdf"}, follow_redirects=True)
     assert "報告書.pdf を削除しました" in r.text and not (d / "報告書.pdf").exists()
