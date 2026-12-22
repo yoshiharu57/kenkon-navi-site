@@ -90,3 +90,9 @@ button.small { padding: 2px 8px; font-size: 12px; }
 .sheet input,.sheet textarea{width:100%;box-sizing:border-box;border-color:transparent;background:transparent;font-size:13px;resize:none;overflow:hidden}
 .sheet input:focus,.sheet textarea:focus{border-color:var(--navy);background:#fff}
 .record-links a{display:inline-block;margin:4px 14px 4px 0}
+.sheet-scroll{overflow-x:auto;margin-bottom:12px}
+.gantt{border-collapse:collapse;font-size:12px}
+.gantt th,.gantt td{border:1px solid var(--line);padding:2px 4px;text-align:center;min-width:14px}
+.gantt tbody th{text-align:left;white-space:nowrap;font-weight:normal;background:#fff}
+.gantt td.on{background:var(--navy)}.gantt td.off{background:#fff}
+.short{max-width:640px}

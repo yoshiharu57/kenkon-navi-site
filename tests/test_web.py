@@ -913,3 +913,51 @@ def test_table_edit_covers_records(tmp_path):
     assert t.read(f) == (["協力者", "再委託の内容"], [["架空社", "測量"]])
     t.save(f, [["架空社", "印刷"]], t.digest(f))
     assert f.read_bytes().startswith(b"\xef\xbb\xbf") and t.read(f)[1] == [["架空社", "印刷"]]
+
+
+def test_schedule_edit_page(web):
+    """業務工程を画面の表で書く。誤りがあれば保存せず、書いた内容を残して知らせる。「,」や「[ 」を含む名前も読める形で書く。"""
+    import json
+    from kenkon import ledger, schedule
+    from kenkon.web import tableedit
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-009", "name": "町道工程線設計", "kind": "設計"})
+    folder = "R8-009_町道工程線設計"
+    p = store.projects_dir() / folder
+    url = f"/p/{folder}/schedule"
+    assert "履行期間（着手・完了）" in taro.get(url).text            # 台帳に履行期間がなければ台帳へ
+    d = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    d.update({"履行期間": {"着手": "2026-10-01", "完了": "2027-03-19"}, "業務内容": [{"項目": "橋梁設計, 下部工: A1", "数量": 1, "単位": "橋"}]})
+    (p / "ledger.json").write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    f = p / schedule.FILE
+    page = taro.get(url).text
+    assert "橋梁設計, 下部工: A1" in page and "[要確認：打合せの時期]" in page and not f.exists()
+    good = {"作業": [["計画準備", "令和8年10月1日", "2026/10/15", ""], ["橋梁設計, 下部工: A1", "2026-10-16", "2027-02-10", "節目 [2回]: 照査"], ["", "", "", ""]],
+            "打合せ": [["着手時", "2026-10-05"]], "照査": []}
+
+    def post(data, seen="", then=""):
+        return taro.post(url, data={"csrf": csrf, "seen": seen, "data": json.dumps(data, ensure_ascii=False), "then": then}, follow_redirects=True)
+
+    for bad, why in (({**good, "作業": [["計画準備", "10月ごろ", "", ""]]}, "日付として読めません"),
+                     ({**good, "作業": [["計画準備", "2026-10-20", "2026-10-01", ""]]}, "終了が開始より前"),
+                     ({**good, "打合せ": [["", "2026-10-05"]]}, "名称を書いてください")):
+        r = post(bad)
+        assert why in r.text and "保存していません" in r.text and not f.exists()
+    assert 'value="10月ごろ"' in post({**good, "作業": [["計画準備", "10月ごろ", "", ""]]}).text   # 書いた内容は残す
+    r = post(good, then="run")
+    assert "保存しました" in r.text and (p / "output" / "業務工程表.xlsx").exists() and 'class="on"' in r.text
+    sch = schedule.load(p, ledger.load(p))
+    assert [(t.name, str(t.start), t.note) for t in sch.tasks] == [("計画準備", "2026-10-01", ""), ("橋梁設計, 下部工: A1", "2026-10-16", "節目 [2回]: 照査")]
+    assert "書き換えられています" in post(good).text                  # 古い画面からの保存
+    assert "表を受け取れませんでした" in post({"作業": []}).text
+    f.write_text("# 担当が書いた注記\n" + f.read_text(encoding="utf-8"), encoding="utf-8")
+    post(good, tableedit.digest(f))
+    assert "# 担当が書いた注記" in f.read_text(encoding="utf-8")
+    f.write_text("作業:\n  - {名称: a, 開始: , 終了: , 色: 赤}\n", encoding="utf-8")   # 表にない項目は黙って落とさない
+    assert "画面の表にない項目" in taro.get(url).text
+    f.write_text("作業: [", encoding="utf-8")
+    assert "書き方に誤りがあり" in taro.get(url).text
+    hanako = _login(app, "hanako", "hanako-password-1")
+    assert hanako.get(url).status_code == 403

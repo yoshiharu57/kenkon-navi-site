@@ -18,43 +18,52 @@ document.querySelectorAll("form[data-unsaved]").forEach(function (form) {
   window.addEventListener("beforeunload", function (e) { if (dirty) { e.preventDefault(); } });
 });
 // 記録の表：行を足す・消す、Excel からの貼り付け、送るときに表を1つにまとめる
+// 表が1つなら行の一覧、名前つきの表（data-sheet="作業" など）なら 名前 → 行の一覧 を data に入れて送る
 document.querySelectorAll("form[data-table-form]").forEach(function (form) {
-  var body = form.querySelector("[data-table] tbody");
-  var blank = body.rows[body.rows.length - 1].cloneNode(true);
   function fields(row) { return Array.from(row.querySelectorAll("input, textarea")); }
-  function addRow() { var row = blank.cloneNode(true); body.appendChild(row); return row; }
-  function changed() { form.dispatchEvent(new Event("input", { bubbles: true })); }
   function fit(el) { if (el.tagName === "TEXTAREA") { el.style.height = "auto"; el.style.height = el.scrollHeight + 2 + "px"; } }
+  function changed() { form.dispatchEvent(new Event("input", { bubbles: true })); }
   form.querySelectorAll("textarea").forEach(fit);
-  body.addEventListener("input", function (e) { fit(e.target); });
-  form.querySelector("[data-row-add]").addEventListener("click", function () { fields(addRow())[0].focus(); });
-  body.addEventListener("click", function (e) {
-    if (!e.target.hasAttribute("data-row-delete")) { return; }
-    var row = e.target.closest("tr");
-    var written = fields(row).some(function (f) { return f.value.trim(); });
-    if (written && !window.confirm("この行を消しますか（「保存する」を押すまでは元のまま残ります）")) { return; }
-    row.remove();
-    if (!body.rows.length) { addRow(); }
-    changed();
-  });
-  body.addEventListener("keydown", function (e) {      // Enter は送らずに下の行へ（日本語の変換中は除く）
-    if (e.key !== "Enter" || e.isComposing || !e.target.matches("input, textarea")) { return; }
-    e.preventDefault();
-    var row = e.target.closest("tr"), at = fields(row).indexOf(e.target);
-    fields(row.nextElementSibling || addRow())[at].focus();
-  });
-  body.addEventListener("paste", function (e) {
-    var text = (e.clipboardData || window.clipboardData).getData("text").replace(/\r\n?/g, "\n").replace(/\n$/, "");
-    if (!/[\t\n]/.test(text)) { return; }
-    e.preventDefault();
-    var row = e.target.closest("tr"), at = fields(row).indexOf(e.target);
-    text.split("\n").forEach(function (line, i) {
-      if (i) { row = row.nextElementSibling || addRow(); }
-      line.split("\t").forEach(function (v, k) { var f = fields(row)[at + k]; if (f) { f.value = v.trim(); fit(f); } });
+  var sheets = Array.from(form.querySelectorAll("[data-sheet]"));
+  sheets.forEach(function (sheet) {
+    var body = sheet.querySelector("tbody");
+    var blank = body.rows[body.rows.length - 1].cloneNode(true);
+    function addRow() { var row = blank.cloneNode(true); body.appendChild(row); return row; }
+    body.addEventListener("input", function (e) { fit(e.target); });
+    sheet.querySelector("[data-row-add]").addEventListener("click", function () { fields(addRow())[0].focus(); });
+    body.addEventListener("click", function (e) {
+      if (!e.target.hasAttribute("data-row-delete")) { return; }
+      var row = e.target.closest("tr");
+      var written = fields(row).some(function (f) { return f.value.trim(); });
+      if (written && !window.confirm("この行を消しますか（「保存する」を押すまでは元のまま残ります）")) { return; }
+      row.remove();
+      if (!body.rows.length) { addRow(); }
+      changed();
     });
-    changed();
+    body.addEventListener("keydown", function (e) {      // Enter は送らずに下の行へ（日本語の変換中は除く）
+      if (e.key !== "Enter" || e.isComposing || !e.target.matches("input, textarea")) { return; }
+      e.preventDefault();
+      var row = e.target.closest("tr"), at = fields(row).indexOf(e.target);
+      fields(row.nextElementSibling || addRow())[at].focus();
+    });
+    body.addEventListener("paste", function (e) {
+      var text = (e.clipboardData || window.clipboardData).getData("text").replace(/\r\n?/g, "\n").replace(/\n$/, "");
+      if (!/[\t\n]/.test(text)) { return; }
+      e.preventDefault();
+      var row = e.target.closest("tr"), at = fields(row).indexOf(e.target);
+      text.split("\n").forEach(function (line, i) {
+        if (i) { row = row.nextElementSibling || addRow(); }
+        line.split("\t").forEach(function (v, k) { var f = fields(row)[at + k]; if (f) { f.value = v.trim(); fit(f); } });
+      });
+      changed();
+    });
   });
+  function rows(sheet) {
+    return Array.from(sheet.querySelectorAll("tbody tr")).map(function (r) { return fields(r).map(function (f) { return f.value; }); });
+  }
   form.addEventListener("submit", function () {
-    form.elements.data.value = JSON.stringify(Array.from(body.rows).map(function (r) { return fields(r).map(function (f) { return f.value; }); }));
+    var named = {};
+    sheets.forEach(function (s) { named[s.getAttribute("data-sheet")] = rows(s); });
+    form.elements.data.value = JSON.stringify("" in named ? named[""] : named);
   });
 });

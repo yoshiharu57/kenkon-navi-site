@@ -5560,3 +5560,14 @@ def test_todo_fill(tmp_path):
     with pytest.raises(todo.TodoError):          # 画面を開いたあとに書き換わっていれば書かない
         todo.fill(f, {0: "x"}, set(), seen)
     assert f.read_text(encoding="utf-8") == text and todo.fill(f, {0: " "}, set(), todo.digest(f)) == (0, 0)
+
+
+def test_schedule_template_with_punctuated_names(tmp_path):
+    """業務内容の項目名に「,」「:」「[」「#」があっても、工程データのひな形が読める（名前が切れない）。"""
+    from kenkon import schedule
+    names = ["橋梁設計, 下部工", "設計: 本線", "[要確認：項目]", "A #1", "道路詳細設計（A）", "12", "はい", "{x}", 'a"b']
+    led = {"履行期間": {"着手": "2026-10-01", "完了": "2027-03-19"}, "業務内容": [{"項目": n} for n in names]}
+    f = tmp_path / schedule.FILE
+    f.parent.mkdir()
+    f.write_text(schedule.template(led), encoding="utf-8")
+    assert [t.name for t in schedule.load(tmp_path, led).tasks][1:len(names) + 1] == names

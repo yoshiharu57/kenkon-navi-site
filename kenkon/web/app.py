@@ -29,7 +29,7 @@ from fastapi.templating import Jinja2Templates
 
 from .. import __version__, outline, tables, todo, agenda, articles, kinds, deliverables, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, meeting_items, monthly, pdftext, photobook, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
-from . import store, tableedit
+from . import scheduleedit, store, tableedit
 
 HERE = Path(__file__).resolve().parent
 COOKIE = "kenkon_session"
@@ -616,9 +616,53 @@ def table_save(request: Request, folder: str, csrf: str = Form(""), path: str = 
     return _redirect(back, msg, level)
 
 
+def _schedule_view(request: Request, folder: str, p: Path, data: dict, seen: str, error: str = ""):
+    led = ledger.load(p)
+    return templates.TemplateResponse(request, "schedule.html", _ctx(
+        request, folder=folder, sheets=scheduleedit.SHEETS, data=data, seen=seen, error=error, period=led.period,
+        chart=scheduleedit.chart(p, led), exists=(p / schedule.FILE).is_file()))
+
+
+@app.get("/p/{folder}/schedule", response_class=HTMLResponse)
+def schedule_page(request: Request, folder: str):
+    """業務工程表の工程データ（作業・打合せ・照査の日）を画面の表で書く。"""
+    p = _project(request, folder)
+    target = p / schedule.FILE
+    try:
+        data = scheduleedit.read(p, ledger.load(p))
+    except scheduleedit.NeedText as e:
+        return _redirect(f"/p/{quote(folder)}/edit?path={quote(schedule.FILE.as_posix())}", str(e), "err")
+    except schedule.ScheduleError as e:
+        return _redirect(f"/p/{quote(folder)}/ledger", str(e), "err")
+    return _schedule_view(request, folder, p, data, tableedit.digest(target))
+
+
+@app.post("/p/{folder}/schedule")
+def schedule_save(request: Request, folder: str, csrf: str = Form(""), seen: str = Form(""), data: str = Form(""), then: str = Form("")):
+    _check_csrf(request, csrf)
+    p = _project(request, folder)
+    try:
+        got = scheduleedit.clean(json.loads(data))
+    except (ValueError, TypeError):
+        return _redirect(f"/p/{quote(folder)}/schedule", "表を受け取れませんでした（保存していません）。画面を開き直してください", "err")
+    try:
+        notes = scheduleedit.save(p, ledger.load(p), got, seen)
+    except schedule.ScheduleError as e:      # 書いた内容を消さずに、直すところを知らせる
+        return _schedule_view(request, folder, p, got, seen, str(e))
+    store.audit(_user(request), "編集", folder, schedule.FILE.as_posix(), _ip(request))
+    msg = "保存しました" + (f"（確認 {len(notes)}件：{'、'.join(notes[:3])}{' ほか' if len(notes) > 3 else ''}）" if notes else "")
+    if then == "run":
+        made = _run(p, "schedule", "", "", False)
+        store.audit(_user(request), "実行:schedule", folder, made[:300], _ip(request))
+        msg += "。" + made
+    return _redirect(f"/p/{quote(folder)}/schedule", msg, "warn" if notes else "ok")
+
+
 def _source_link(folder: str, p: Path, source: str) -> str:
     """もとの記録を直す画面。業務台帳は台帳の画面、記録のファイルがあれば編集の画面。まだなければ業務の画面（作るボタン）。"""
     m = re.search(r"((?:drafts|schedule|delivery|quantities)/[^\s（）、*]+\.(?:csv|yaml))", source)
+    if "工程" in source and (m is None or m.group(1) == schedule.FILE.as_posix()):
+        return f"/p/{quote(folder)}/schedule"
     if m and (p / m.group(1)).is_file():
         return f"/p/{quote(folder)}/{'table' if m.group(1).endswith('.csv') else 'edit'}?path={quote(m.group(1))}"
     if m and m.group(1).removeprefix("drafts/") in tableedit.TABLES:      # まだない記録は、空の表から書き始める
