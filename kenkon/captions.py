@@ -199,6 +199,12 @@ def _guess(token: str) -> str:
     return name + (f"（{arg.strip()}）" if arg.strip() else "")
 
 
+def _is_table(token: str) -> bool:
+    """題をつける表になる印か（〔業務概要：業務名〕 は値だけ、〔現地踏査：写真〕 は写真だけ）。"""
+    name, _, arg = token.strip("〔〕").replace(":", "：").partition("：")
+    return name not in _NO_TABLE and not (name == "業務概要" and arg and not re.search("[、,]", arg)) and not (name == "現地踏査" and arg)
+
+
 def _untitled(f: Path) -> list[Table]:
     from .locmap import _plain
     from .tables import _FOUND
@@ -216,7 +222,7 @@ def _untitled(f: Path) -> list[Table]:
             continue
         token = _FOUND.fullmatch(st)
         table = st.startswith("|") and not (i and lines[i - 1].strip().startswith("|"))
-        if (token and token.group(0).strip("〔〕").replace(":", "：").partition("：")[0] not in _NO_TABLE) or table:
+        if (token and _is_table(token.group(0))) or table:
             if not titled:
                 what = st if token else "表（" + "・".join(c.strip() for c in st.strip("|").split("|"))[:40] + "）"
                 title = _BY_HAND.match(hand[1]).group(1) if hand else _guess(st) if token else _plain(section)

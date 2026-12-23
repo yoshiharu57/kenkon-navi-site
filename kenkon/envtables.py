@@ -3,17 +3,21 @@
 - 確認記録（env/observations.csv）と重要種リスト（standards/environment/redlist.csv）から作る（確認種リスト・重要種照合と同じ）。
 - 重要種の確認位置は取扱注意なので、確認種・重要種の表には地点を出さない（確認時期だけ）。
 - 〔調査計画〕 は調査計画の一覧（drafts/調査計画.csv）の分類群・調査時期・期間・地点・手法・調査努力量・実施日。
+  〔調査計画：地点〕 のように列の名前を書くと、分類群・調査時期とその列だけの表になる（「、」で区切ると2列以上）。
 記録がないときは [要確認]。重要種かどうか・評価は技術者が確かめる。
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 SPECIES = "〔確認種一覧〕"
 COUNTS = "〔確認種数〕"
 IMPORTANT = "〔重要種一覧〕"
 PLAN = "〔調査計画〕"
+PLAN_RE = re.compile(r"〔調査計画(?:[：:]([^〔〕\n]+))?〕")
+PLAN_COLUMNS = ("分類群", "調査時期", "期間", "地点", "手法", "調査努力量", "実施日")
 TOKENS = (SPECIES, COUNTS, IMPORTANT, PLAN)
 _NO_OBS = "[要確認：確認記録（env/observations.csv）がない。現地調査の記録を書いてから Word にする]"
 
@@ -108,7 +112,7 @@ def important_markdown(project: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
-def plan_markdown(project: Path) -> str:
+def plan_markdown(project: Path, only: str = "") -> str:
     from . import envplan
     from .bridge import _wareki_text
     path = Path(project) / "drafts" / envplan.LIST_NAME
@@ -117,19 +121,27 @@ def plan_markdown(project: Path) -> str:
     plans = envplan.read_plan(path)
     if not plans:
         return f"[要確認：調査計画（drafts/{envplan.LIST_NAME}）に計画がない]"
-    lines = ["| 分類群 | 調査時期 | 期間 | 地点 | 手法 | 調査努力量 | 実施日 |", "|---|---|---|---|---|---|---|"]
+    names = [w for w in re.split(r"[、,]", re.sub(r"[\s　]+", "", only)) if w]
+    lost = [w for w in names if w not in PLAN_COLUMNS]
+    if lost:
+        return f"[要確認：調査計画の列「{'、'.join(lost)}」はない。{'・'.join(PLAN_COLUMNS)}から選ぶ]"
+    keep = [n for n, c in enumerate(PLAN_COLUMNS) if not names or n < 2 or c in names]
+    lines = ["| " + " | ".join(PLAN_COLUMNS[n] for n in keep) + " |", "|" + "---|" * len(keep)]
+    rows: list[str] = []
     for x in plans:
         span = "〜".join(_wareki_text(d) for d in (x.begin, x.end) if d)
         done = "、".join(_wareki_text(d.strip()) for d in x.done.replace("・", "、").split("、") if d.strip())
-        lines.append("| " + " | ".join(_cell(v) for v in (
+        cells = (
             x.group or "[要確認：分類群]", x.season or "[要確認：調査時期]", span or "[要確認：期間]", x.sites or "[要確認：地点]",
-            x.method or "[要確認：手法]", x.effort, done)) + " |")
+            x.method or "[要確認：手法]", x.effort, done)
+        rows.append("| " + " | ".join(_cell(cells[n]) for n in keep) + " |")
+    lines += dict.fromkeys(rows) if names else rows      # 列を選んだとき、同じになった行は1つにする
     lines += ["", f"（調査計画（drafts/{envplan.LIST_NAME}）から）", "", "（調査時期・手法・地点は特記仕様書による）"]
     return "\n".join(lines) + "\n"
 
 
 def expand(text: str, project: Path, led=None) -> str:
-    for token, fn in ((SPECIES, species_markdown), (COUNTS, counts_markdown), (IMPORTANT, important_markdown), (PLAN, plan_markdown)):
+    for token, fn in ((SPECIES, species_markdown), (COUNTS, counts_markdown), (IMPORTANT, important_markdown)):
         if token in text:
             text = text.replace(token, fn(Path(project)).rstrip("\n"))
-    return text
+    return PLAN_RE.sub(lambda m: plan_markdown(Path(project), m.group(1) or "").rstrip("\n"), text)

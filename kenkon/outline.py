@@ -535,6 +535,24 @@ def summary_checklist(title: str, led) -> list[str]:
     return out
 
 
+# 業務台帳の値を1つだけ書く節 → 〔業務概要：…〕 の項目
+_FIELDS = {"業務名": "業務名", "業務名称": "業務名", "委託業務名": "業務名", "件名": "業務名", "業務番号": "業務番号", "委託番号": "業務番号",
+           "業務箇所": "業務箇所", "業務範囲": "業務箇所", "調査範囲": "業務箇所", "点検範囲": "業務箇所", "履行期間": "履行期間", "業務期間": "履行期間",
+           "委託期間": "履行期間", "履行期限": "履行期間", "発注者": "発注者", "発注者名": "発注者", "委託者": "発注者",
+           "受注者": "受注者", "受注者名": "受注者", "受託者": "受注者"}
+
+
+def _in_method(heads: list, i: int) -> bool:
+    """「実施方法」の見出しの下にある節か。"""
+    level = heads[i].level
+    for h in reversed(heads[:i]):
+        if h.level < level:
+            if method.TITLES.fullmatch(re.sub(r"[\s　]+", "", h.title)):
+                return True
+            level = h.level
+    return False
+
+
 def prefill(title: str, project: Path, led) -> list[str] | None:
     """見出しの題名が業務の目的・業務概要・業務項目などなら、特記仕様書・業務台帳から写した本文。当たらなければ None。
     写すだけ（判断しない）。資料にない値は [要確認]。"""
@@ -545,7 +563,11 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
         if not text:
             return (method.aims(project, led) or None) if led is not None and t != "目的" else None
         return [text + f"（{src}）", "", "[要確認：特記仕様書の文をそのまま写した。業務の目的として足りるか技術者が確かめる]", ""]
-    if t == "業務概要":
+    one = _FIELDS.get(t)
+    if one:
+        return [f"〔業務概要：{one}〕", "", "（Word にするとき、業務台帳・会社情報の値に置き換わる）", ""] + (
+            ["[要確認：業務台帳の業務箇所を入れた。業務範囲として足りなければ、起終点・延長などを書く。確かめたらこの行を消す]", ""] if t in ("業務範囲", "調査範囲", "点検範囲") else [])
+    if t in ("業務概要", "業務の概要"):
         return ["〔業務概要〕", "", "（Word にするとき、業務台帳の業務名・業務番号・業務箇所・履行期間・業務内容・発注者と会社名の表に置き換わる。"
                 "変更契約で台帳を直せば表も変わる）", ""]
     if t in ("業務項目", "業務内容", "実施項目"):
@@ -564,7 +586,7 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
     if t in ("貸与資料", "借用資料", "貸与資料一覧"):
         return ["〔貸与資料〕", "",
                 "（Word にするとき、貸与資料管理簿（drafts/貸与資料管理簿.csv）、なければ業務台帳の貸与資料の表に置き換わる）", ""]
-    if re.fullmatch(r"(?:業務の?|業務実施の?|調査の?|点検の?)?(?:実施)?(?:フローチャート|フロー図?|の?流れ)", t):
+    if re.fullmatch(r"(?:業務の?|業務実施の?|調査の?|点検の?)?(?:実施)?(?:フロー?チャート|フロー図?|の?流れ|作業手順)|作業(?:手順|フロー)", t):
         return ["〔業務フロー〕", "",
                 "[要確認：作業の順番、照査と打合せの時期が今回の業務に合っているか技術者が確かめる（直すときは、画面の「記録の表に書く」の「業務のフローチャート」）。確かめたらこの行を消す]", ""]
     if method.TITLES.fullmatch(t):
@@ -639,8 +661,18 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
             return [token, "", f"（Word にするとき、{what}に置き換わる）", ""]
     if re.fullmatch(r"(?:打合せ)?協議(?:・指示)?事項(?:の(?:整理|一覧|処理))?|協議・指示事項(?:の(?:整理|一覧|処理))?|指示事項(?:一覧)?", t):
         return ["〔協議事項〕", "", "（Word にするとき、協議・指示事項の処理一覧（drafts/協議事項一覧.csv）の表に置き換わる。対応状況は技術者が書く）", ""]
-    if re.fullmatch(r"(?:関係機関|関係官公庁|関係者|地元)(?:との)?協議(?:の(?:経緯|記録|結果|状況))?|関係機関協議(?:経緯|記録|結果)", t):
+    if re.fullmatch(r"(?:関係機関|関係官公庁|関係者|地元)(?:との)?協議(?:の(?:経緯|記録|結果|状況))?|関係機関協議(?:経緯|記録|結果)|(?:関係|関連)機関(?:との|協議・)調整", t):
         return ["〔関係機関協議〕", "", "（Word にするとき、関係者との協議の記録（drafts/関係者との協議.csv）の表に置き換わる）", ""]
+    if get("業務区分") == "設計" and (m := re.fullmatch(r"概算数量計算書|(?:概算)?数量計算書?(?:及び|・|と)(概算(?:工事|事業|工)費)", t)):
+        from . import estimate
+        return ["〔数量集計表〕", "", *([estimate.TOKEN, ""] if m[1] else []),
+                "（Word にするとき、数量計算データ（quantities/*.yaml）からプログラムで集計した数量集計表" + ("と、概算工事費の表" if m[1] else "") + "に置き換わる）", "",
+                "[要確認：数量計算書そのものは「数量計算書を作る」の Excel を綴じる。ほかに書くこと（算出の範囲・基準など）があれば書き、なければこの行を消す]", ""]
+    if re.fullmatch(r"テクリス(?:登録|への登録|の登録)?", t):
+        return ["業務実績情報システム（テクリス）に基づき作成した「登録のための確認のお願い」について監督職員の確認を受け、次の期限までに登録機関に登録申請する"
+                "（栃木県業務委託共通仕様書 第1110条第3項）。", "",
+                "- 受注時：契約締結後15日（休日等を除く）以内", "- 登録内容の変更時：変更があった日から15日（休日等を除く）以内",
+                "- 完了時：業務完了後15日（休日等を除く）以内", "", "[要確認：契約金額100万円以上の業務が対象。特記仕様書に別の定めがないか確かめる。確かめたらこの行を消す]", ""]
     if re.search(r"数量(?:総括|集計)表?|工事数量|概算数量|数量表$", t) and not binder_of(t):
         return ["〔数量集計表〕", "",
                 "（Word にするとき、数量計算データ（quantities/*.yaml）からプログラムで集計した数量集計表に置き換わる。"
@@ -650,9 +682,13 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
                                (r"確認種数|出現種数", "〔確認種数〕", "確認記録から数えた分類群・時期ごとの確認種数"),
                                (r"^重要種(?:一覧|リスト|の確認状況|の確認結果)?$|重要な種", "〔重要種一覧〕", "確認記録と重要種リストを照合した重要種の一覧（確認位置は出さない）"),
                                (r"^調査(?:計画|工程|日程|実施状況|実施日)$|^調査時期(?:及び|・)?(?:調査)?(?:地点|手法)?$|^(?:現地)?調査実施(?:概要|状況)$|^実施日$",
-                                "〔調査計画〕", "調査計画の一覧の表（分類群・調査時期・期間・地点・手法・実施日）")):
+                                "〔調査計画〕", "調査計画の一覧の表（分類群・調査時期・期間・地点・手法・実施日）"),
+                               (r"^調査(?:箇所|地点|位置)(?:・範囲|及び範囲|一覧)?$", "〔調査計画：地点〕", "調査計画の一覧の地点の表"),
+                               (r"^調査(?:方法|手法)(?:及び(?:調査)?努力量)?$", "〔調査計画：手法、調査努力量〕", "調査計画の一覧の手法・調査努力量の表"),
+                               (r"^調査項目$", "〔調査計画：期間〕", "調査計画の一覧の分類群・調査時期・期間の表")):
         if env_job and re.search(words, t):
-            return [token, "", f"（Word にするとき、{what}に置き換わる）", ""]
+            return [token, "", f"（Word にするとき、{what}に置き換わる）", ""] + (
+                ["[要確認：表のほかに書くこと（地点の選び方・調査のしかたなど）があれば書き、なければこの行を消す]", ""] if "：" in token else [])
     if bridge_job and re.search(r"損傷(?:状況)?一覧|損傷の(?:状況|一覧)|変状一覧|変状の状況", t):
         return ["〔損傷一覧〕", "", "（Word にするとき、点検データの状態の記録（様式2）の表に置き換わる）", ""]
     cond = "設計条件" if get("業務区分") in ("設計", None, "") else "調査条件"
@@ -1304,6 +1340,8 @@ def _build(project_dir: str | Path, ref: str = "", file: str = "", force: bool =
             if nxt is None or nxt.level <= h.level:
                 ref_page = f"p.{h.page}" if unit == "p." else f"{h.page}枚目のシート"
                 pf = prefill(h.title, project, led) if h.level > 1 else binder(h.title)
+                if pf is None and led is not None and _in_method(mine, i):
+                    pf = method.section(h.title, project, led) or None
                 bound = h.level == 1 and pf is not None
                 if h.level == 1 and pf is None:   # 節のない章でも、表の差し込み（〔設計条件〕など）になる題名なら使う
                     pf2 = prefill(h.title, project, led)
@@ -1313,6 +1351,8 @@ def _build(project_dir: str | Path, ref: str = "", file: str = "", force: bool =
                     pf = [survey.TOKEN, "", "（Word にするとき、現地踏査の記録（drafts/現地踏査の記録.csv）の表と写真に置き換わる）", "",
                           f"[要確認：表のほかに書くこと（地形・周辺の状況のまとめ、設計上の課題など）を書く{'。目安（' + g + '）' if g else ''}。"
                           f"書き方は参考報告書 {r.name}「{doc.pdf.name}」{ref_page} を参考にする（内容は写さない）。踏査の予定を書く節なら、上の印を消して本文を書く]", ""]
+                if pf is None and survey.PHOTO_TITLES.fullmatch(re.sub(r"[\s　]+", "", h.title)) and survey.TOKEN not in out:
+                    pf = [survey.PHOTOS, "", "（Word にするとき、現地踏査の記録（drafts/現地踏査の記録.csv）の写真と題に置き換わる。踏査の写真でなければ、上の印を消して〔写真：ファイル名〕を書く）", ""]
                 if pf is None and handover.TITLES.fullmatch(re.sub(r"[\s　]+", "", h.title)):
                     pf = [handover.TOKEN, "", "（Word にするとき、申し送り事項の一覧（drafts/申し送り事項.csv）の表に置き換わる。申し送り先で絞るときは〔申し送り事項：施工〕のように書く）", "",
                           f"[要確認：表のほかに書くこと（課題の背景など）があれば書く。書き方は参考報告書 {r.name}「{doc.pdf.name}」{ref_page} を参考にする（内容は写さない）。確かめたらこの行を消す]", ""]
@@ -1429,7 +1469,7 @@ def _plan(project: Path, led, r, doc, name: str, heads: list[Heading], force: bo
         out += table_md(h, unit)
         nxt = heads[i + 1] if i + 1 < len(heads) else None
         if nxt is None or nxt.level <= h.level:
-            pf = prefill(h.title, project, led)
+            pf = prefill(h.title, project, led) or (method.section(h.title, project, led) if _in_method(heads, i) else None)
             if pf:
                 out += pf
                 res.filled += 1

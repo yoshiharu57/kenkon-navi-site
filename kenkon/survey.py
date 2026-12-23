@@ -20,8 +20,10 @@ OUT_NAME = "現地踏査報告書.docx"
 COLUMNS = ("踏査日", "地点", "項目", "確認したこと", "設計への反映", "貸与資料との相違", "写真")
 KINDS = ("地形・地質", "土地利用・用地", "既設構造物", "支障物件・埋設物", "交通", "河川・排水", "環境・景観", "施工条件", "その他")
 TOKEN = "〔現地踏査〕"
+PHOTOS = "〔現地踏査：写真〕"      # 踏査の記録の写真だけ（「現地写真」の節）
+PHOTO_TITLES = re.compile(r"(?:現地|現況|踏査)(?:の)?写真(?:集|一覧)?")
 NONE = ("なし", "無", "無し", "ない")
-TITLES = re.compile(r"現地踏査(?:の?(?:結果|概要|結果報告|結果の(?:報告|整理|まとめ)))?|踏査結果|現地踏査写真(?:集)?")
+TITLES = re.compile(r"現地踏査(?:の?(?:結果|概要|結果報告|結果の(?:報告|整理|まとめ)))?|踏査結果|現地踏査写真(?:集)?|現地調査結果")
 
 
 class SurveyError(ValueError):
@@ -141,7 +143,17 @@ def markdown(project: Path) -> str:
     return "\n".join(out) + "\n"
 
 
+def photos_markdown(project: Path) -> str:
+    try:
+        files = list(dict.fromkeys(f for x in items_of(project) for f in x.files))
+    except (SurveyError, OSError, csv.Error) as e:
+        return f"[要確認：現地踏査の記録（{e}）]"
+    return f"〔写真：{'、'.join(files)}〕" if files else f"[要確認：現地踏査の記録（drafts/{LIST_NAME}）に写真がない。写真のファイル名を「写真」の欄に書く]"
+
+
 def expand(text: str, project: Path) -> str:
+    if PHOTOS in text:
+        text = text.replace(PHOTOS, photos_markdown(Path(project)))
     return text.replace(TOKEN, markdown(Path(project)).rstrip("\n")) if TOKEN in text else text
 
 

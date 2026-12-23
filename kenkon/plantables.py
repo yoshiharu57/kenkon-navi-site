@@ -1,5 +1,6 @@
 """業務計画書・報告書の 〔業務項目〕〔貸与資料〕 を表に置き換える。
 
+- 〔業務概要〕：業務台帳の値の表。〔業務概要：履行期間〕 のように項目を1つ書くと値だけの文、「、」で区切るとその行だけの表。
 - 〔業務項目〕：業務台帳の業務内容（項目・数量・単位・備考）。数量は台帳からそのまま写す（計算しない）。
 - 〔使用する主な機器〕：行政情報の流出防止対策の機器の一覧（drafts/情報管理_機器.csv。パソコン・記録媒体）と、
   設計条件・調査条件の一覧の「計算プログラム」の行。現地作業の機器（点検車・測量機器など）は技術者が本文に書く。
@@ -9,12 +10,14 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 ITEMS = "〔業務項目〕"
 LOANS = "〔貸与資料〕"
 EQUIPMENT = "〔使用する主な機器〕"
 OVERVIEW = "〔業務概要〕"
+OVERVIEW_RE = re.compile(r"〔業務概要(?:[：:]([^〔〕\n]+))?〕")
 OTHERS = "〔その他の事項〕"
 CONTACT = "〔連絡体制〕"
 
@@ -108,7 +111,7 @@ def _real(v) -> str:
     return "" if not t or t.startswith("[") else t
 
 
-def overview_markdown(project: Path, led=None) -> str:
+def overview_markdown(project: Path, led=None, only: str = "") -> str:
     from . import ledger
     from .docx_writer import company_info
     led = led if led is not None else ledger.load(Path(project))
@@ -123,6 +126,14 @@ def overview_markdown(project: Path, led=None) -> str:
             ("業務内容", work or "[要確認：業務内容]"),
             ("発注者", _real(led.get("発注者")) or "[要確認：発注者]"),
             ("受注者", _real(company_info().get("会社名")) or "[要確認：会社名]")]
+    names = [w for w in re.split(r"[、,]", re.sub(r"[\s　]+", "", only)) if w]
+    if names:
+        lost = [w for w in names if w not in dict(rows)]
+        if lost:
+            return f"[要確認：業務概要の項目「{'、'.join(lost)}」はない。{'・'.join(x for x, _ in rows)}から選ぶ]"
+        if len(names) == 1:
+            return dict(rows)[names[0]] + "\n"
+        rows = [(x, y) for x, y in rows if x in names]
     return "\n".join(["| 項目 | 内容 |", "|---|---|"] + [f"| {x} | {_cell(y)} |" for x, y in rows] + ["", "（業務台帳から）"]) + "\n"
 
 
@@ -178,8 +189,7 @@ def expand(text: str, project: Path, led=None) -> str:
         text = text.replace(ITEMS, items_markdown(Path(project), led).rstrip("\n"))
     if OTHERS in text:
         text = text.replace(OTHERS, others_markdown(Path(project), led).rstrip("\n"))
-    if OVERVIEW in text:
-        text = text.replace(OVERVIEW, overview_markdown(Path(project), led).rstrip("\n"))
+    text = OVERVIEW_RE.sub(lambda m: overview_markdown(Path(project), led, m.group(1) or "").rstrip("\n"), text)
     if CONTACT in text:
         text = text.replace(CONTACT, contact_markdown(Path(project), led).rstrip("\n"))
     if EQUIPMENT in text:

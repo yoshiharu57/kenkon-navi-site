@@ -242,6 +242,24 @@ def guide(title: str, project: Path, led, limit: int = 260) -> str:
     return ""
 
 
+def section(title: str, project: Path, led) -> list[str]:
+    """「実施方法」の下に並ぶ項目ごとの節（「現地調査」「報告書作成」など）の下書き。特記仕様書の業務内容の説明、なければ
+    共通仕様書の条の文を写す。どちらにもなければ空。"""
+    from . import outline
+    items, name = outline.work_items(project)
+    items = [i for i in items if not _repeated(project, name, i)]
+    mine = next((i for i in items if spectext._same(i, title)), None) or next(
+        (i for i in items if any(spectext._same(x, title) for x in re.split("[・、]", i))), title)      # 「調査計画・計画準備」の項目の「計画準備」
+    text, src = spec_texts(project, [*items, mine], name).get(mine), f"特記仕様書（{Path(name).stem}）の業務内容"
+    if not text:
+        got = next((g for _, k in kinds_of(led, items) for w in k.works
+                    if spectext._same(w, title) and (g := spectext.find(k.part, k.article, w))), None)
+        if not got:
+            return []
+        text, src = got.paras, f"共通仕様書{got.ref}"
+    return [*_body(text), "", f"[要確認：{src}の「{title}」の文を写した。今回の現場・条件に合わせた進め方に{CONFIRM}]", ""]
+
+
 # ---- 実施方法 ----
 
 def markdown(project: Path, led) -> list[str]:
