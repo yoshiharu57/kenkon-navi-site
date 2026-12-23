@@ -139,3 +139,4 @@ main:has(.with-paper){max-width:1760px}
 @media (max-width:1000px){.with-paper{grid-template-columns:minmax(0,1fr)}.paper{position:static;order:-1}.paper-page{max-height:55vh}}
 .top nav a,.top nav button,.brand{white-space:nowrap}
 @media (max-width:1200px){.top,.top nav{flex-wrap:wrap}}
+@media (max-width:760px){.grid{grid-template-columns:minmax(0,1fr)}}.grid>*{min-width:0}
