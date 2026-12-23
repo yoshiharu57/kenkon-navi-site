@@ -1441,3 +1441,51 @@ def test_captions_page(web):
     fix = lambda token: taro.post(f"{url}/fix", data={"csrf": csrf, "seen": seen, f"r:{f.name}|{n}|3": token}, follow_redirects=True).text  # noqa: E731
     assert "選ばれていません" in fix("") and "1か所を印に直しました" in fix("〔表番号：設計の条件〕") and "書き換えています" in fix("〔表番号：設計の条件〕")
     assert "条件は〔表番号：設計の条件〕による。" in f.read_text(encoding="utf-8")
+
+
+def test_ledger_beside_paper(web):
+    """業務台帳：資料のページを横に見る。項目に「、」があっても切れず、ほかの人の保存を黙って上書きしない。"""
+    import json
+    from test_kenkon import _map_pdf
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-031", "name": "台帳の業務", "kind": "設計"})
+    folder = "R8-031_台帳の業務"
+    p, url = store.projects_dir() / folder, f"/p/{folder}/ledger"
+    assert "data-paper=" not in taro.get(url).text and "この画面の横で" in taro.get(url).text      # 資料がまだない
+    _map_pdf(p / "input" / "設計書.pdf")
+    (p / "input" / "_text").mkdir(exist_ok=True)
+    (p / "input" / "_text" / "別.txt").write_text("x", encoding="utf-8")
+    page = taro.get(url).text
+    assert '<option value="input/設計書.pdf">設計書.pdf</option>' in page and "_text" not in page
+    see = lambda no, f="input/設計書.pdf": taro.get(f"{url}/page", params={"file": f, "page": no})  # noqa: E731
+    d = see(1).json()
+    assert (d["no"], d["total"], d["image"], d["text"]) == (1, 3, True, "") and "まだ取り出していません" in d["note"]
+    (p / "input" / "_text" / "設計書.txt").write_text(
+        "===== 設計書.pdf p.1 =====\n業務名 <b>架空</b>\n\n===== 設計書.pdf p.2 =====\n\n\n===== 設計書.pdf p.3 =====\n数量\n", encoding="utf-8")
+    assert see(1).json()["text"] == "業務名 <b>架空</b>" and "スキャン" in see(2).json()["note"] and see(99).json()["no"] == 3
+    for ng in ("ledger.json", "../ledger.json", "input/_text/設計書.txt", "input/ない.pdf"):
+        assert see(1, ng).status_code == 403
+    (p / "input" / "壊れ.pdf").write_bytes(b"x")
+    assert "開けません" in see(1, "input/壊れ.pdf").json()["note"]
+
+    seen = re.search(r'name="seen" value="(\w+)"', page).group(1)
+    form = {"csrf": csrf, "seen": seen, "業務番号": "R8-031", "業務名": "台帳の業務", "業務区分": "設計", "打合せ回数": "3",
+            "打合せ時期": "着手時、中間（2回、うち1回は現地）、納入時",
+            "data": json.dumps([["平面、縦断設計", "1,200", "m", "幅員 6.0m, 片側"], ["", "", "", ""], ["照査", "", "", ""]], ensure_ascii=False)}
+    r = taro.post(url, data=form, follow_redirects=False)
+    assert r.status_code == 303
+    data = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    assert data["業務内容"] == [{"項目": "平面、縦断設計", "数量": 1200, "単位": "m", "備考": "幅員 6.0m, 片側"},
+                            {"項目": "照査", "数量": None, "単位": "", "備考": ""}]
+    assert data["打合せ"] == {"回数": 3, "時期": ["着手時", "中間（2回、うち1回は現地）", "納入時"]}
+    # 開いた後にほかの人が保存していた：保存せず、書いた内容を画面に残す。確かめてもう一度押せば保存する
+    r = taro.post(url, data={**form, "業務名": "あとの人の業務名"}, follow_redirects=False)
+    assert r.status_code == 200 and "まだ保存していません" in r.text and 'value="あとの人の業務名"' in r.text
+    assert json.loads((p / "ledger.json").read_text(encoding="utf-8"))["業務名"] == "台帳の業務"
+    again = re.search(r'name="seen" value="(\w+)"', r.text).group(1)
+    assert taro.post(url, data={**form, "seen": again, "業務名": "あとの人の業務名"}, follow_redirects=False).status_code == 303
+    assert json.loads((p / "ledger.json").read_text(encoding="utf-8"))["業務名"] == "あとの人の業務名"
+    before = (p / "ledger.json").read_bytes()
+    assert "受け取れません" in taro.post(url, data={"csrf": csrf, "data": "{壊れ"}, follow_redirects=True).text and (p / "ledger.json").read_bytes() == before

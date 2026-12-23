@@ -145,6 +145,16 @@ def pages(path: Path) -> list[Page]:
     return sorted(out, key=lambda x: (0 if x.word and x.picture else 1 if x.likely and x.picture else 2 if x.word else 3, x.chars if x.word else 0, x.no))
 
 
+def count(path: Path) -> int:
+    """ページ数。"""
+    with _lock:
+        doc = _open(path)
+        try:
+            return len(doc)
+        finally:
+            doc.close()
+
+
 def _coloured(im) -> bool:
     """色のついたところが 0.3% 以上あるか（地図・着色した図面。白黒の文章・表と見分ける目安）。"""
     from PIL import ImageChops

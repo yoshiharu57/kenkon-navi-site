@@ -1,10 +1,15 @@
 {% extends "base.html" %}
+{% block title %}業務台帳 - 建コンナビ{% endblock %}
+{% macro line(r) %}<tr>{% for c in cols %}<td class="{{ 'num' if c in ('数量', '単位') }}"><input type="text" value="{{ r[loop.index0] if r else '' }}" aria-label="業務内容の{{ c }}"></td>{% endfor %}<td><button type="button" class="link danger" data-row-delete>消す</button></td></tr>{% endmacro %}
 {% block body %}
 <p><a href="/p/{{ folder | urlencode }}">← 業務に戻る</a></p>
 <h1>業務台帳</h1>
+{% if error %}<p class="msg err">{{ error }}</p>{% endif %}
 {% if issues %}<ul class="issues">{% for i in issues %}<li class="{{ 'err' if i.level == 'エラー' else 'warn' }}">[{{ i.level }}] {{ i.item }}：{{ i.message }}</li>{% endfor %}</ul>{% else %}<p class="msg ok">確認事項はありません。</p>{% endif %}
-<form method="post" action="/p/{{ folder | urlencode }}/ledger" class="grid">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
+<p class="note">{% if papers %}右の資料（input/）を見ながら書ける。契約金額・日付・数量は、資料のとおりに写して見直す。{% else %}発注者資料に設計書・特記仕様書（PDF など）を入れると、この画面の横で見ながら書ける。{% endif %}</p>
+<div class="{{ 'with-paper' if papers }}">
+<form method="post" action="/p/{{ folder | urlencode }}/ledger" class="grid" data-unsaved data-table-form>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="seen" value="{{ seen }}"><input type="hidden" name="data" value="">
   <label>業務番号<input name="業務番号" value="{{ d.get('業務番号', '') }}"></label>
   <label>業務名<input name="業務名" value="{{ d.get('業務名', '') }}"></label>
   <label>発注者<input name="発注者" value="{{ d.get('発注者', '') }}"></label>
@@ -14,10 +19,13 @@
   <label>契約金額（円。テクリス登録の要否に使う）<input name="契約金額" value="{{ d.get('契約金額') if d.get('契約金額') is not none else '' }}" inputmode="numeric"></label>
   <label>着手（YYYY-MM-DD）<input name="着手" value="{{ (d.get('履行期間') or {}).get('着手', '') }}" pattern="\d{4}-\d{2}-\d{2}"></label>
   <label>完了（YYYY-MM-DD）<input name="完了" value="{{ (d.get('履行期間') or {}).get('完了', '') }}" pattern="\d{4}-\d{2}-\d{2}"></label>
-  <label class="span">業務内容（1行に「項目, 数量, 単位, 備考」）<textarea name="業務内容" rows="6">{{ work }}</textarea></label>
+  <div class="span" data-sheet data-source="業務内容"><p class="label">業務内容（特記仕様書・設計書の項目名・数量のとおりに。Excel からの貼り付けもできる）</p><div class="sheet"><table class="list small">
+    <thead><tr>{% for c in cols %}<th>{{ c }}</th>{% endfor %}<th></th></tr></thead>
+    <tbody>{% for r in work %}{{ line(r) }}{% endfor %}{% for _ in range(2) %}{{ line(none) }}{% endfor %}</tbody>
+  </table></div><p><button type="button" class="link" data-row-add>＋ 行を足す</button></p></div>
   <label class="span">適用基準（1行に1つ。名称と版を書く）<textarea name="適用基準" rows="4">{{ (d.get('適用基準') or []) | join('\n') }}</textarea></label>
   <label>打合せ回数<input name="打合せ回数" value="{{ (d.get('打合せ') or {}).get('回数', '') if (d.get('打合せ') or {}).get('回数') is not none else '' }}"></label>
-  <label>打合せ時期（読点区切り）<input name="打合せ時期" value="{{ ((d.get('打合せ') or {}).get('時期') or []) | join('、') }}"></label>
+  <label>打合せ時期（「、」区切り）<input name="打合せ時期" value="{{ ((d.get('打合せ') or {}).get('時期') or []) | join('、') }}"></label>
   <label>主任技術者<input name="主任技術者" value="{{ (d.get('体制') or {}).get('主任技術者', '') }}"></label>
   <label>照査技術者<input name="照査技術者" value="{{ (d.get('体制') or {}).get('照査技術者', '') }}"></label>
   <label class="span">担当技術者（読点区切り、8名まで。照査技術者は兼ねられない）<input name="担当技術者" value="{{ ((d.get('体制') or {}).get('担当技術者') or []) | join('、') }}"></label>
@@ -31,4 +39,13 @@
   <label class="span">出典（1行に「項目: 資料名 p.ページ」）<textarea name="出典" rows="4">{{ sources }}</textarea></label>
   <button class="span">保存して検証</button>
 </form>
+{% if papers %}<aside class="paper" data-paper="/p/{{ folder | urlencode }}">
+  <p class="paper-bar"><select data-paper-file aria-label="見る資料">{% for f in papers %}<option value="{{ f }}">{{ f[6:] }}</option>{% endfor %}</select>
+    <button type="button" class="link" data-paper-go="-1">← 前</button> <span data-paper-no></span> <button type="button" class="link" data-paper-go="1">次 →</button>
+    <button type="button" class="link" data-paper-turn>回す</button> <button type="button" class="link" data-paper-zoom>大きくする</button></p>
+  <p class="paper-bar"><button type="button" data-paper-source disabled>このページを出典に書く</button> <span class="note" data-paper-target>左の欄を押してから使う</span></p>
+  <div class="paper-page" tabindex="0" aria-label="資料のページ"><img alt="" hidden></div>
+  <p class="note" data-paper-note></p><details hidden><summary>このページの文字（写せる）</summary><pre></pre></details>
+</aside>{% endif %}
+</div>
 {% endblock %}

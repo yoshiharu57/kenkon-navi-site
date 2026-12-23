@@ -128,3 +128,14 @@ code.pick{user-select:all}
 .cap-title { min-width: 18rem; }
 .cap-title input { width: 100%; max-width: none; }
 .cap-title select { width: 100%; max-width: 28rem; }
+.sheet td.num{min-width:70px;width:90px}.grid .label{margin:0 0 4px}
+main:has(.with-paper){max-width:1760px}
+.with-paper{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start}
+.paper{position:sticky;top:8px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px 12px}
+.paper-bar{margin:4px 0;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}.paper-bar select{max-width:260px}
+.paper-page{overflow:auto;max-height:74vh;border:1px solid var(--line);background:#eef1f6;text-align:center}
+.paper-page img{max-width:100%;max-height:73vh}.paper-page.big img{max-width:none;max-height:none;width:220%}
+.paper pre{white-space:pre-wrap;max-height:30vh;overflow:auto;font-size:13px}
+@media (max-width:1000px){.with-paper{grid-template-columns:minmax(0,1fr)}.paper{position:static;order:-1}.paper-page{max-height:55vh}}
+.top nav a,.top nav button,.brand{white-space:nowrap}
+@media (max-width:1200px){.top,.top nav{flex-wrap:wrap}}

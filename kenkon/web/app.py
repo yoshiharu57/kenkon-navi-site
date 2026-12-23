@@ -29,7 +29,7 @@ from fastapi.templating import Jinja2Templates
 
 from .. import __version__, captions, outline, tables, todo, agenda, articles, kinds, deliverables, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
-from . import bridgeedit, deliveryedit, formedit, mappingedit, photoedit, quantityedit, scheduleedit, store, tableedit
+from . import bridgeedit, deliveryedit, formedit, mappingedit, paper, photoedit, quantityedit, scheduleedit, store, tableedit
 
 HERE = Path(__file__).resolve().parent
 COOKIE = "kenkon_session"
@@ -1065,7 +1065,7 @@ def locmap_pdf(request: Request, folder: str, file: str, page: int = 0, rotate: 
 def locmap_image(request: Request, folder: str, file: str, page: int, rotate: int = 0, size: int = 300):
     p = _project(request, folder)
     target = _pdf(p, file)
-    st, size = target.stat(), 1400 if size > 300 else 300
+    st, size = target.stat(), 2400 if size > 1400 else 1400 if size > 300 else 300
     head = {"Cache-Control": "private, no-cache", "ETag": f'"{st.st_mtime_ns:x}-{st.st_size:x}-{page}-{rotate}-{size}"'}
     if request.headers.get("if-none-match") == head["ETag"]:
         return Response(status_code=304, headers=head)
@@ -1257,12 +1257,42 @@ def _num(v: str):
 def ledger_page(request: Request, folder: str):
     p = _project(request, folder)
     led = ledger.load(p)
-    d = led.data
-    work = "\n".join(", ".join(str(r.get(k) if r.get(k) is not None else "") for k in ("項目", "数量", "単位", "備考"))
-                     for r in d.get("業務内容") or [] if any(r.values()))
+    return _ledger_view(request, folder, p, led.data, led.issues, tableedit.digest(p / ledger.LEDGER_FILE))
+
+
+_WORK = ("項目", "数量", "単位", "備考")
+
+
+def _ledger_view(request: Request, folder: str, p: Path, d: dict, issues: list, seen: str, error: str = ""):
+    work = [[str(r.get(k) if r.get(k) is not None else "") for k in _WORK] for r in d.get("業務内容") or [] if any(r.values())]
     sources = "\n".join(f"{k}: {v}" for k, v in (d.get("出典") or {}).items())
     return templates.TemplateResponse(request, "ledger.html", _ctx(
-        request, folder=folder, d=d, issues=led.issues, kinds=ledger.BUSINESS_TYPES, work=work, sources=sources))
+        request, folder=folder, d=d, issues=issues, kinds=ledger.BUSINESS_TYPES, work=work, sources=sources, seen=seen, error=error,
+        cols=_WORK, papers=paper.files(p)))
+
+
+@app.get("/p/{folder}/ledger/page")
+def ledger_paper(request: Request, folder: str, file: str, page: int = 1):
+    """業務台帳の横に出す、発注者資料の1ページ（文字と全ページ数。絵は locmap/image）。"""
+    p = _project(request, folder)
+    if file not in paper.files(p):
+        raise NotAllowed("資料が見つかりません")
+    try:
+        return paper.page(p, _safe_path(p, file), page)
+    except locmap.LocmapError as e:
+        return {"no": 1, "total": 0, "text": "", "note": str(e), "image": False}
+
+
+def _items(text: str) -> list[str]:
+    """「、」で区切った言葉。かっこの中の「、」では分けない。"""
+    out, depth = [""], 0
+    for c in text:
+        depth = max(0, depth + (c in "（(") - (c in "）)"))
+        if c in "、，," and not depth:
+            out.append("")
+        else:
+            out[-1] += c
+    return [x.strip() for x in out if x.strip()]
 
 
 @app.post("/p/{folder}/ledger")
@@ -1281,13 +1311,17 @@ async def ledger_save(request: Request, folder: str):
     if "契約金額" in f:
         raw = f["契約金額"].replace(",", "").replace("円", "").strip()
         d["契約金額"] = _num(raw) if raw else None
-    work = []
-    for line in _lines(f.get("業務内容", "")):
-        cols = [c.strip() for c in re.split(r"[,，、\t]", line, maxsplit=3)] + ["", "", ""]
-        work.append({"項目": cols[0], "数量": _num(cols[1]), "単位": cols[2], "備考": cols[3]})
-    d["業務内容"] = work
+    if f.get("data"):        # 画面の表（項目に「、」があっても、そのまま残る）
+        try:
+            rows = [[str(c or "").strip() for c in r] + [""] * 4 for r in json.loads(f["data"])]
+        except (ValueError, TypeError):
+            return _redirect(f"/p/{quote(folder)}/ledger", "業務内容の表を受け取れませんでした（保存していません）。画面を開き直してください", "err")
+        d["業務内容"] = [{"項目": r[0], "数量": _num(r[1]), "単位": r[2], "備考": r[3]} for r in rows if any(r)]
+    elif "業務内容" in f:
+        rows = [[c.strip() for c in re.split(r"[,，、\t]", line, maxsplit=3)] + ["", "", ""] for line in _lines(f["業務内容"])]
+        d["業務内容"] = [{"項目": r[0], "数量": _num(r[1]), "単位": r[2], "備考": r[3]} for r in rows]
     d["適用基準"] = _lines(f.get("適用基準", ""))
-    d["打合せ"] = {"回数": _num(f.get("打合せ回数", "")), "時期": [s.strip() for s in re.split(r"[,，、]", f.get("打合せ時期", "")) if s.strip()]}
+    d["打合せ"] = {"回数": _num(f.get("打合せ回数", "")), "時期": _items(f.get("打合せ時期", ""))}
     team = dict(d.get("体制") or {})   # 画面にない体制の項目は残す
     team.update({"主任技術者": f.get("主任技術者", "").strip(), "照査技術者": f.get("照査技術者", "").strip(),
                  "担当技術者": [s.strip() for s in re.split(r"[,，、]", f.get("担当技術者", "")) if s.strip()],
@@ -1307,8 +1341,14 @@ async def ledger_save(request: Request, folder: str):
             k, v = re.split(r"[:：]", line, maxsplit=1)
             sources[k.strip()] = v.strip()
     d["出典"] = sources
-    (p / ledger.LEDGER_FILE).write_text(json.dumps(d, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    issues = ledger.validate(d)
+    issues, now = ledger.validate(d), tableedit.digest(p / ledger.LEDGER_FILE)
+    if "seen" in f and f["seen"] != now:      # 書いた内容は消さずに画面に残す
+        return _ledger_view(request, folder, p, d, issues, now, "まだ保存していません。この画面を開いた後に、ほかの人（またはAI担当）が業務台帳を書き換えています。"
+                            "別の画面で今の業務台帳を開いて見比べ、下の内容でよければもう一度「保存して検証」を押してください（今の業務台帳は下の内容に置き換わります）")
+    target = p / ledger.LEDGER_FILE
+    tmp = target.with_name(f".{target.name}.tmp")
+    tmp.write_text(json.dumps(d, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(target)
     store.audit(_user(request), "業務台帳の保存", folder, ip=_ip(request))
     errors = sum(1 for i in issues if i.level == "エラー")
     return _redirect(f"/p/{quote(folder)}/ledger", f"保存しました（エラー {errors}件、警告 {len(issues) - errors}件）",
@@ -1350,7 +1390,7 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         if not res:
             return "発注者資料に PDF・Word（.docx）・Excel（.xlsx）がありません" + old
         empty = [f"{d.stem}（p.{','.join(map(str, e))}）" for d, e in res if e and d.stem == d.stem.removesuffix("_docx").removesuffix("_xlsx")]
-        return f"{len(res)}件のファイル（PDF・Word・Excel）から文字を取り出しました" + (f"。文字が取れないページ：{'、'.join(empty)}（スキャン画像の可能性）" if empty else "") + old
+        return f"{len(res)}件のファイル（PDF・Word・Excel）から文字を取り出しました" + (f"。文字が取れないページ：{'、'.join(empty)}（スキャン画像の可能性。「台帳を開く」の画面で、ページの絵を見ながら書けます）" if empty else "") + old
     if action == "quantity":
         outs = quantity.run(p, draft=not final)
         return (f"数量計算書を{len(outs) - 1}件と{quantity.SUMMARY_NAME}を作成しました" if outs

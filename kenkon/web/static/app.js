@@ -130,3 +130,54 @@ document.querySelectorAll("form[data-crop]").forEach(function (form) {
   });
   draw();
 });
+// 業務台帳：発注者資料のページを横に出し、書いた欄の出典にそのページを足す
+document.querySelectorAll("[data-paper]").forEach(function (box) {
+  var base = box.dataset.paper, form = box.parentNode.querySelector("form"), file = box.querySelector("[data-paper-file]");
+  var img = box.querySelector("img"), area = box.querySelector(".paper-page"), note = box.querySelector("[data-paper-note]");
+  var words = box.querySelector("details"), write = box.querySelector("[data-paper-source]"), said = box.querySelector("[data-paper-target]");
+  var at = 1, total = 0, turns = {}, asked = 0, key = "";      // 向きはページごとに覚える（表紙だけ横向き、などがある）
+  var KEYS = { "着手": "履行期間", "完了": "履行期間", "打合せ回数": "打合せ", "打合せ時期": "打合せ", "主任技術者": "体制", "照査技術者": "体制", "担当技術者": "体制",
+    "個人情報管理責任者": "体制", "情報管理責任者": "体制", "監督職員の電話": "監督職員" };
+  function url(path, extra) { return base + path + "?file=" + encodeURIComponent(file.value) + "&page=" + at + (extra || ""); }
+  function picture() { img.src = url("/locmap/image", "&rotate=" + (turns[file.value + at] || 0) + "&size=" + (area.classList.contains("big") ? 2400 : 1400)); }
+  function show(no) {
+    var mine = ++asked;
+    at = no;
+    fetch(url("/ledger/page")).then(function (r) { if (!r.ok) { throw new Error(); } return r.json(); }).then(function (d) {
+      if (mine !== asked) { return; }      // 続けて押したときは、最後に押したページだけを出す
+      at = d.no; total = d.total;
+      box.querySelector("[data-paper-no]").textContent = total ? "p." + at + " / " + total : "";
+      note.textContent = d.note; words.hidden = !d.text; words.querySelector("pre").textContent = d.text;
+      if (!d.image) { words.open = true; }
+      area.hidden = img.hidden = !d.image;
+      if (d.image) { img.alt = file.value + " p." + at; picture(); }
+      area.scrollTop = 0;
+    }).catch(function () { if (mine === asked) { note.textContent = "資料を読めませんでした。画面を開き直してください"; } });
+  }
+  file.addEventListener("change", function () { show(1); });
+  box.querySelectorAll("[data-paper-go]").forEach(function (b) {
+    b.addEventListener("click", function () { var to = at + Number(b.dataset.paperGo); if (to >= 1 && to <= total) { show(to); } });
+  });
+  box.querySelector("[data-paper-turn]").addEventListener("click", function () { var k = file.value + at; turns[k] = ((turns[k] || 0) + 90) % 360; picture(); });
+  box.querySelector("[data-paper-zoom]").addEventListener("click", function () { this.textContent = area.classList.toggle("big") ? "全体を見る" : "大きくする"; picture(); });
+  form.addEventListener("focusin", function (e) {
+    var sheet = e.target.closest("[data-source]"), name = sheet ? sheet.dataset.source : e.target.name;
+    if (!name || name === "出典" || e.target.tagName === "BUTTON") { return; }
+    key = KEYS[name] || name; write.disabled = false; said.textContent = "書く項目：" + key;
+  });
+  write.addEventListener("click", function () {
+    var out = form.elements["出典"], page = file.selectedOptions[0].textContent.replace(/\.[^.\/]+$/, "") + " p." + at;
+    var lines = out.value.split("\n").filter(function (x) { return x.trim(); });
+    var hit = lines.findIndex(function (x) { return x.split(/[:：]/)[0].trim() === key; });
+    if (hit < 0) { lines.push(key + ": " + page); }
+    else {
+      var old = lines[hit].replace(/^[^:：]*[:：]\s*/, "").trim();
+      if (old.split("、").indexOf(page) >= 0) { said.textContent = key + " の出典には、もう書いてあります"; return; }
+      lines[hit] = key + ": " + (old ? old + "、" : "") + page;
+    }
+    out.value = lines.join("\n");
+    form.dispatchEvent(new Event("input", { bubbles: true }));
+    said.textContent = "出典に書きました：" + key + "（" + page + "）";
+  });
+  show(1);
+});
