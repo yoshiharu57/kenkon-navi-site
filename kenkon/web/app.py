@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, captions, outline, tables, todo, agenda, articles, kinds, deliverables, emergency, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, captions, outline, tables, todo, agenda, articles, kinds, deliverables, compare, emergency, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import bridgeedit, deliveryedit, formedit, mappingedit, paper, photoedit, quantityedit, scheduleedit, store, tableedit
 
@@ -587,6 +587,9 @@ def table_page(request: Request, folder: str, path: str):
     if rel == f"drafts/{flow.LIST_NAME}" and not any(any(r) for r in rows):
         steps, suggested, _ = flow.draft(p)
         rows, suggested = [s.row() for s in steps], suggested if steps else ""
+    if rel == f"drafts/{compare.LIST_NAME}" and not any(any(r) for r in rows):
+        names = compare.missing(p, [])
+        rows, suggested = [[r.get(c, "") for c in head] for r in compare.blank_rows(names)], "報告書の下書きの印" if names else ""
     if rel == f"drafts/{emergency.LIST_NAME}" and not any(any(r) for r in rows):
         rows, suggested = [c.row() for c in emergency.default()], "標準の区分"
     words = tableedit.choices(known, head, rows)
@@ -1612,6 +1615,13 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         res = emergency.run(p, draft=not final)
         return (f"{res.path.name} を作成しました（連絡先 {len(res.contacts)}件、[要確認] {res.pending}件）。現地に持って行く1枚です。連絡先は「記録の表に書く」の「緊急時の連絡先」で技術者が書いてください。"
                 "業務計画書には 〔緊急連絡体制〕 の印で入ります" + (f"。確認事項：{'／'.join(res.notes)}" if res.notes else ""))
+    if action == "compare":
+        res = compare.run(p, draft=not final)
+        added = f"下書きの印にある検討（{'、'.join(res.added)}）の行を足しました。" if res.added else ""
+        tail = f"。確認事項：{'／'.join(res.notes)}" if res.notes else ""
+        if res.path is None:
+            return f"{added}「記録の表に書く」の「比較検討」に、比べる案を1案1行で書いてから、もう一度押してください"
+        return f"{res.path.name} を作成しました（検討 {len(res.studies)}件、[要確認] {res.pending}件）。{added}報告書には 〔比較検討：検討の名前〕 の印で入ります{tail}"
     if action == "survey":
         res = survey.run(p, draft=not final)
         if res.path is None:

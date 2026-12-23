@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-from .. import (basis, bridge, changes, conditions, ecodesign, emergency, env, envplan, flow, incidents, infosec, inquiries, liaison, loans, meeting_items, monthly,
+from .. import (basis, bridge, changes, compare, conditions, ecodesign, emergency, env, envplan, flow, incidents, infosec, inquiries, liaison, loans, meeting_items, monthly,
                 photobook, planchange, privacy, repairs, sitework, subcontract, submittals, survey, thirdparty)
 
 MAX_ROWS = 2000
@@ -53,6 +53,12 @@ TABLES = {t.name: t for t in (
     Table(flow.LIST_NAME, "業務のフローチャート", flow.COLUMNS, "flow", ALL, move=True,
           note="上から順に、START から納品までの作業になる。内訳・照査・打合せは「、」で区切ると分かれて並ぶ（内訳には①②がつく）。"
                "業務計画書・報告書の 〔業務フロー〕 が、Word にするときこの図になる。まだ一覧がなければ、特記仕様書などから作った案を出す。"),
+    Table(compare.LIST_NAME, "比較検討", compare.COLUMNS, "compare", D, {compare.RANK: compare.RANKS, compare.ADOPT: (compare.YES, compare.NO)},
+          reuse=(compare.STUDY,), move=True,
+          note="比べる案を1案1行で書く。「検討」は何の比較か（橋梁形式・擁壁構造など。同じ比較の案は同じ名前）。"
+               "使わない項目は、すべての案で空欄にすると表に出ない。概算工事費は千円の数字だけを書く（比率は計算する）。"
+               "図は「報告書に入れる図」のファイル名。評価・採用・選定理由は技術者が決める。"
+               "報告書の 〔比較検討：橋梁形式〕 が、Word にするとき比較表になる。"),
     Table(survey.LIST_NAME, "現地踏査の記録", survey.COLUMNS, "survey", ALL, {"項目": survey.KINDS}, reuse=("地点",), move=True,
           note="現地で確かめたことを1件1行で書く。「設計への反映」「貸与資料との相違」は、なければ「なし」と書く。"
                "写真は、アップロードした写真のファイル名（P001.jpg など。いくつもあるときは「、」で区切る）。"

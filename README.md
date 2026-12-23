@@ -67,6 +67,7 @@ python -m kenkon env     projects/<業務フォルダ>                      # �
 python -m kenkon redlist <レッドリストのExcelのフォルダ>               # 重要種リスト（redlist.csv）を作り直す
 python -m kenkon form    projects/<業務フォルダ> [差し込み定義] [--draft drafts/打合せ記録簿.md]  # 発注者の様式（Excel）に差し込む
 python -m kenkon flow    projects/<業務フォルダ>                      # 業務のフローチャート（START から納品まで。照査・打合せつき）を作る
+python -m kenkon compare projects/<業務フォルダ>                      # 比較検討の記録（1案1行）から比較表を作る（工事費の比率を計算）
 python -m kenkon survey projects/<業務フォルダ>                       # 現地踏査の記録（表と写真）から現地踏査報告書を作る
 python -m kenkon emergency projects/<業務フォルダ>                    # 緊急時の連絡体制（連絡先の表と、事故発生からの連絡の順番の図）を作る
 python -m kenkon locmap  projects/<業務フォルダ> input/設計書.pdf --page 3  # 設計書の PDF から位置図を切り出し（見出し・ページ番号は除く）、業務計画書・報告書の下書きに入れる

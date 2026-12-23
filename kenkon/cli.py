@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import emergency, survey, flow, outline, tables, todo, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import emergency, survey, compare, flow, outline, tables, todo, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 
 
@@ -383,6 +383,18 @@ def cmd_emergency(a):
     res = emergency.run(_project(a.project), draft=not a.final)
     print(f"緊急時の連絡体制を出力しました: {res.path}（連絡先 {len(res.contacts)}件、[要確認] {res.pending}件）" + ("" if a.final else "（下書き表示つき）"))
     print(f"  連絡先は drafts/{emergency.LIST_NAME} に技術者が書いてください。業務計画書には 〔緊急連絡体制〕 の印で入ります")
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
+def cmd_compare(a):
+    res = compare.run(_project(a.project), draft=not a.final)
+    if res.added:
+        print(f"drafts/{compare.LIST_NAME} に、下書きの印にある検討の行を足しました: {'、'.join(res.added)}")
+    if res.path is None:
+        print(f"drafts/{compare.LIST_NAME} に、比べる案を1案1行で書いてください")
+    else:
+        print(f"比較検討表を出力しました: {res.path}（検討 {len(res.studies)}件、[要確認] {res.pending}件）" + ("" if a.final else "（下書き表示つき）"))
     for w in res.notes:
         print(f"  確認: {w}")
 
@@ -992,6 +1004,10 @@ def main(argv=None):
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_flow)
 
+    s = sub.add_parser("compare", help="比較検討の記録（1案1行）から比較表を作る（工事費の比率を計算する）")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_compare)
     s = sub.add_parser("survey", help="現地踏査の記録から現地踏査報告書を作る（共通仕様書 第1202条）")
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")

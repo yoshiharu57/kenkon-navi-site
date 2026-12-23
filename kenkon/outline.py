@@ -23,7 +23,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import method, references, survey
+from . import compare, method, references, survey
 from .report import OUTLINE
 
 RECORD = "参考にした報告書.md"
@@ -1311,6 +1311,10 @@ def _build(project_dir: str | Path, ref: str = "", file: str = "", force: bool =
                     else:
                         res.filled += 1
                     continue
+                what = compare.subject(h.title) if led is not None and led.get("業務区分") == "設計" else ""
+                if what:
+                    out += [f"〔比較検討：{what}〕", "", "（Word にするとき、比較検討の記録（drafts/比較検討.csv）の比較表と採用した案に置き換わる）", "",
+                            f"[要確認：「{what}」の案を比べる節なら、画面の「比較検討」の表に案を書く。比べる案がない節なら上の印を消す。確かめたらこの行を消す]", ""]
                 out += [f"[要確認：この{'章' if h.level == 1 else '節'}の本文を今回の業務台帳と資料から書く。"
                         f"書き方・表の形は参考報告書 {r.name}「{doc.pdf.name}」{ref_page} を参考にし、数値・名称・結論は写さない]", ""]
                 g = method.guide(h.title, project, led) if led is not None else ""
