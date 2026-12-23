@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import outline, tables, todo, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import flow, outline, tables, todo, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 
 
@@ -369,6 +369,14 @@ def cmd_tables(a):
     for t, fs in res.unknown.items():
         print(f"  確認: 置き換わらない印 {t}（{'、'.join(fs)}）。印の名前の書き違いか、業務台帳にない値")
     print(f"表の差し込みの確認を出力しました: {res.path}（印 {len(res.uses)}種類、表から出る [要確認] {res.pending}件）")
+
+
+def cmd_flow(a):
+    res = flow.run(_project(a.project), draft_mark=not a.final)
+    print(f"業務のフローチャートを出力しました: {res.path}（作業 {len(res.steps)}件、{res.source}{'から案を作った' if res.made else ''}）" + ("" if a.final else "（下書き表示つき）"))
+    print(f"  作業の順番、照査と打合せの時期は drafts/{flow.LIST_NAME} で技術者が直してください。業務計画書・報告書には 〔業務フロー〕 の印で入ります")
+    for w in res.notes:
+        print(f"  確認: {w}")
 
 
 def cmd_basis(a):
@@ -960,6 +968,11 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_basis)
+
+    s = sub.add_parser("flow", help="業務のフローチャート（START から納品まで。照査・打合せつき）を作る")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_flow)
 
     s = sub.add_parser("planchange", help="提出した業務計画書から業務台帳が変わった項目を一覧にする（変更業務計画書。共通仕様書 第1112条第3項）")
     s.add_argument("project")

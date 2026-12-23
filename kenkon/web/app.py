@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, captions, outline, tables, todo, agenda, articles, kinds, deliverables, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, captions, outline, tables, todo, agenda, articles, kinds, deliverables, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import bridgeedit, deliveryedit, formedit, mappingedit, paper, photoedit, quantityedit, scheduleedit, store, tableedit
 
@@ -583,11 +583,15 @@ def table_page(request: Request, folder: str, path: str):
         head, rows = tableedit.read(target)
     except tableedit.TableError as e:
         return _redirect(f"/p/{quote(folder)}/edit?path={quote(rel)}" if target.is_file() else f"/p/{quote(folder)}", str(e), "err")
+    suggested = ""
+    if rel == f"drafts/{flow.LIST_NAME}" and not any(any(r) for r in rows):
+        steps, suggested, _ = flow.draft(p)
+        rows, suggested = [s.row() for s in steps], suggested if steps else ""
     words = tableedit.choices(known, head, rows)
     cols = [{"name": c, "day": tableedit.is_day(c, target.name), "choices": words.get(c, ())} for c in head]
     return templates.TemplateResponse(request, "table.html", _ctx(
         request, folder=folder, path=rel, label=known.label if known else target.name, cols=cols, rows=rows, seen=tableedit.digest(target),
-        exists=target.is_file(), hint=known.note if known else "", action=known.action if known else "", button=progress.BUTTONS.get(known.action, "") if known else ""))
+        exists=target.is_file(), hint=known.note if known else "", move=bool(known and known.move), suggested=suggested, action=known.action if known else "", button=progress.BUTTONS.get(known.action, "") if known else ""))
 
 
 @app.post("/p/{folder}/table")
@@ -1597,6 +1601,11 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         bad = f"置き換わらない印 {len(res.unknown)}種類（{'、'.join(list(res.unknown)[:3])}）。" if res.unknown else ""
         return (f"{res.path.name} を作成しました（印 {len(res.uses)}種類、表から出る [要確認] {res.pending}件）。{bad}"
                 "表の値を直すときは、もとの記録（業務台帳・工程データ・設計条件の一覧など）を直してください")
+    if action == "flow":
+        res = flow.run(p, draft_mark=not final)
+        return (f"{res.path.name} を作成しました（作業 {len(res.steps)}件。" + (f"{res.source}から案を作り、drafts/{flow.LIST_NAME} に書きました" if res.made else f"drafts/{flow.LIST_NAME} から")
+                + "）。作業の順番、照査と打合せの時期は、「記録の表に書く」の「業務のフローチャート」で技術者が直してください。業務計画書・報告書には 〔業務フロー〕 の印で入ります"
+                + (f"。確認事項：{'／'.join(res.notes)}" if res.notes else ""))
     if action == "basis":
         res = basis.run(p, draft=not final)
         added = f"一覧（drafts/{basis.LIST_NAME}）に業務台帳の適用基準 {res.added}件を追加しました。" if res.added else ""

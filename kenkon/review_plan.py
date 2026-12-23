@@ -84,10 +84,10 @@ def expand(text: str, project: Path) -> str:
 
 def expand_all(text: str, project: Path) -> str:
     """Word にするときの差し込み（〔業務工程表〕〔照査計画〕、橋梁点検の表、〔設計条件〕〔調査条件〕）。"""
-    from . import basis, bridgetables, captions, conditions, delivery, envtables, photofig, plantables, quantity, recordtables, roadwork, schedule, staff
+    from . import basis, bridgetables, captions, conditions, delivery, envtables, flow, photofig, plantables, quantity, recordtables, roadwork, schedule, staff
     project = Path(project)
     text = expand(schedule.expand_meetings(schedule.expand(text, project), project), project)
-    for mod in (bridgetables, envtables, conditions, basis, delivery, staff, plantables, quantity, recordtables, roadwork, photofig, captions):
+    for mod in (bridgetables, envtables, conditions, basis, delivery, staff, plantables, quantity, recordtables, roadwork, flow, photofig, captions):
         text = mod.expand(text, project)
     return text
 
@@ -160,6 +160,7 @@ TABLE_SOURCES = {
     "〔数量集計表〕": ("quantities/*.yaml",),
     "〔協議事項〕": ("drafts/協議事項一覧.csv",),
     "〔業務内容の条〕": ("ledger.json",),
+    "〔業務フロー〕": ("drafts/業務フロー.csv", "ledger.json"),
     "〔関係機関協議〕": ("drafts/関係者との協議.csv",),
     "〔現地作業〕": ("drafts/現地作業.csv",),
     "〔写真": ("photos/写真台帳.csv",),

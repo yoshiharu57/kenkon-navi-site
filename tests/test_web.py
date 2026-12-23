@@ -1489,3 +1489,22 @@ def test_ledger_beside_paper(web):
     assert json.loads((p / "ledger.json").read_text(encoding="utf-8"))["業務名"] == "あとの人の業務名"
     before = (p / "ledger.json").read_bytes()
     assert "受け取れません" in taro.post(url, data={"csrf": csrf, "data": "{壊れ"}, follow_redirects=True).text and (p / "ledger.json").read_bytes() == before
+
+
+def test_flow_table(web):
+    """業務のフローチャートの一覧：まだなければ案を出し、保存すると一覧になる。行を上下に動かせる。"""
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-032", "name": "フロー", "kind": "設計"})
+    folder = "R8-032_フロー"
+    p, q = store.projects_dir() / folder, {"path": "drafts/業務フロー.csv"}
+    assert "まだ保存していない案" not in taro.get(f"/p/{folder}/table", params=q).text      # 業務内容が空なら案は出ない
+    assert "業務内容が空" in taro.post(f"/p/{folder}/run/flow", data={"csrf": csrf}, follow_redirects=True).text
+    taro.post(f"/p/{folder}/ledger", data={"csrf": csrf, "業務番号": "R8-032", "業務名": "フロー", "業務区分": "設計", "業務内容": "道路詳細設計, 1, 式", "打合せ回数": "3"})
+    page = taro.get(f"/p/{folder}/table", params=q).text
+    assert "まだ保存していない案" in page and "data-row-up" in page and "道路詳細設計" in page and not (p / "drafts" / "業務フロー.csv").exists()
+    assert "data-row-up" not in taro.get(f"/p/{folder}/table", params={"path": "drafts/使用する技術基準.csv"}).text
+    r = taro.post(f"/p/{folder}/run/flow", data={"csrf": csrf}, follow_redirects=True)
+    assert "業務フロー.docx を作成しました" in r.text and (p / "output" / "業務フロー.docx").is_file()
+    assert "まだ保存していない案" not in taro.get(f"/p/{folder}/table", params=q).text

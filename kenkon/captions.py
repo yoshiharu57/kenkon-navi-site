@@ -186,7 +186,7 @@ class Book:
     numbers: list[tuple[str, str, str]] = field(default_factory=list)    # (番号, 題, 文の中で引くときの印)
 
 
-_NO_TABLE = {"写真", "写真番号", "位置図", "図", "図番号", "表題", "表番号", "その他の事項"}
+_NO_TABLE = {"業務フロー", "写真", "写真番号", "位置図", "図", "図番号", "表題", "表番号", "その他の事項"}
 
 
 def _clean_title(t: str) -> str:

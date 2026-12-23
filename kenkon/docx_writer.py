@@ -17,7 +17,7 @@ from io import BytesIO
 from pathlib import Path
 
 from docx import Document
-from docx.enum.table import WD_TABLE_ALIGNMENT
+from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
 from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
@@ -25,6 +25,7 @@ from docx.shared import Mm, Pt, RGBColor
 
 from .ledger import Ledger
 from .captions import LINE as TABLE_TITLE
+from .flow import MARK as FLOW_MARK
 from .photofig import IMAGE
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -285,6 +286,84 @@ def _borders(table) -> None:
     tblPr.append(b)
 
 
+def _flow(doc: Document, rows: list[list[str]], font: str | None) -> None:
+    """業務のフローチャート（flow.py）。罫線の表で描く：左に照査・資料、中央に作業、右に打合せ。Word の中で文字を直せる。"""
+    from .flow import START, numbered, split
+    steps = [["", START, "", ""]] + [(r + [""] * 4)[:4] for r in rows]
+    sec = doc.sections[-1]
+    k = min(1.0, (sec.page_width - sec.left_margin - sec.right_margin) / Mm(160))
+    widths = [Mm(w * k) for w in (32, 9, 72, 9, 38)]
+    table = doc.add_table(rows=len(steps) * 2 - 1, cols=5)
+    table.style = None
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    table.autofit = False
+    for col, w in zip(table.columns, widths):
+        col.width = w
+
+    def write(cell, lines: list[str], size: float = 9, bold: bool = False, left: bool = False) -> None:
+        for n, t in enumerate(lines):
+            p = cell.paragraphs[0] if n == 0 else cell.add_paragraph()
+            p.alignment = WD_ALIGN_PARAGRAPH.LEFT if left and n else WD_ALIGN_PARAGRAPH.CENTER
+            p.paragraph_format.space_before = p.paragraph_format.space_after = Pt(0)
+            p.paragraph_format.line_spacing = 1.0
+            p.paragraph_format.first_line_indent = Pt(0)
+            if left and n:
+                p.paragraph_format.left_indent = Mm(4)
+            _add_inline(p, f"**{t}**" if bold and n == 0 and "[要確認" not in t else t, size, font)
+
+    def box(cell, fill: str) -> None:
+        pr = cell._tc.get_or_add_tcPr()
+        b = OxmlElement("w:tcBorders")
+        for side in ("top", "left", "bottom", "right"):
+            e = OxmlElement(f"w:{side}")
+            for a, v in (("val", "single"), ("sz", "6"), ("space", "0"), ("color", "404040")):
+                e.set(qn(f"w:{a}"), v)
+            b.append(e)
+        pr.append(b)
+        shd = OxmlElement("w:shd")
+        for a, v in (("val", "clear"), ("color", "auto"), ("fill", fill)):
+            shd.set(qn(f"w:{a}"), v)
+        pr.append(shd)
+        m = OxmlElement("w:tcMar")
+        for side in ("top", "bottom"):
+            e = OxmlElement(f"w:{side}")
+            e.set(qn("w:w"), "50")
+            e.set(qn("w:type"), "dxa")
+            m.append(e)
+        pr.append(m)
+
+    for i, row in enumerate(table.rows):
+        for cell, w in zip(row.cells, widths):
+            cell.width = w
+        row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+        cells = row.cells
+        for c in cells:      # 何も書かない欄の余白で、枠の高さがばらつかないようにする
+            f = c.paragraphs[0].paragraph_format
+            f.space_before = f.space_after = Pt(0)
+            f.line_spacing = Pt(10)
+        if i % 2:      # 作業の間の矢印。次の枠と同じページに置く
+            write(cells[2], ["↓"], 9)
+            for c in cells:
+                c.paragraphs[0].paragraph_format.keep_with_next = True
+            continue
+        row.height = Mm(6.5)      # これより低くしない（文字が多ければ広がる）
+        left, name, parts, right = steps[i // 2]
+        edge = i == 0 or i == len(table.rows) - 1
+        write(cells[2], [name, *numbered(split(parts))], bold=True, left=True)
+        box(cells[2], "D9E2F3" if edge else "F2F2F2")
+        if left:
+            write(cells[0], split(left))
+            box(cells[0], "FBE4D5")
+            write(cells[1], ["→"])
+        if right:
+            write(cells[4], split(right))
+            box(cells[4], "E2EFD9")
+            write(cells[3], ["―"])
+        for c in cells:
+            c.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+    doc.add_paragraph()
+
+
 def _table(doc: Document, rows: list[list[str]], styled: bool = False) -> None:
     ncols = max(len(r) for r in rows)
     table = doc.add_table(rows=len(rows), cols=ncols)
@@ -384,6 +463,7 @@ def markdown_to_docx(markdown: str, out_path: str | Path, ledger: Ledger | None 
 
     lines = markdown.splitlines()
     i = 0
+    flow = False         # 次の表をフローチャートとして描く
     para: list[str] = []
 
     def flush():
@@ -402,6 +482,9 @@ def markdown_to_docx(markdown: str, out_path: str | Path, ledger: Ledger | None 
         elif stripped == "<!-- pagebreak -->":
             flush()
             doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+        elif stripped == FLOW_MARK:
+            flush()
+            flow = True
         elif stripped.startswith("<!--"):
             flush()  # その他のコメントは出力しない
         elif stripped.startswith("#"):
@@ -451,8 +534,11 @@ def markdown_to_docx(markdown: str, out_path: str | Path, ledger: Ledger | None 
                 if not _SEP.match(lines[i].strip()):
                     rows.append(_split_row(lines[i]))
                 i += 1
-            if rows:
+            if rows and flow:
+                _flow(doc, rows[1:], bfont)
+            elif rows:
                 _table(doc, rows, styled)
+            flow = False
             continue
         elif stripped.startswith(("- ", "* ", "・")):
             flush()

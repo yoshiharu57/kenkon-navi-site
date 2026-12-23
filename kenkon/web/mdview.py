@@ -49,6 +49,10 @@ def render(md: str) -> str:
             flush()
             i += 1
             continue
+        if s.startswith("<!--") and s.endswith("-->"):      # 改ページなどの印は出さない
+            flush()
+            i += 1
+            continue
         m = re.match(r"^(#{1,6})\s+(.*)$", s)
         if m:
             flush()

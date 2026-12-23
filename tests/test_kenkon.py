@@ -5919,3 +5919,56 @@ def test_stdyaml_cache(tmp_path):
         first[0].aliases.append("変えた")
         again = load()[1]
         assert again[0].name == name and "変えた" not in again[0].aliases and len(again) == n
+
+
+def test_flow(tmp_path):
+    """業務のフローチャート：特記仕様書・条の業務内容から案を作り、照査と打合せを置く。直した一覧がそのまま Word の図になる。"""
+    from docx import Document
+    from kenkon import captions, flow, ledger, outline, review_plan
+    from kenkon.docx_writer import docx_text, markdown_to_docx
+    p = tmp_path / "design"
+    shutil.copytree(ROOT / "samples" / "design", p)
+    shutil.rmtree(p / "input", ignore_errors=True)
+    steps, source, notes = flow.draft(p)
+    names = [s.name for s in steps]
+    assert names[:3] == ["設計計画", "現地踏査", "設計条件の確認"] and names[-3:] == ["数量計算", "報告書作成", "納品"] and "第6408条" in source and not notes
+    main = next(s for s in steps if s.name == "道路詳細設計")
+    assert "横断設計" in main.parts and "照査" not in main.parts and "設計計画" not in main.parts
+    assert [s.name for s in steps if any("照査" in x for x in s.left)] == ["設計条件の確認", "擁壁工詳細設計", "報告書作成"]
+    assert (steps[0].right, steps[2].right, steps[-1].right) == (["初回打合せ"], ["中間打合せ"], ["最終打合せ"])      # 台帳の打合せ3回
+    # 特記仕様書の項目があれば、そちらから
+    (p / "input" / "_text").mkdir(parents=True)
+    (p / "input" / "_text" / "特記仕様書.txt").write_text(
+        "===== 特記仕様書.pdf p.1 =====\n第３条 業務内容\n（１）仮名詳細設計\n・設計計画\n・現地踏査\n・設計条件の整理検討\n・管路部設計\n・特殊部設計\n・数量計算\n・照査\n第４条 打合せ\n", encoding="utf-8")
+    led = ledger.load(p)
+    led.data["打合せ"]["回数"] = 5
+    steps, source, _ = flow.draft(p, led)
+    assert "特記仕様書" in source and [s.name for s in steps] == ["設計計画", "現地踏査", "設計条件の整理検討", "仮名詳細設計", "数量計算", "報告書作成", "納品"]
+    assert steps[3].parts == ["管路部設計", "特殊部設計"] and [s.right for s in steps[2:5]] == [["中間打合せ①"], ["中間打合せ②"], ["中間打合せ③"]]
+    # 調査：同じ言葉で始まる項目は1つの枠にまとめる
+    led.data.update({"業務区分": "環境調査", "業務内容": [{"項目": x} for x in ("計画準備", "鳥類調査 春季調査", "鳥類調査 夏季調査", "結果の整理", "環境整備")]})
+    steps, _, _ = flow.draft(p, led)
+    assert [s.name for s in steps] == ["計画準備", "鳥類調査", "結果の整理", "環境整備", "報告書作成", "納品"] and steps[1].parts == ["春季調査", "夏季調査"]
+    (p / "input" / "_text" / "特記仕様書.txt").unlink()
+    led.data["業務内容"] = []
+    assert flow.draft(p, led)[0] == [] and "業務台帳を書くか" in flow.draft(p, led)[2][0]
+
+    # ひな形の節 → 一覧（技術者が直す）→ Word
+    body = outline.prefill("業務のフローチャート", p, ledger.load(p))
+    assert body[0] == flow.TOKEN and "[要確認" in body[-2] and outline.prefill("検討フロー（全体）", p, ledger.load(p)) is None
+    res = flow.run(p)
+    assert res.made and (p / "drafts" / flow.LIST_NAME).is_file() and "ＳＴＡＲＴ" in docx_text(res.path)
+    flow.write_list(p / "drafts" / flow.LIST_NAME, [flow.Step("準備", ["A（甲、乙）", "B"], ["照査①"], ["初回打合せ", "現地確認"]), flow.Step("納品")])
+    res = flow.run(p)
+    assert not res.made and "道路詳細設計" in res.notes[0]
+    text = review_plan.expand_all("# 計画書\n\n## フロー\n\n〔業務フロー〕\n\n本文。\n\n| a | b |\n|---|---|\n| 1 | 2 |\n", p)
+    out = markdown_to_docx(text, tmp_path / "x.docx")
+    t, plain = Document(str(out)).tables
+    assert [c.text for c in t.rows[2].cells] == ["照査①", "→", "準備\n① A（甲、乙）\n② B", "―", "初回打合せ\n現地確認"] and t.rows[1].cells[2].text == "↓"
+    assert len(t.rows) == 5 and [c.text for c in plain.rows[0].cells] == ["a", "b"]      # ふつうの表はそのまま
+    (p / "drafts" / "業務計画書.md").write_text("# 業務計画書\n\n## 1. 業務フロー\n\n〔業務フロー〕\n", encoding="utf-8")
+    assert not [x for b in captions.books(p) for x in b.tables if "フロー" in x.token]      # 図なので表の題はつけない
+    (p / "drafts" / flow.LIST_NAME).write_text("a,b\n1,2\n", encoding="utf-8")
+    assert "[要確認：業務のフローチャート" in flow.markdown(p)
+    with pytest.raises(flow.FlowError):
+        flow.run(p)

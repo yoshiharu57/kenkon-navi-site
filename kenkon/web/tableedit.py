@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-from .. import (basis, bridge, changes, conditions, ecodesign, env, envplan, incidents, infosec, inquiries, liaison, loans, meeting_items, monthly,
+from .. import (basis, bridge, changes, conditions, ecodesign, env, envplan, flow, incidents, infosec, inquiries, liaison, loans, meeting_items, monthly,
                 photobook, planchange, privacy, repairs, sitework, subcontract, submittals, thirdparty)
 
 MAX_ROWS = 2000
@@ -37,6 +37,7 @@ class Table:
     area: str = "drafts"
     reuse: tuple[str, ...] = ()     # 同じ言葉をくり返し書く列。表にある言葉から選べるようにする
     note: str = ""
+    move: bool = False              # 行の順番に意味がある（上へ・下へのボタンを出す）
 
     @property
     def path(self) -> str:
@@ -49,6 +50,9 @@ TABLES = {t.name: t for t in (
           {"区分": tuple(conditions.KINDS), "図書等に": (conditions.SHOWN, conditions.NOT_SHOWN)}),
     Table(conditions.SURVEY_LIST_NAME, "調査条件と承諾", conditions.COLUMNS, "conditions", B + E,
           {"区分": tuple(conditions.SURVEY_KINDS), "図書等に": (conditions.SHOWN, conditions.NOT_SHOWN)}),
+    Table(flow.LIST_NAME, "業務のフローチャート", flow.COLUMNS, "flow", ALL, move=True,
+          note="上から順に、START から納品までの作業になる。内訳・照査・打合せは「、」で区切ると分かれて並ぶ（内訳には①②がつく）。"
+               "業務計画書・報告書の 〔業務フロー〕 が、Word にするときこの図になる。まだ一覧がなければ、特記仕様書などから作った案を出す。"),
     Table(basis.LIST_NAME, "使用する技術基準と承諾", basis.COLUMNS, "basis"),
     Table(envplan.LIST_NAME, "調査計画と実施日", envplan.COLUMNS, "envplan", E),
     Table(meeting_items.LIST_NAME, "打合せの協議・指示事項", meeting_items.COLUMNS, "meetings", ALL,
