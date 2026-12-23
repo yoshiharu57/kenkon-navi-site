@@ -5866,6 +5866,7 @@ def test_reference_prepare_only(tmp_path):
 
 def test_stdyaml_cache(tmp_path):
     """基準の写しは覚えておき、ファイルが変われば読み直す。書式の誤りは覚えない。写しを読んだあとの一覧は毎回新しく作る。"""
+    import os
     import yaml
     from kenkon import deliverables, roadwork, stdyaml
     f = tmp_path / "a.yaml"
@@ -5873,6 +5874,10 @@ def test_stdyaml_cache(tmp_path):
     assert stdyaml.read(f) is stdyaml.read(f) and stdyaml.read(f) == {"a": 1}
     f.write_text("a: 23\n", encoding="utf-8")
     assert stdyaml.read(f) == {"a": 23}
+    st = f.stat()
+    f.write_text("a: 45\n", encoding="utf-8")
+    os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))      # 更新日時と大きさが同じ書き換え（Windows は日時の刻みが粗い）
+    assert stdyaml.read(f) == {"a": 45}
     f.write_text("a: [1\n", encoding="utf-8")
     for _ in range(2):
         with pytest.raises(yaml.YAMLError):
