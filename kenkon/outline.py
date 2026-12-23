@@ -23,7 +23,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import calcs, compare, construction, estimate, handover, improve, method, obstacles, recycling, references, siteinfo, survey
+from . import calcs, compare, construction, estimate, handover, improve, method, obstacles, recycling, references, siteinfo, specs, survey
 from .report import OUTLINE
 
 RECORD = "参考にした報告書.md"
@@ -1330,6 +1330,7 @@ def _build(project_dir: str | Path, ref: str = "", file: str = "", force: bool =
         if h.level == 1:
             current = groups.setdefault(h.number, [])
         current.append(h)
+    shown: set[str] = set()          # もう入れた 〔設計諸元〕 の印
     for ch in list(doc.chapters) + extra_chs:
         mine = _without_items(groups.get(f"第{ch.no}{ch.unit}", []))
         title = mine[0].title
@@ -1383,6 +1384,9 @@ def _build(project_dir: str | Path, ref: str = "", file: str = "", force: bool =
                     out += [recycling.TOKEN, "", "（Word にするとき、リサイクル計画の記録（drafts/リサイクル計画_資材.csv・リサイクル計画_副産物.csv）の表に置き換わる）", ""]
                 if led is not None and led.get("業務区分") == "設計" and (mark := improve.token(h.title)):
                     out += [mark, "", f"（Word にするとき、検討の記録（drafts/{improve.LIST_NAME}）の表に置き換わる）", ""]
+                if led is not None and led.get("業務区分") == "設計" and (mark := specs.token(h.title, (*_parents(mine, i), title))) and mark not in shown:
+                    shown.add(mark)          # 同じ表を報告書の中で繰り返さない
+                    out += [mark, "", f"（Word にするとき、設計諸元の一覧（drafts/{specs.LIST_NAME}）の表に置き換わる）", ""]
                 mark, main = calcs.token(h.title, _parents(mine, i)) if led is not None and led.get("業務区分") == "設計" else ("", False)
                 if mark:
                     out += [mark, "", f"（Word にするとき、計算結果の一覧（drafts/{calcs.LIST_NAME}）の表に置き換わる。構造物も絞るときは〔計算結果：A1橋台＋竪壁〕のように書く）", ""]

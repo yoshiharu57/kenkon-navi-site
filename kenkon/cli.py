@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import emergency, survey, siteinfo, calcs, compare, construction, estimate, handover, improve, obstacles, recycling, flow, outline, tables, todo, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import emergency, survey, siteinfo, specs, calcs, compare, construction, estimate, handover, improve, obstacles, recycling, flow, outline, tables, todo, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 
 
@@ -468,6 +468,18 @@ def cmd_siteinfo(a):
         print(f"drafts/{siteinfo.LIST_NAME} に、計画箇所の現況・法規制を、資料で確かめて1項目1行で書いてください")
     else:
         print(f"現況の整理を出力しました: {res.path}（{len(res.items)}項目）")
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
+def cmd_specs(a):
+    res = specs.run(_project(a.project), draft=not a.final)
+    if res.added:
+        print(f"報告書の下書きで使う節の行を足しました（要らない項目は行を消す）：{'、'.join(res.added)}")
+    if res.path is None:
+        print(f"drafts/{specs.LIST_NAME} に、設計で決めた寸法・規格を1つ1行で書いてください")
+    else:
+        print(f"設計諸元の一覧を出力しました: {res.path}（{len(res.items)}行、規定値を満たさないもの {sum(x.result == calcs.NG for x in res.items)}行）")
     for w in res.notes:
         print(f"  確認: {w}")
 
@@ -1129,6 +1141,10 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_siteinfo)
+    s = sub.add_parser("specs", help="設計諸元の一覧を作る（採用値と規定値の大小を比べ、理由・協議日の抜けを知らせる）")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_specs)
     s = sub.add_parser("calcs", help="計算結果の一覧を作る（計算値と許容値の大小を比べ、書き漏れを知らせる）")
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")

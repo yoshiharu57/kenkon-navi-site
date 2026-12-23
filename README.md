@@ -73,6 +73,7 @@ python -m kenkon construction projects/<業務フォルダ>                 # �
 python -m kenkon improve projects/<業務フォルダ>                      # コスト縮減・新技術・生産性向上の検討の表を作る（縮減率を計算する）
 python -m kenkon recycling projects/<業務フォルダ>                    # リサイクル計画書を作る（計と利用率を計算する）
 python -m kenkon siteinfo projects/<業務フォルダ>                     # 現況・法規制の整理を作る（出典・手続きの抜けを知らせる）
+python -m kenkon specs projects/<業務フォルダ>                        # 設計諸元の一覧を作る（採用値と規定値を比べる）
 python -m kenkon calcs projects/<業務フォルダ>                        # 計算結果の一覧を作る（計算値と許容値を比べる）
 python -m kenkon obstacles projects/<業務フォルダ>                    # 支障物件・埋設物の一覧を作る（協議の抜けを知らせる）
 python -m kenkon handover projects/<業務フォルダ>                     # 申し送り事項（今後の課題・留意事項）の一覧を作る

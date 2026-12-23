@@ -18,7 +18,7 @@ from datetime import date
 from pathlib import Path
 
 from .. import (basis, bridge, calcs, changes, compare, conditions, construction, ecodesign, emergency, env, envplan, estimate, flow, handover, improve, incidents, infosec, inquiries, liaison, loans, meeting_items, monthly, obstacles,
-                photobook, planchange, privacy, recycling, repairs, sitework, subcontract, submittals, survey, thirdparty, siteinfo)
+                photobook, planchange, privacy, recycling, repairs, sitework, subcontract, submittals, survey, thirdparty, siteinfo, specs)
 
 MAX_ROWS = 2000
 ALL, D, B, E = ("設計", "橋梁点検", "環境調査"), ("設計",), ("橋梁点検",), ("環境調査",)
@@ -75,6 +75,11 @@ TABLES = {t.name: t for t in (
                "法規制は、砂防指定地・保安林・鳥獣保護区などを1つ1行にして、該当するか・必要な手続き・窓口を技術者が確かめて書く。"
                "図は「報告書に入れる図」に入れた画像のファイル名。出典は資料名・年月・ページまで書く。"
                "報告書の 〔現況：土地利用〕 は文と図と出典に、〔現況：法規制〕 は表になる。"),
+    Table(specs.LIST_NAME, "設計諸元", specs.COLUMNS, "specs", D, {"比較": specs.SIGNS}, reuse=("箇所", "節", "単位", "適用基準", "図面・計算書"), move=True,
+          note="設計で決めた寸法・規格を1つ1行で書く（例：平面計画・最小曲線半径・200・≧・150・m・理由・適用基準の名前とページ・平面図）。"
+               "規定値が数字のときは比較を選ぶと、大小をプログラムが比べる。工種や規格の名前のように比べないものは、比較を空欄にする。"
+               "項目の名前だけの行は候補なので、要らないものは行を消す。値・理由・適用基準は技術者が決める。"
+               "報告書の 〔設計諸元：平面計画〕 が、Word にするときその節の表になる（交差点など箇所を分けるときは「箇所」に書いて〔設計諸元：交差点＋縦断計画〕）。"),
     Table(calcs.LIST_NAME, "計算結果", calcs.COLUMNS, "calcs", D, {"区分": calcs.KINDS, "比較": calcs.SIGNS},
           reuse=("構造物", "部位", "状態", "単位", "適用基準"), move=True,
           note="設計計算の照査を1つ1行で、計算書から写す（例：A1橋台・竪壁・地震時・コンクリートの圧縮応力度・5.2・≦・12.0・N/mm2）。"

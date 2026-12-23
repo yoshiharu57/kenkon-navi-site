@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import calcs, compare, construction, estimate, handover, improve, obstacles, recycling, siteinfo, survey as _survey
+from . import calcs, compare, construction, estimate, handover, improve, obstacles, recycling, siteinfo, specs, survey as _survey
 from . import basis, bridgestatus, env, records, conditions, deliverables, roadwork, ecodesign, studyresults, envplan, infosec, incidents, inquiries, thirdparty, sensitive, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
@@ -73,6 +73,7 @@ BUTTONS = {
     "estimate": "概算工事費を作る",
     "construction": "施工計画書を作る",
     "siteinfo": "現況・法規制の整理を作る",
+    "specs": "設計諸元の一覧を作る",
     "calcs": "計算結果の一覧を作る",
     "improve": "コスト縮減・新技術・生産性向上の検討の表を作る",
     "recycling": "リサイクル計画書を作る",
@@ -337,6 +338,12 @@ def steps(project: Path, led) -> list[Step]:
         if siteinfo.recorded(p):
             st = _made(_files(out, siteinfo.OUT_NAME), _files(p / "drafts", siteinfo.LIST_NAME), "現況・法規制の整理", "siteinfo")
             left = siteinfo.check(p, siteinfo.load(p))
+            if st.status == DONE and left:
+                st.status, st.detail = CHECK, f"確認事項 {len(left)}件：{left[0]}"
+            s.append(st)
+        if specs.recorded(p):
+            st = _made(_files(out, specs.OUT_NAME), _files(p / "drafts", specs.LIST_NAME), "設計諸元の一覧", "specs")
+            left = specs.check(specs.load(p))
             if st.status == DONE and left:
                 st.status, st.detail = CHECK, f"確認事項 {len(left)}件：{left[0]}"
             s.append(st)

@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, calcs, captions, siteinfo, outline, tables, todo, agenda, articles, kinds, deliverables, compare, construction, emergency, estimate, handover, improve, obstacles, recycling, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, calcs, captions, siteinfo, specs, outline, tables, todo, agenda, articles, kinds, deliverables, compare, construction, emergency, estimate, handover, improve, obstacles, recycling, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import actions, bridgeedit, deliveryedit, formedit, mappingedit, paper, photoedit, quantityedit, scheduleedit, store, tableedit
 
@@ -594,6 +594,10 @@ def table_page(request: Request, folder: str, path: str):
         names: list[siteinfo.Item] = []
         siteinfo.add_rows(p, names)
         rows, suggested = [x.row() for x in names], "報告書の下書きの印" if names else ""
+    if rel == f"drafts/{specs.LIST_NAME}" and not any(any(r) for r in rows):
+        items: list[specs.Item] = []
+        specs.add_rows(p, items, ledger.load(p))
+        rows, suggested = [x.row() for x in items], "報告書の下書きの印" if items else ""
     if rel == f"drafts/{improve.LIST_NAME}" and not any(any(r) for r in rows):
         rows, suggested = [x.row() for x in improve.first_rows(ledger.load(p))], "決まった区分"
     if rel == f"drafts/{recycling.MATERIAL_NAME}" and not any(any(r) for r in rows):
@@ -1680,6 +1684,13 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         if res.path is None:
             return f"「記録の表に書く」の「現況・法規制の整理」に、資料で確かめたことを1項目1行で書いてから、もう一度押してください{tail}"
         return f"{res.path.name} を作成しました（{len(res.items)}項目）。報告書には 〔現況：土地利用〕 〔現況：法規制〕 のような印で文と表が入ります{tail}"
+    if action == "specs":
+        res = specs.run(p, draft=not final)
+        tail = (f"。報告書の下書きで使う節の行を足しました：{'、'.join(res.added)}（要らない項目は行を消す）" if res.added else "") + (f"。確認事項：{'／'.join(res.notes)}" if res.notes else "")
+        if res.path is None:
+            return f"「記録の表に書く」の「設計諸元」に、設計で決めた寸法・規格を1つ1行で書いてから、もう一度押してください{tail}"
+        return (f"{res.path.name} を作成しました（{len(res.items)}行、規定値を満たさないもの {sum(x.result == calcs.NG for x in res.items)}行）。"
+                f"報告書には 〔設計諸元：平面計画〕 のような印で表が入ります{tail}")
     if action == "calcs":
         res = calcs.run(p, draft=not final)
         tail = f"。確認事項：{'／'.join(res.notes)}" if res.notes else ""

@@ -1524,6 +1524,10 @@ def test_flow_table(web):
     assert "1項目1行で書いてから" in taro.post(f"/p/{folder}/run/siteinfo", data={"csrf": csrf}, follow_redirects=True).text
     (p / "drafts" / "現況の整理.csv").write_text("区分,項目,該当,出典\n法規制,保安林,該当する,架空の図\n", encoding="utf-8")
     assert "必要な手続きが空欄です" in taro.post(f"/p/{folder}/run/siteinfo", data={"csrf": csrf}, follow_redirects=True).text
+    assert "最小曲線半径" in taro.get(f"/p/{folder}/table", params={"path": "drafts/設計諸元.csv"}).text
+    assert "1つ1行で書いてから" in taro.post(f"/p/{folder}/run/specs", data={"csrf": csrf}, follow_redirects=True).text
+    (p / "drafts" / "設計諸元.csv").write_text("節,項目,採用値,比較,規定値\n平面計画,最小曲線半径,100,≧,150\n", encoding="utf-8")
+    assert "満たさないもの 1行" in taro.post(f"/p/{folder}/run/specs", data={"csrf": csrf}, follow_redirects=True).text
     assert "耐震性能" in taro.get(f"/p/{folder}/table", params={"path": "drafts/計算結果.csv"}).text
     assert "1つ1行で書いてから" in taro.post(f"/p/{folder}/run/calcs", data={"csrf": csrf}, follow_redirects=True).text
     (p / "drafts" / "計算結果.csv").write_text("構造物,項目,計算値,比較,許容値\n擁壁,滑動,1.4,≧,1.5\n", encoding="utf-8")
