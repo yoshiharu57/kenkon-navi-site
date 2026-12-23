@@ -35,6 +35,14 @@ def test_same_word_in_different_writing(work):
     assert (search.LEDGER, "業務内容") in _where(search.run("打ち合わせ", work, standards=False))
 
 
+def test_windows_newlines(work):
+    """Windows で取り出した文字・記録（改行が CRLF）もさがせる。"""
+    want = _where(search.run("打合せ 着手時", work, standards=False))
+    for f in [work / "input/_text/特記仕様書.txt", *(work / "drafts").iterdir()]:
+        f.write_bytes(f.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    assert _where(search.run("打合せ 着手時", work, standards=False)) == want and len(want) == 2
+
+
 def test_numbers_and_width(work):
     """全角と半角は同じ。別の数の途中には当てない。"""
     assert {g for g, _ in _where(search.run("40KM/H", work, standards=False))} == {search.PAPER, search.RECORD}

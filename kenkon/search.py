@@ -239,7 +239,7 @@ def _pages(text: str):
 
 
 def _read(path: Path) -> str:
-    raw = path.read_bytes()
+    raw = path.read_bytes().replace(b"\r\n", b"\n")      # Windows で書いたファイルの改行
     try:
         return raw.decode("utf-8-sig")
     except UnicodeDecodeError:
