@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import emergency, survey, compare, handover, flow, outline, tables, todo, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import emergency, survey, compare, estimate, handover, flow, outline, tables, todo, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 
 
@@ -407,6 +407,18 @@ def cmd_handover(a):
         print(f"drafts/{handover.LIST_NAME} に申し送る事項を書くか、候補の「載せる」の列を決めてください（ないときは、申し送る内容に「なし」）")
     else:
         print(f"申し送り事項を出力しました: {res.path}（[要確認] {res.pending}件）" + ("" if a.final else "（下書き表示つき）"))
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
+def cmd_estimate(a):
+    res = estimate.run(_project(a.project), draft=not a.final)
+    if res.added:
+        print(f"drafts/{estimate.LIST_NAME} に、数量計算データの項目 {res.added}件を足しました")
+    if res.path is None:
+        print(f"drafts/{estimate.LIST_NAME} に、監督職員と協議した単価を書いてください（数量が空欄の行は数量計算データの数量を使います）")
+    else:
+        print(f"概算工事費を出力しました: {res.path}（[要確認] {res.pending}件）" + ("" if a.final else "（下書き表示つき）"))
     for w in res.notes:
         print(f"  確認: {w}")
 
@@ -1024,6 +1036,10 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_handover)
+    s = sub.add_parser("estimate", help="概算工事費を作る（数量計算データの数量 × 協議した単価。共通仕様書 第1211条(5)）")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_estimate)
     s = sub.add_parser("survey", help="現地踏査の記録から現地踏査報告書を作る（共通仕様書 第1202条）")
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")

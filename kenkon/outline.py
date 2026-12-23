@@ -23,7 +23,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import compare, handover, method, references, survey
+from . import compare, estimate, handover, method, references, survey
 from .report import OUTLINE
 
 RECORD = "参考にした報告書.md"
@@ -1316,6 +1316,9 @@ def _build(project_dir: str | Path, ref: str = "", file: str = "", force: bool =
                 if pf is None and handover.TITLES.fullmatch(re.sub(r"[\s　]+", "", h.title)):
                     pf = [handover.TOKEN, "", "（Word にするとき、申し送り事項の一覧（drafts/申し送り事項.csv）の表に置き換わる。申し送り先で絞るときは〔申し送り事項：施工〕のように書く）", "",
                           f"[要確認：表のほかに書くこと（課題の背景など）があれば書く。書き方は参考報告書 {r.name}「{doc.pdf.name}」{ref_page} を参考にする（内容は写さない）。確かめたらこの行を消す]", ""]
+                if pf is None and led is not None and led.get("業務区分") == "設計" and estimate.TITLES.fullmatch(re.sub(r"[\s　]+", "", h.title)):
+                    pf = [estimate.TOKEN, "", "（Word にするとき、概算工事費の一覧（drafts/概算工事費.csv）と数量計算データから計算した表に置き換わる。案・工区で絞るときは〔概算工事費：第1案〕のように書く）", "",
+                          f"[要確認：表のほかに書くこと（単価の出どころ、含めていない費用など）を書く。書き方は参考報告書 {r.name}「{doc.pdf.name}」{ref_page} を参考にする（数値は写さない）。確かめたらこの行を消す]", ""]
                 if pf:
                     out += pf
                     if pf[0].startswith("〔設計条件：") or pf[0] == "〔設計条件〕" and "値の決め方" in "".join(pf):

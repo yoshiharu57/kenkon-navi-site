@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, captions, outline, tables, todo, agenda, articles, kinds, deliverables, compare, emergency, handover, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, captions, outline, tables, todo, agenda, articles, kinds, deliverables, compare, emergency, estimate, handover, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import bridgeedit, deliveryedit, formedit, mappingedit, paper, photoedit, quantityedit, scheduleedit, store, tableedit
 
@@ -1629,6 +1629,13 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         if res.path is None:
             return f"{added}「記録の表に書く」の「申し送り事項」に書くか、候補の「載せる」の列を決めてから、もう一度押してください（ないときは、申し送る内容に「なし」）"
         return f"{res.path.name} を作成しました（[要確認] {res.pending}件）。{added}報告書には 〔申し送り事項〕 の印で同じ表が入ります{tail}"
+    if action == "estimate":
+        res = estimate.run(p, draft=not final)
+        added = f"数量計算データの項目 {res.added}件を一覧に足しました。" if res.added else ""
+        tail = f"。確認事項：{'／'.join(res.notes)}" if res.notes else ""
+        if res.path is None:
+            return f"{added}「記録の表に書く」の「概算工事費」に、監督職員と協議した単価を書いてから、もう一度押してください"
+        return f"{res.path.name} を作成しました（[要確認] {res.pending}件）。{added}報告書には 〔概算工事費〕 の印で同じ表が入ります{tail}"
     if action == "survey":
         res = survey.run(p, draft=not final)
         if res.path is None:

@@ -1509,6 +1509,11 @@ def test_flow_table(web):
     assert "標準の区分から作った" in page and "救急病院" in page and not (p / "drafts" / "緊急連絡先.csv").exists()
     r = taro.post(f"/p/{folder}/run/emergency", data={"csrf": csrf}, follow_redirects=True)
     assert "緊急連絡体制.docx を作成しました" in r.text and (p / "drafts" / "緊急連絡先.csv").is_file()
+    assert "協議した単価を書いてから" in taro.post(f"/p/{folder}/run/estimate", data={"csrf": csrf}, follow_redirects=True).text
+    page = taro.get(f"/p/{folder}/table", params={"path": "drafts/概算工事費.csv"}).text
+    assert "単価の協議日" in page and "用地補償費" in page
+    (p / "drafts" / "概算工事費.csv").write_text("工種,種別,単位,数量,単価（円）\n土工,掘削,m3,10,500\n", encoding="utf-8")
+    assert "概算工事費.docx を作成しました" in taro.post(f"/p/{folder}/run/estimate", data={"csrf": csrf}, follow_redirects=True).text
     r = taro.post(f"/p/{folder}/run/handover", data={"csrf": csrf}, follow_redirects=True)
     assert "もう一度押してください（ないときは" in r.text
     page = taro.get(f"/p/{folder}/table", params={"path": "drafts/申し送り事項.csv"}).text

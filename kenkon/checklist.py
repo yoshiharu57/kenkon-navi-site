@@ -345,7 +345,8 @@ _DELIVERABLES = [("設計業務成果概要書", ("概要",)), ("設計計算書
 
 
 def _deliverables(c: _Context) -> Auto:
-    names = [p.name for d in ("drafts", "output") if (c.project / d).is_dir() for p in (c.project / d).iterdir()]
+    names = [p.name for d in ("drafts", "output") if (c.project / d).is_dir() for p in (c.project / d).iterdir()
+             if p.suffix.lower() != ".csv"]      # 記録の表（概算工事費.csv など）は成果そのものではない
     missing = [label for label, words in _DELIVERABLES if not any(w in n for n in names for w in words)]
     details = [f"drafts/・output/ に見当たりません: {m}（特記仕様書で求められているか確認）" for m in missing]
     return Auto(INFO, details or ["第1211条の7項目に当たるファイルがそろっています"])
