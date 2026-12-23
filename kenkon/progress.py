@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import compare, survey as _survey
+from . import compare, handover, survey as _survey
 from . import basis, bridgestatus, env, records, conditions, deliverables, roadwork, ecodesign, studyresults, envplan, infosec, incidents, inquiries, thirdparty, sensitive, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
@@ -57,6 +57,7 @@ BUTTONS = {
     "emergency": "緊急時の連絡体制を作る",
     "survey": "現地踏査報告書を作る",
     "compare": "比較検討表を作る",
+    "handover": "申し送り事項を作る",
     "basis": "使用する技術基準の一覧を作る",
     "planchange": "業務計画書の変更を確かめる",
     "inquiries": "質疑応答の記録を作る",
@@ -296,6 +297,12 @@ def steps(project: Path, led) -> list[Step]:
             st.status, st.detail = CHECK, f"未処理（未・対応中）{n}件。対応状況・対応内容は技術者が書く"
         s.append(st)
 
+    if handover.recorded(p):
+        st = _made(_files(out, handover.OUT_NAME), _files(p / "drafts", handover.LIST_NAME), "申し送り事項", "handover")
+        left = handover.check(handover.load(p), handover.candidates(p, led))
+        if left:
+            st.status, st.detail = CHECK, left[0]
+        s.append(st)
     if kind == "設計":
         survey = [f for f in _files(p / "drafts", "*踏査*.md") + _files(out, "*踏査*.docx") if not meeting_items.is_report_chapter(f.name)]
         s.append(Step("現地踏査報告書", DONE if survey else TODO, "、".join(f.name for f in survey[:2]) or ("記録はあるが、報告書を作っていません" if _survey.recorded(p) else "まだ作っていません（現地踏査の記録に書く）"), "survey"))

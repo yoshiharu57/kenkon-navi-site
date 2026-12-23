@@ -23,7 +23,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import compare, method, references, survey
+from . import compare, handover, method, references, survey
 from .report import OUTLINE
 
 RECORD = "参考にした報告書.md"
@@ -504,6 +504,17 @@ def spec_purpose(project: Path) -> tuple[str, str]:
 
 
 _SUMMARY_CHAPTER = re.compile(r"設計概要書|総括|総合検討|とりまとめ|取りまとめ|まとめ$")
+
+
+def _without_items(heads: list) -> list:
+    """「申し送り事項」の節の下の見出し（参考業務の申し送りの1件ずつ）を除く。今回の申し送りは一覧の表にする。"""
+    out, under = [], None
+    for h in heads:
+        if under is not None and h.level > under:
+            continue
+        under = h.level if h.level > 1 and handover.TITLES.fullmatch(re.sub(r"[\s　]+", "", h.title)) else None
+        out.append(h)
+    return out
 
 
 def summary_checklist(title: str, led) -> list[str]:
@@ -1280,7 +1291,7 @@ def _build(project_dir: str | Path, ref: str = "", file: str = "", force: bool =
             current = groups.setdefault(h.number, [])
         current.append(h)
     for ch in list(doc.chapters) + extra_chs:
-        mine = groups.get(f"第{ch.no}{ch.unit}", [])
+        mine = _without_items(groups.get(f"第{ch.no}{ch.unit}", []))
         title = mine[0].title
         out = [f"# 第{ch.no}{ch.unit} {title}", ""]
         if binder(title) is None:
@@ -1302,6 +1313,9 @@ def _build(project_dir: str | Path, ref: str = "", file: str = "", force: bool =
                     pf = [survey.TOKEN, "", "（Word にするとき、現地踏査の記録（drafts/現地踏査の記録.csv）の表と写真に置き換わる）", "",
                           f"[要確認：表のほかに書くこと（地形・周辺の状況のまとめ、設計上の課題など）を書く{'。目安（' + g + '）' if g else ''}。"
                           f"書き方は参考報告書 {r.name}「{doc.pdf.name}」{ref_page} を参考にする（内容は写さない）。踏査の予定を書く節なら、上の印を消して本文を書く]", ""]
+                if pf is None and handover.TITLES.fullmatch(re.sub(r"[\s　]+", "", h.title)):
+                    pf = [handover.TOKEN, "", "（Word にするとき、申し送り事項の一覧（drafts/申し送り事項.csv）の表に置き換わる。申し送り先で絞るときは〔申し送り事項：施工〕のように書く）", "",
+                          f"[要確認：表のほかに書くこと（課題の背景など）があれば書く。書き方は参考報告書 {r.name}「{doc.pdf.name}」{ref_page} を参考にする（内容は写さない）。確かめたらこの行を消す]", ""]
                 if pf:
                     out += pf
                     if pf[0].startswith("〔設計条件：") or pf[0] == "〔設計条件〕" and "値の決め方" in "".join(pf):

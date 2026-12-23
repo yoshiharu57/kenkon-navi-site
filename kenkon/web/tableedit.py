@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-from .. import (basis, bridge, changes, compare, conditions, ecodesign, emergency, env, envplan, flow, incidents, infosec, inquiries, liaison, loans, meeting_items, monthly,
+from .. import (basis, bridge, changes, compare, conditions, ecodesign, emergency, env, envplan, flow, handover, incidents, infosec, inquiries, liaison, loans, meeting_items, monthly,
                 photobook, planchange, privacy, repairs, sitework, subcontract, submittals, survey, thirdparty)
 
 MAX_ROWS = 2000
@@ -59,6 +59,10 @@ TABLES = {t.name: t for t in (
                "使わない項目は、すべての案で空欄にすると表に出ない。概算工事費は千円の数字だけを書く（比率は計算する）。"
                "図は「報告書に入れる図」のファイル名。評価・採用・選定理由は技術者が決める。"
                "報告書の 〔比較検討：橋梁形式〕 が、Word にするとき比較表になる。"),
+    Table(handover.LIST_NAME, "申し送り事項", handover.COLUMNS, "handover", ALL, {"申し送り先": handover.STAGES, "載せる": (handover.YES, handover.NO)}, move=True,
+          note="次の設計・施工・維持管理などに向けた課題・留意事項を1件1行で書く。「候補：」の行は、終わっていない協議事項などからプログラムが足したもの。"
+               "載せるかを「載せる」の列で決め、内容・理由を読み手に合わせて書き直す（「もとの記録」は書き換えない）。ないときは、申し送る内容に「なし」と書く。"
+               "報告書の 〔申し送り事項〕 が、Word にするときこの表になる。"),
     Table(survey.LIST_NAME, "現地踏査の記録", survey.COLUMNS, "survey", ALL, {"項目": survey.KINDS}, reuse=("地点",), move=True,
           note="現地で確かめたことを1件1行で書く。「設計への反映」「貸与資料との相違」は、なければ「なし」と書く。"
                "写真は、アップロードした写真のファイル名（P001.jpg など。いくつもあるときは「、」で区切る）。"
