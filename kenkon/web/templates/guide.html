@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}使い方 - 建コンナビ{% endblock %}
+{% block body %}
+<h1>使い方</h1>
+<p>建コンナビは、業務の書類の下書き・計算・食い違いの調べを手伝う。<b>技術的な判断と最終の責任は技術者にある。</b></p>
+
+<section class="card">
+  <h2>練習用の業務で試す</h2>
+  <p>架空の業務の写しを、自分だけの業務として作る。手順が画面に出るので、上から順に試せる。本物の業務には影響しない。</p>
+  <table class="list"><thead><tr><th>業務の種類</th><th>手順</th><th></th></tr></thead><tbody>
+  {% for kind, folder, n in practices %}<tr><td>{{ kind }}</td><td>{{ n }}つ</td><td>{% if folder %}<a class="button" href="/p/{{ folder | urlencode }}">練習の続きを開く</a>{% else %}<form method="post" action="/practice"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="{{ kind }}"><button>練習用の業務を作る</button></form>{% endif %}</td></tr>{% endfor %}
+  </tbody></table>
+</section>
+
+<section class="card">
+  <h2>業務の進め方</h2>
+  <ol class="lessons">
+    <li><strong>業務を登録する</strong><br><a href="/">業務一覧</a>の下の「新しい業務を登録」で、業務番号・業務名・区分・担当者を入れる。</li>
+    <li><strong>発注者の資料を入れる</strong><br>業務の画面で、設計書・特記仕様書を「④ 資料・データ」の「発注者資料」にアップロードし、「発注者資料から文字を取り出す」を押す。</li>
+    <li><strong>業務台帳を書く</strong><br>「台帳を開く」で、資料のページを横に見ながら書く。業務名や数量は、どの書類にもここから写される。</li>
+    <li><strong>下書きのひな形を作る</strong><br>参考報告書の章立てから、業務計画書と報告書のひな形を作る。まだ決まっていないところは [要確認] になる。</li>
+    <li><strong>記録を書く</strong><br>設計条件・計算結果・打合せなどを「記録の表に書く」で書く。記録は、書類の中で表になる。</li>
+    <li><strong>[要確認] を埋めて、書類にする</strong><br>「下書きの [要確認] を1件ずつ埋める」で埋め、「報告書をまとめる」で Word にする。</li>
+    <li><strong>食い違いを調べ、照査を受ける</strong><br>「整合チェック・照査チェックリストを作る」を押し、照査技術者が照査する。</li>
+    <li><strong>成果品をまとめる</strong><br>下書き表示や [要確認] が残っていなければ、「成果品をまとめる」で ZIP になる。</li>
+  </ol>
+  <p class="note">次に何をするか迷ったら、業務の画面の「いま行うこと」を見る。</p>
+</section>
+
+<section class="card">
+  <h2>困ったとき</h2>
+  <dl class="guide">
+    <dt>使いたいボタンが見つからない</dt><dd>業務の画面の「やりたいことの言葉でさがす」に、「工事費」「写真」などの言葉を入れる。</dd>
+    <dt>作った Word や Excel はどこにあるか</dt><dd>業務の画面の「③ 成果」に並ぶ。ファイル名を押すとダウンロードできる。</dd>
+    <dt>Word の数字や業務名を直したい</dt><dd>Word ではなく、もとの台帳・記録・下書きを直して作り直す。Word だけを直すと、次に作ったときに元へ戻る。</dd>
+    <dt>「下書き」の表示を消したい</dt><dd>[要確認] をすべて埋め、技術者が確認したあとで「技術者が確認した（下書き表示を外す）」にチェックを入れて作る。</dd>
+    <dt>報告書の表が空・[要確認] になる</dt><dd>もとの記録がまだ書かれていない。「表の差し込みを確かめる」を押すと、どの記録を書けばよいかがわかる。</dd>
+    <dt>資料から文字を取り出せない</dt><dd>スキャンしただけの PDF には文字がない。ページを見ながら書く。古い .doc・.xls は、.docx・.xlsx で保存し直す。</dd>
+    <dt>ほかの人の業務が見えない</dt><dd>担当者に登録された業務だけが見える。その業務の担当者か管理者に、担当者へ足してもらう。</dd>
+  </dl>
+</section>
+
+<section class="card">
+  <h2>守ること</h2>
+  <ul>
+    <li>発注者の資料と参考報告書を、社外のサービスに送らない。</li>
+    <li>承諾日・提出日・診断・採用・照査の合否は、技術者が書く。</li>
+    <li>計算書・図面から写した値は、もとのページと見比べる。</li>
+  </ul>
+</section>
+{% endblock %}

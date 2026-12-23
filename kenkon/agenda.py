@@ -47,8 +47,10 @@ class Result:
 
 
 def project_dirs(root: Path) -> list[Path]:
+    """業務フォルダ（練習用の業務は除く）。"""
+    from .practice import is_practice
     root = Path(root)
-    return sorted(p for p in root.iterdir() if p.is_dir() and (p / ledger.LEDGER_FILE).exists()) if root.is_dir() else []
+    return sorted(p for p in root.iterdir() if p.is_dir() and not p.name.startswith(".") and (p / ledger.LEDGER_FILE).exists() and not is_practice(p)) if root.is_dir() else []
 
 
 def collect(dirs: list[Path], today: date | None = None, days: int = DAYS) -> Result:

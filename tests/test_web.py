@@ -1441,6 +1441,55 @@ def test_calcread_page(web, tmp_path):
     assert taro.get(url, params={"file": "ledger.json"}).status_code == 403 and taro.post(url, data={**form, "csrf": "x"}).status_code == 403
 
 
+def test_practice(web):
+    """使い方のページから練習用の業務を作り、手順を最後まで試して、消す。"""
+    from pathlib import Path
+    from kenkon import agenda, calcs, ledger, practice, progress
+    store, app = web
+    assert TestClient(app).get("/guide", follow_redirects=False).status_code == 303
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    guide = taro.get("/guide").text
+    for word in ("進み具合", "いま行うこと", "業務一覧"):
+        assert word in guide + taro.get("/").text
+    for t in {"③ 成果", "④ 資料・データ", "下書きの [要確認] を1件ずつ埋める", "やりたいことの言葉でさがす", "記録の表に書く"}:
+        assert t in guide and t in (Path(__file__).parent.parent / "kenkon" / "web" / "templates" / "project.html").read_text(encoding="utf-8")
+    root = store.projects_dir()
+    for kind, steps in practice.LESSONS.items():
+        r = taro.post("/practice", data={"csrf": csrf, "kind": kind}, follow_redirects=True)
+        folder = practice.folder(kind, "taro")
+        p = root / folder
+        assert r.status_code == 200 and "練習の手順（0／" in r.text and store.members(p) == ["taro"]
+        assert not [i for i in ledger.load(p).issues if i.level == "エラー"]
+        for x in steps:
+            if x.action:
+                assert x.action in progress.BUTTONS and f'id="act-{x.action}"' in r.text, x.title
+                assert taro.post(f"/p/{folder}/run/{x.action}", data={"csrf": csrf}, follow_redirects=True).status_code == 200
+            if x.page:
+                assert taro.get(f"/p/{folder}/{x.page}", follow_redirects=False).status_code == 200, x.title
+        left = [x.title for x, done in practice.lessons(p) if done is False]
+        assert left == (["写し間違いを見つける", "[要確認] を埋める"] if kind == "設計" else []), kind
+        assert "もう作ってあります" in taro.post("/practice", data={"csrf": csrf, "kind": kind}, follow_redirects=True).text
+    p = root / practice.folder("設計", "taro")
+    items = calcs.load(p)
+    items[1].value = "1.822"
+    calcs.write_list(p / "drafts" / calcs.LIST_NAME, items)
+    f = p / "drafts" / "報告書_第1章_業務概要.md"
+    f.write_text(f.read_text(encoding="utf-8").replace("[要確認：業務台帳の業務内容を見て、擁壁の基数を書く]", "2基"), encoding="utf-8")
+    assert all(done is not False for _, done in practice.lessons(p))
+    # 業務一覧・期限には出ない。ほかの人は開けない
+    assert "【練習】" not in taro.get("/").text and agenda.project_dirs(root) == [] and "練習の続きを開く" in taro.get("/guide").text
+    hanako = _login(app, "hanako", "hanako-password-1")
+    assert hanako.get(f"/p/{p.name}").status_code == 403
+    assert hanako.post(f"/p/{p.name}/practice/delete", data={"csrf": _csrf(hanako)}).status_code == 403 and p.is_dir()
+    # 消せるのは練習用の業務だけ
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-1", "name": "本物", "kind": "設計"})
+    assert "消せるのは練習用の業務だけ" in taro.post("/p/R8-1_本物/practice/delete", data={"csrf": csrf}, follow_redirects=True).text
+    assert (root / "R8-1_本物").is_dir() and "練習の手順" not in taro.get("/p/R8-1_本物").text
+    assert taro.post(f"/p/{p.name}/practice/delete", data={"csrf": "x"}).status_code == 403 and p.is_dir()
+    assert "消しました" in taro.post(f"/p/{p.name}/practice/delete", data={"csrf": csrf}, follow_redirects=True).text and not p.exists()
+
+
 def test_captions_page(web):
     """図・表の番号と題の画面：番号の形を選び、チェックした表にだけ題を入れる。"""
     from kenkon import captions

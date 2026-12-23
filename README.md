@@ -127,6 +127,8 @@ python -m kenkon status projects/<業務フォルダ>                       # �
 python -m kenkon review  projects/<業務フォルダ> [--stage 2] [--final] # 照査報告書（記入済みの照査チェックリストを集計、Word）
 ```
 
+画面では、上の「使い方」から練習用の業務（架空の見本の写し。設計・橋梁点検・環境調査）を利用者ごとに作り、手順を見ながら試せます（期限の一覧・技術者の配置には出ません。もとは `samples/` と `samples/_練習/`、手順は `kenkon/practice.py`）。
+
 `samples/` に架空の業務（設計・橋梁点検・環境調査）があるので、試しに動かせます。
 
 ```bash

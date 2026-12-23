@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, calcread, calcs, captions, siteinfo, specs, outline, tables, todo, agenda, articles, kinds, deliverables, compare, construction, emergency, estimate, handover, improve, obstacles, recycling, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, calcread, calcs, captions, siteinfo, specs, outline, tables, todo, agenda, articles, kinds, deliverables, compare, construction, emergency, estimate, handover, improve, obstacles, recycling, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, practice, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import actions, bridgeedit, deliveryedit, formedit, mappingedit, paper, photoedit, quantityedit, scheduleedit, store, tableedit
 
@@ -266,7 +266,7 @@ def index(request: Request):
         return _redirect("/login")
     rows = []
     for p in sorted(store.projects_dir().iterdir()):
-        if (p / ledger.LEDGER_FILE).exists() and store.can_access(username, p):
+        if not p.name.startswith(".") and (p / ledger.LEDGER_FILE).exists() and store.can_access(username, p) and not practice.is_practice(p):
             try:
                 led = ledger.load(p)
                 data, errors = led.data, sum(1 for i in led.issues if i.level == "エラー")
@@ -282,6 +282,47 @@ def index(request: Request):
     return templates.TemplateResponse(request, "index.html", _ctx(
         request, projects=rows, kinds=ledger.BUSINESS_TYPES, soon=progress.SOON_DAYS,
         all_users=[(u, v.get("表示名", u)) for u, v in users.items() if v.get("有効", True)]))
+
+
+# ---- 使い方・練習用の業務 ----
+
+@app.get("/guide", response_class=HTMLResponse)
+def guide_page(request: Request):
+    username = _user(request)
+    if not username:
+        return _redirect("/login")
+    root = store.projects_dir()
+    mine = [(k, f if practice.is_practice(root / (f := practice.folder(k, username))) else "", len(v)) for k, v in practice.LESSONS.items()]
+    return templates.TemplateResponse(request, "guide.html", _ctx(request, practices=mine))
+
+
+@app.post("/practice")
+def practice_create(request: Request, csrf: str = Form(""), kind: str = Form(...)):
+    _check_csrf(request, csrf)
+    username = _user(request)
+    if not username:
+        return _redirect("/login")
+    try:
+        p = practice.create(store.projects_dir(), kind, username)
+    except FileExistsError:
+        return _redirect("/guide", "練習用の業務はもう作ってあります。はじめからやり直すときは、消してから作ってください", "err")
+    except (ValueError, OSError) as e:
+        return _redirect("/guide", str(e), "err")
+    store.set_members(p, [username])
+    store.audit(username, "練習用の業務を作成", p.name, ip=_ip(request))
+    return _redirect(f"/p/{quote(p.name)}", "練習用の業務を作りました。架空の業務なので、何を書いても、消しても構いません")
+
+
+@app.post("/p/{folder}/practice/delete")
+def practice_delete(request: Request, folder: str, csrf: str = Form("")):
+    _check_csrf(request, csrf)
+    p = _project(request, folder)
+    try:
+        practice.delete(p)
+    except ValueError as e:
+        return _redirect(f"/p/{quote(folder)}", str(e), "err")
+    store.audit(_user(request), "練習用の業務を削除", folder, ip=_ip(request))
+    return _redirect("/guide", "練習用の業務を消しました")
 
 
 # ---- 期限の一覧（業務をまたいで） ----
@@ -407,7 +448,7 @@ def project_page(request: Request, folder: str):
         if led.data.get("業務区分") == "橋梁点検" else [],
         quantity_files=[f.name for f in sorted((p / "quantities").glob("*.yaml"))] if led.data.get("業務区分") == "設計" else [],
         progress=(steps := progress.steps(p, led)), now=progress.now(steps), phases=progress.PHASES, deadlines=progress.deadlines(p, led), history=store.read_audit(30, folder),
-        refs=_ranking(p)))
+        refs=_ranking(p), practice=practice.is_practice(p), lessons=[(x, done, progress.BUTTONS.get(x.action, "")) for x, done in practice.lessons(p)]))
 
 
 def _ranking(p: Path) -> list:

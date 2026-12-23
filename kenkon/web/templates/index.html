@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block body %}
 <h1>業務一覧</h1>
+{% if not projects %}<p class="msg ok">初めて使うときは、<a href="/guide">使い方</a>から練習用の業務を作って試せます。</p>{% endif %}
 <p class="note">自分が担当者に登録されている業務だけが表示されます{% if is_admin %}（管理者はすべて表示）{% endif %}。「次の期限」は業務計画書の提出・着手・テクリス登録（契約日から計算）・工程表の次の打合せ・照査・身分証明書の返却・履行期限のうち、済でない最も早いもの。{{ soon }}日以内は黄、過ぎたものは赤で示す。業務をまたいだ期限は<a href="/deadlines">期限の一覧</a>で見られる（Excel・予定表に取り込めるカレンダーにもできる）。</p>
 <table class="list">
 <thead><tr><th>業務番号</th><th>業務名</th><th>区分</th><th>完了期限</th><th>次の期限</th><th>進み具合</th><th>台帳</th><th>担当者</th></tr></thead>

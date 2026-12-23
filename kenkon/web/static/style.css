@@ -169,3 +169,4 @@ h3:target { background: var(--pale); }
   table.progress td:nth-child(2) { font-weight: bold; }
   table.deadlines td:first-child, table.deadlines td:last-child { min-width: 10em; }
 }
+.practice{border:2px solid var(--blue)}.lessons li{margin:0 0 14px}.guide dt{font-weight:bold;color:var(--navy);margin-top:12px}.guide dd{margin:2px 0 0}
