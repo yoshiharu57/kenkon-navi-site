@@ -3,7 +3,7 @@
 {% macro cell(col, value) %}<td class="{{ 'day' if col.day }}">{% if col.day or col.choices %}<input type="text" value="{{ value }}" aria-label="{{ col.name }}"{% if col.day %} placeholder="2026-10-05"{% endif %}{% if col.choices %} list="c{{ cols.index(col) }}"{% endif %}>{% else %}<textarea rows="1" aria-label="{{ col.name }}">{{ value }}</textarea>{% endif %}</td>{% endmacro %}
 {% macro line(values) %}<tr>{% for col in cols %}{{ cell(col, values[loop.index0] if values else '') }}{% endfor %}<td>{% if move %}<button type="button" class="link" data-row-up aria-label="上へ">↑</button> <button type="button" class="link" data-row-down aria-label="下へ">↓</button> {% endif %}<button type="button" class="link danger" data-row-delete>消す</button></td></tr>{% endmacro %}
 {% block body %}
-<p><a href="/p/{{ folder | urlencode }}">← 業務に戻る</a>{% if exists %}　<a href="/p/{{ folder | urlencode }}/edit?path={{ path | urlencode }}">文字のまま編集</a>{% endif %}</p>
+<p><a href="/p/{{ folder | urlencode }}">← 業務に戻る</a>{% if exists %}　<a href="/p/{{ folder | urlencode }}/edit?path={{ path | urlencode }}">文字のまま編集</a>　<a href="/p/{{ folder | urlencode }}/history?path={{ path | urlencode }}">変更の履歴</a>{% endif %}</p>
 <h1>{{ label }}</h1>
 {% if suggested %}<p class="msg warn">まだ保存していない案です（{{ suggested }}から作った）。{% if action == "flow" %}作業の順番、照査と打合せの時期を{% else %}内容を{% endif %}技術者が確かめて直し、「保存する」を押してください。</p>{% endif %}
 <p class="note">{{ path }}　1行に1件。日付は 2026-10-05・2026/10/5・令和8年10月5日 のどれで書いてもよい（保存すると 2026-10-05 にそろう）。Excel からコピーして貼り付けると、ほかの欄にも分けて入る。空欄だけの行は保存しない。日付・承諾・判断は、技術者が確かめたものだけを書く。{{ hint }}</p>

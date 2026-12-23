@@ -2,10 +2,11 @@
 {% block body %}
 <p><a href="/p/{{ folder | urlencode }}">← 業務に戻る</a></p>
 <h1>{{ path }}</h1>
+<p><a href="/p/{{ folder | urlencode }}/history?path={{ path | urlencode }}" target="_blank">変更の履歴（前の内容を見る・戻す）</a></p>
 {% if path.lower().endswith('.csv') %}<p><a class="button" href="/p/{{ folder | urlencode }}/table?path={{ path | urlencode }}">表で編集する</a></p>{% endif %}
 <form method="post" action="/p/{{ folder | urlencode }}/edit" class="stack">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <input type="hidden" name="path" value="{{ path }}">
+  <input type="hidden" name="path" value="{{ path }}"><input type="hidden" name="seen" value="{{ seen }}">
   <textarea name="text" rows="32" class="code" spellcheck="false">{{ text }}</textarea>
   <button>保存</button>
 </form>

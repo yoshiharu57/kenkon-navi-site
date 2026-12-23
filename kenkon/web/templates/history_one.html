@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}変更の履歴 - 建コンナビ{% endblock %}
+{% set base = '/p/' ~ (folder | urlencode) ~ '/history' %}
+{% macro compare(rows, left, right) %}<div class="sheet"><table class="list small diff"><thead><tr><th>{{ left }}</th><th>{{ right }}</th></tr></thead><tbody>
+{% for kind, a, b in rows %}{% if kind == '省略' %}<tr class="skip"><td colspan="2">{{ a }}</td></tr>{% else %}<tr><td class="{{ 'del' if kind in ('変更', '削除') else '' }}">{{ a }}</td><td class="{{ 'add' if kind in ('変更', '追加') else '' }}">{{ b }}</td></tr>{% endif %}
+{% endfor %}</tbody></table></div>{% endmacro %}
+{% block body %}
+<p><a href="{{ base }}?path={{ v.path | urlencode }}">← {{ v.path }} の履歴</a></p>
+<h1>{{ v.path }}</h1>
+<p class="meta">{{ v.time | replace('T', ' ') }}　{{ v.user }}　{{ v.action }}</p>
+{% if v.sha %}
+<h2>この内容に戻す</h2>
+{% if same %}<p class="msg ok">いまの内容と同じです。</p>
+{% else %}<p>{% if gone %}このファイルは、いまは消えている。戻すと、右の内容でもう一度できる。{% else %}戻すと、左のいまの内容が、右の内容に変わる。色のついた行が違うところ。{% endif %}</p>
+{{ compare(to_now, 'いまの内容', '戻したあとの内容（' ~ (v.time | replace('T', ' ')) ~ '）') }}
+<form method="post" action="{{ base }}/restore"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ v.id }}"><input type="hidden" name="base" value="{{ base_sha }}"><p class="fill-save"><button>この内容に戻す</button>　<span class="note">戻す前の内容も履歴に残るので、やり直せる。Word・Excel は、戻したあとに作り直す。</span></p></form>{% endif %}
+{% endif %}
+{% if before %}<h2>このときの変更</h2>
+{{ compare(change, '変える前', '変えたあと' if v.sha else '（消した）') }}
+{% if not v.sha and before.sha %}<p><a class="button" href="{{ base }}?id={{ before.id }}">消す前の内容に戻す画面を開く</a></p>{% endif %}{% endif %}
+{% endblock %}

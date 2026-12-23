@@ -137,6 +137,7 @@
 
 <section class="card">
   <h2>④ 資料・データ</h2>
+  <p><a class="button" href="/p/{{ folder | urlencode }}/history">変更の履歴（前の内容を見る・戻す）</a></p>
   <form method="post" action="/p/{{ folder | urlencode }}/upload" enctype="multipart/form-data" class="grid">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>アップロード先<select name="area">{% for a in areas %}<option value="{{ a.key }}">{{ a.label }}</option>{% endfor %}</select></label>
@@ -153,7 +154,7 @@
       <td><a href="/p/{{ folder | urlencode }}/file?path={{ f.rel | urlencode }}">{{ f.name }}</a></td>
       <td>{{ (f.size / 1024) | round(1) }} KB</td>
       <td>{% if f.rel in figures %}<a href="/p/{{ folder | urlencode }}/photo?area=figures&amp;size=1600&amp;file={{ figures[f.rel] | urlencode }}" target="_blank">見る</a> <code class="pick">〔図：{{ figures[f.rel] }}｜{{ figures[f.rel].split('/')[-1].rsplit('.', 1)[0] }}〕</code>{% endif %}{% if f.rel in mappings %}<a href="/p/{{ folder | urlencode }}/mapping?path={{ mappings[f.rel] | urlencode }}">差し込むセルを決める</a> {% endif %}{% if f.name.endswith('.md') %}<a href="/p/{{ folder | urlencode }}/view?path={{ f.rel | urlencode }}">見る</a> {% endif %}{% if f.editable and f.rel not in mappings %}{% if f.name.lower().endswith('.csv') %}<a href="/p/{{ folder | urlencode }}/table?path={{ f.rel | urlencode }}">表で編集</a>{% elif f.rel.startswith('bridge/') and f.name.lower().endswith(('.yaml', '.yml')) %}<a href="/p/{{ folder | urlencode }}/bridge?path={{ f.rel | urlencode }}">画面で書く</a>{% elif f.rel.startswith('quantities/') and f.name.lower().endswith('.yaml') %}<a href="/p/{{ folder | urlencode }}/quantity?path={{ f.rel | urlencode }}">画面で書く</a>{% elif f.rel == 'photos/写真台帳.csv' %}<a href="/p/{{ folder | urlencode }}/photos">写真を見ながら書く</a>{% elif f.rel == 'delivery/電子納品.yaml' %}<a href="/p/{{ folder | urlencode }}/form/edelivery">画面で書く</a>{% elif f.rel == 'drafts/履行期間の変更.yaml' %}<a href="/p/{{ folder | urlencode }}/form/extension">画面で書く</a>{% elif f.rel == 'delivery/成果品.yaml' %}<a href="/p/{{ folder | urlencode }}/delivery">表で編集</a>{% elif f.rel == 'schedule/工程表.yaml' %}<a href="/p/{{ folder | urlencode }}/schedule">表で編集</a>{% else %}<a href="/p/{{ folder | urlencode }}/edit?path={{ f.rel | urlencode }}">編集</a>{% endif %}{% endif %}</td>
-      <td><form method="post" action="/p/{{ folder | urlencode }}/delete" class="inline" data-confirm="{{ (f.rel) ~ ' を削除しますか（元に戻せません）' }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="path" value="{{ f.rel }}"><button class="link danger">削除</button></form></td>
+      <td><form method="post" action="/p/{{ folder | urlencode }}/delete" class="inline" data-confirm="{{ (f.rel) ~ (' を削除しますか（「変更の履歴」から戻せます）' if f.editable else ' を削除しますか（元に戻せません）') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="path" value="{{ f.rel }}"><button class="link danger">削除</button></form></td>
     </tr>
     {% endfor %}
     </table>

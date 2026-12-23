@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}変更の履歴 - 建コンナビ{% endblock %}
+{% set base = '/p/' ~ (folder | urlencode) ~ '/history' %}
+{% block body %}
+<p>{% if path %}<a href="{{ base }}">← すべての履歴</a>　{% endif %}<a href="/p/{{ folder | urlencode }}">← 業務に戻る</a></p>
+<h1>変更の履歴{% if path %}：{{ path }}{% endif %}</h1>
+<p class="note">下書き・記録・工程や数量のデータ・業務台帳を変えたときの内容を、1つのファイルに{{ keep }}件まで残す。発注者資料・写真・図・Word・Excel は残さない。</p>
+{% if deleted %}<h2>消したファイル</h2><ul class="files">{% for v in deleted %}<li><a href="{{ base }}?path={{ v.path | urlencode }}">{{ v.path }}</a> <small>{{ v.time | replace('T', ' ') }}　{{ names.get(v.user, v.user) }}</small></li>{% endfor %}</ul>
+<p class="note">ファイル名を押し、消す前の内容の「見る・戻す」を押す。</p>{% endif %}
+<h2>変更（新しい順）</h2>
+{% if rows %}<table class="list small"><thead><tr><th>日時</th><th>だれが</th><th>何をした</th><th>ファイル</th><th></th></tr></thead><tbody>
+{% for v in rows %}<tr><td class="nowrap">{{ v.time | replace('T', ' ') }}</td><td>{{ names.get(v.user, v.user) or '—' }}</td><td>{{ v.action }}{% if not v.sha %} <span class="tag warn">消した</span>{% endif %}</td>
+  <td>{% if path %}{{ v.path }}{% else %}<a href="{{ base }}?path={{ v.path | urlencode }}">{{ v.path }}</a>{% endif %}</td><td class="nowrap"><a href="{{ base }}?id={{ v.id }}">{{ '見る・戻す' if v.sha else '消した内容を見る' }}</a></td></tr>
+{% endfor %}</tbody></table>
+{% if total > rows | length %}<p class="note">新しい{{ rows | length }}件を出している（全{{ total }}件）。ファイル名を押すと、そのファイルだけになる。</p>{% endif %}
+{% else %}<p>まだありません。</p>{% endif %}
+{% if not path and files %}<details class="na"><summary>ファイルごとに見る（{{ files | length }}）</summary><ul class="files">{% for f in files %}<li><a href="{{ base }}?path={{ f | urlencode }}">{{ f }}</a></li>{% endfor %}</ul></details>{% endif %}
+<details class="na"><summary>履歴を消す</summary>
+<p class="note">個人情報など、残してはいけない内容を消したときに使う。{% if path %}このファイル{% else %}この業務のすべてのファイル{% endif %}の前の内容が消え、戻せなくなる。いまのファイルは消えない。サーバーのバックアップに入ったものは、管理者が別に消す。</p>
+<form method="post" action="{{ base }}/clear" data-confirm="{{ path or 'この業務のすべてのファイル' }}の変更の履歴を消します。元に戻せません。よろしいですか？"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="path" value="{{ path }}"><button class="secondary">{{ 'このファイルの' if path else 'すべての' }}履歴を消す</button></form></details>
+{% endblock %}

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import os
 import re
 import secrets
@@ -24,10 +25,11 @@ from markupsafe import Markup, escape
 
 from fastapi import HTTPException, FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, calcread, calcs, captions, siteinfo, specs, outline, tables, todo, agenda, articles, kinds, deliverables, compare, construction, emergency, estimate, handover, improve, obstacles, recycling, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, practice, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, calcread, calcs, captions, siteinfo, specs, outline, tables, todo, agenda, articles, kinds, deliverables, compare, construction, emergency, estimate, handover, improve, obstacles, recycling, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, practice, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule, versions
 from ..docx_writer import markdown_to_docx
 from . import actions, bridgeedit, deliveryedit, formedit, mappingedit, paper, photoedit, quantityedit, scheduleedit, store, tableedit
 
@@ -176,6 +178,39 @@ async def _not_allowed(request: Request, exc: NotAllowed):
 MAX_REQUEST = 1024 * 1024 * 1024  # 1回の送信は1GBまで（一時フォルダがいっぱいになるのを防ぐ）
 
 
+# 送った画面 → 変更の履歴に書く言葉
+_HISTORY_WORDS = {"edit": "文字で編集", "table": "表で編集", "delete": "削除", "upload": "アップロード", "newfile": "新規作成", "ledger": "業務台帳を保存", "todo": "[要確認] を埋めた",
+                  "hikari": "光AIの回答を保存", "history": "前の内容に戻した", "bridge": "点検データを保存", "quantity": "数量計算データを保存", "schedule": "業務工程を保存",
+                  "delivery": "成果品の構成を保存", "photos": "写真の説明を保存", "captions": "図・表の番号と題", "locmap": "位置図", "calcread": "計算書から写した", "form": "画面で保存", "mapping": "差し込み定義を保存"}
+
+
+def _keep_history(p: Path, user: str, action: str) -> None:
+    try:
+        versions.capture(p, user, action)
+    except OSError:       # 履歴を残せなくても、書いたものの保存は止めない
+        logging.getLogger("uvicorn.error").exception("変更の履歴を残せませんでした: %s", p.name)
+
+
+def _history_of(request: Request) -> tuple[Path, str, str] | None:
+    """業務に書き込む送信なら、書き込む前の内容を残し、（業務, 利用者, 言葉）を返す。"""
+    parts = [x for x in request.url.path.split("/") if x]
+    if request.method != "POST" or len(parts) < 3 or parts[0] != "p":
+        return None
+    user, folder = _user(request), parts[1]
+    if not user or folder.startswith(".") or "\\" in folder:
+        return None
+    p = store.projects_dir() / folder
+    if not (p / ledger.LEDGER_FILE).is_file() or not store.can_access(user, p):
+        return None
+    _keep_history(p, "", versions.OUTSIDE)
+    word = _HISTORY_WORDS.get(parts[2], "変更")
+    if parts[2] == "run" and len(parts) > 3:
+        word = f"「{progress.BUTTONS.get(parts[3], parts[3])}」"
+    if parts[2:] == ["history", "clear"]:
+        word = "履歴を消したときの内容"
+    return p, user, word
+
+
 @app.middleware("http")
 async def _security_headers(request: Request, call_next):
     length = request.headers.get("content-length", "")
@@ -184,7 +219,10 @@ async def _security_headers(request: Request, call_next):
         resp = Response("1回に送れるのは合計1GBまでです。ファイルを分けて送ってください。", status_code=413,
                         media_type="text/plain; charset=utf-8")
     else:
+        what = await run_in_threadpool(_history_of, request)
         resp = await call_next(request)
+        if what:
+            await run_in_threadpool(_keep_history, *what)
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Referrer-Policy"] = "same-origin"
@@ -561,6 +599,56 @@ def delete(request: Request, folder: str, csrf: str = Form(""), path: str = Form
     return _redirect(f"/p/{quote(folder)}", f"{path} を削除しました")
 
 
+# ---- 変更の履歴 ----
+
+@app.get("/p/{folder}/history", response_class=HTMLResponse)
+def history_page(request: Request, folder: str, path: str = "", id: str = ""):
+    """だれがいつ何を変えたか。id があれば、その内容といまの内容・1つ前の内容を見比べる。"""
+    p = _project(request, folder)
+    _keep_history(p, "", versions.OUTSIDE)
+    if id:
+        try:
+            v = versions.find(p, id)
+        except versions.VersionError as e:
+            return _redirect(f"/p/{quote(folder)}/history", str(e), "err")
+        now, before = versions.current(p, v.path), versions.previous(p, v)
+        try:
+            data = versions.content(p, v) if v.sha else None
+            old = versions.content(p, before) if before and before.sha else b""
+        except versions.VersionError as e:
+            return _redirect(f"/p/{quote(folder)}/history", str(e), "err")
+        return templates.TemplateResponse(request, "history_one.html", _ctx(
+            request, folder=folder, v=v, before=before, change=versions.lines(old, data or b""), to_now=versions.lines(now or b"", data) if data is not None else [],
+            same=data is not None and now == data, gone=now is None, base_sha=versions.digest(now) if now is not None else ""))
+    rows = [v for v in reversed(versions.log(p)) if (v.path == path if path else v.action != versions.FIRST)]
+    names = {u: x.get("表示名", u) for u, x in store.load_users().items()}
+    files = sorted({v.path for v in versions.log(p) if v.sha})
+    deleted = [] if path else list({v.path: v for v in versions.log(p)}.values())
+    return templates.TemplateResponse(request, "history.html", _ctx(
+        request, folder=folder, path=path, rows=rows[:200], total=len(rows), names=names, deleted=[v for v in deleted if not v.sha], files=files, keep=versions.KEEP))
+
+
+@app.post("/p/{folder}/history/restore")
+def history_restore(request: Request, folder: str, csrf: str = Form(""), id: str = Form(...), base: str = Form("")):
+    _check_csrf(request, csrf)
+    p = _project(request, folder)
+    try:
+        v = versions.restore(p, id, base)
+    except versions.VersionError as e:
+        return _redirect(f"/p/{quote(folder)}/history", str(e), "err")
+    store.audit(_user(request), "前の内容に戻す", folder, f"{v.path}（{v.time}）", _ip(request))
+    return _redirect(f"/p/{quote(folder)}/history?path={quote(v.path)}", f"{v.path} を {v.time.replace('T', ' ')} の内容に戻しました。戻す前の内容も履歴に残っています")
+
+
+@app.post("/p/{folder}/history/clear")
+def history_clear(request: Request, folder: str, csrf: str = Form(""), path: str = Form("")):
+    _check_csrf(request, csrf)
+    p = _project(request, folder)
+    n = versions.clear(p, path)
+    store.audit(_user(request), "変更の履歴を消す", folder, f"{path or 'すべて'}（{n}件）", _ip(request))
+    return _redirect(f"/p/{quote(folder)}/history", f"{path or 'すべてのファイル'}の変更の履歴を消しました（いまのファイルはそのまま）")
+
+
 @app.get("/p/{folder}/zip")
 def download_zip(request: Request, folder: str):
     p = _project(request, folder)
@@ -589,7 +677,7 @@ def edit_page(request: Request, folder: str, path: str):
     p = _project(request, folder)
     target = _editable(p, path)
     text = target.read_text(encoding="utf-8-sig") if target.exists() else ""
-    return templates.TemplateResponse(request, "edit.html", _ctx(request, folder=folder, path=path, text=text))
+    return templates.TemplateResponse(request, "edit.html", _ctx(request, folder=folder, path=path, text=text, seen=tableedit.digest(target)))
 
 
 def _editable(p: Path, path: str) -> Path:
@@ -601,10 +689,16 @@ def _editable(p: Path, path: str) -> Path:
 
 
 @app.post("/p/{folder}/edit")
-def edit_save(request: Request, folder: str, csrf: str = Form(""), path: str = Form(...), text: str = Form("")):
+def edit_save(request: Request, folder: str, csrf: str = Form(""), path: str = Form(...), text: str = Form(""), seen: str | None = Form(None)):
     _check_csrf(request, csrf)
     p = _project(request, folder)
     target = _editable(p, path)
+    now = tableedit.digest(target)
+    if seen is not None and seen != now and target.is_file() and target.read_text(encoding="utf-8-sig") != text.replace("\r\n", "\n"):
+        # 書いた文は画面に残したまま知らせる（ほかの人の書いたものを黙って消さない）
+        return templates.TemplateResponse(request, "edit.html", _ctx(
+            request, folder=folder, path=path, text=text, seen=now, msg="ほかの人が先に書き換えています（保存していません）。下の文は書いたまま残してあります。"
+            "「変更の履歴」で相手の変更を見てから、直して保存してください。もう一度「保存」を押すと、この文で上書きします", level="err"), status_code=409)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text.replace("\r\n", "\n"), encoding="utf-8")
     store.audit(_user(request), "編集", folder, path, _ip(request))
