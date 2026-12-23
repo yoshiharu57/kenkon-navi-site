@@ -60,6 +60,7 @@ def extract(pdf: Path) -> dict:
     art = item = None
     section = ""
     raw: dict[int, list[str]] = {}
+    aims: dict[int, list[str]] = {}
     for page in pypdf.PdfReader(str(pdf)).pages:
         label = ""
         for ln in (page.extract_text() or "").splitlines():
@@ -79,6 +80,9 @@ def extract(pdf: Path) -> dict:
                 if not _LIST.match(ln):
                     section, item = re.sub(r"\s", "", m.group(2)), None
                     continue
+            if art is not None and section.startswith("業務目的"):
+                aims.setdefault(id(art), []).append(ln)
+                continue
             if art is None or not section.startswith("業務内容"):
                 continue
             m = _ITEM.match(ln)
@@ -93,6 +97,7 @@ def extract(pdf: Path) -> dict:
             elif item is not None:
                 raw[id(item)].append(ln)
     for a in out.values():
+        a["目的"] = join(aims.get(id(a), []))
         for it in a["項目"]:
             it["文"] = join(raw[id(it)])
             if not it["文"] and len(it["名称"]) > 24:      # 題と文が1行のもの（「（５）調査成果のとりまとめについては、…」）
@@ -117,12 +122,18 @@ def load() -> dict:
 
 
 def all_text() -> str:
-    return "\n".join(p for part in SOURCES for a in load().get(part, {}).values() for it in a["項目"] for p in it["文"])
+    return "\n".join(p for part in SOURCES for a in load().get(part, {}).values()
+                     for p in [*(a.get("目的") or []), *(x for it in a["項目"] for x in it["文"])])
 
 
 _LIKE = re.compile(r"第(\d{4})条[^。]{0,40}?第[２2]項の?に? ?[（(](\d+|[０-９]+)[)）]に準ずる")
 _WHOLE = re.compile(r"第(\d{4})条[^。、]{0,40}に ?準ずる")
 _WRONG = {"第2111条": "第2112条"}      # 第2113条の原本は「第2111条魚類調査」と書いている
+
+
+def aim(part: str, article: str) -> str:
+    """条の「１．業務目的」の文。"""
+    return "".join(load().get(part, {}).get(article, {}).get("目的") or [])
 
 
 def _same(a: str, b: str) -> bool:

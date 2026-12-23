@@ -23,7 +23,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import references
+from . import method, references
 from .report import OUTLINE
 
 RECORD = "参考にした報告書.md"
@@ -458,7 +458,7 @@ def spec_purpose(project: Path) -> tuple[str, str]:
     """特記仕様書の「目的」の条の文と、出典（「特記仕様書 第2条」）。なければ ("", "")。"""
     t = Path(project) / "input" / "_text"
     files = sorted(t.glob("*特記*.txt"), key=lambda f: (0 if "変更" in f.name else 1, f.name)) if t.is_dir() else []
-    head = re.compile(r"^\s*(?:第\s*(?P<no>[0-9０-９]+)\s*条|(?P<n2>[0-9０-９]{1,2}))[\s　]*[（(]?[^。、]{0,6}目的[）)]?\s*$")
+    head = re.compile(r"^\s*(?:第\s*(?P<no>[0-9０-９]+)\s*条|(?P<n2>[0-9０-９]{1,2}))[\s　]*[（(]?[^。、]{0,6}目[\s　]*的[）)]?\s*$")
     cap = re.compile(r"^\s*[（(][^）)]{0,6}目的[）)]\s*$")
     for f in files:
         lines = f.read_text(encoding="utf-8").splitlines()
@@ -487,6 +487,19 @@ def spec_purpose(project: Path) -> tuple[str, str]:
             text = re.sub(r"\s+", "", "".join(body))
             if text:
                 return text, f"特記仕様書 {label}（{f.stem}）" if "変更" in f.stem else f"特記仕様書 {label}"
+        # 「目的」の条がなくても、業務内容の条などに「…を作成することを目的とし、業務内容は次のとおりとする。」とあれば、その文
+        label, text = "", ""
+        for ln in lines:
+            m = _ARTICLE.match(ln)
+            if m:
+                if re.search("本業務は[^。]*を目的と", text):
+                    break
+                label, text = "第" + str(references._num(re.search(r"[0-9０-９]+", ln).group(0))) + "条", ln[m.end():]
+            elif label and not ln.startswith("====="):
+                text += re.sub(r"【[0-9\-－]+】", "", ln)
+        text = re.sub(r"\s+", "", text)
+        if m := re.search(r"本業務は[^。]*?を目的と(?:する|し)", text):
+            return re.sub("と(?:する|し)$", "とする。", m.group(0)), f"特記仕様書 {label}"
     return "", ""
 
 
@@ -519,7 +532,7 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
     if re.fullmatch(r"(?:業務の?)?目的", t):
         text, src = spec_purpose(project)
         if not text:
-            return None
+            return (method.aims(project, led) or None) if led is not None and t != "目的" else None
         return [text + f"（{src}）", "", "[要確認：特記仕様書の文をそのまま写した。業務の目的として足りるか技術者が確かめる]", ""]
     if t == "業務概要":
         return ["〔業務概要〕", "", "（Word にするとき、業務台帳の業務名・業務番号・業務箇所・履行期間・業務内容・発注者と会社名の表に置き換わる。"
@@ -543,9 +556,10 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
     if re.fullmatch(r"(?:業務の?|業務実施の?|調査の?|点検の?)?(?:実施)?(?:フローチャート|フロー図?|の?流れ)", t):
         return ["〔業務フロー〕", "",
                 "[要確認：作業の順番、照査と打合せの時期が今回の業務に合っているか技術者が確かめる（直すときは、画面の「記録の表に書く」の「業務のフローチャート」）。確かめたらこの行を消す]", ""]
-    from . import method
     if method.TITLES.fullmatch(t):
         return (method.markdown(project, led) or None) if led is not None else None
+    if t == "業務方針" and led is not None:
+        return method.policy(project, led)
     if re.fullmatch(r"(?:業務の?)?(?:実施|基本|業務)方針|実施方針及び業務フロー|業務の実施方針", t):
         from . import roadwork
         if led is not None and roadwork.matched_kinds(led):
@@ -1284,7 +1298,10 @@ def _build(project_dir: str | Path, ref: str = "", file: str = "", force: bool =
                     continue
                 out += [f"[要確認：この{'章' if h.level == 1 else '節'}の本文を今回の業務台帳と資料から書く。"
                         f"書き方・表の形は参考報告書 {r.name}「{doc.pdf.name}」{ref_page} を参考にし、数値・名称・結論は写さない]", ""]
-                hs = hints(h.title, project)
+                g = method.guide(h.title, project, led) if led is not None else ""
+                if g:
+                    out += [f"[要確認：この{'章' if h.level == 1 else '節'}に書くことの目安（{g}）。書いたらこの行を消す]", ""]
+                hs = [] if g.startswith("特記仕様書") else hints(h.title, project)   # 特記仕様書の同じ所を2度示さない
                 if hs:
                     out += ["[要確認：今回の資料の手がかり：" + "／".join(h_.replace("]", "）") for h_ in hs) + "（書いたらこの行を消す）]", ""]
                     res.hinted += 1

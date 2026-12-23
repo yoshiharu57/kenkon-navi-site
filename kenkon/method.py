@@ -187,6 +187,61 @@ def kinds_of(led, items: list[str]) -> list[tuple[str, object]]:
     return [("・".join(names), k) for names, k in out.values()]
 
 
+# ---- 業務の目的・業務方針・節に書くこと ----
+
+def aims(project: Path, led) -> list[str]:
+    """特記仕様書に目的の文がないとき：業務に当たる条の「業務目的」の文。当たる条がなければ空。"""
+    from . import outline
+    out = []
+    for _, k in kinds_of(led, outline.work_items(project)[0]):
+        if t := spectext.aim(k.part, k.article):
+            out += [plain(t) + f"（設計業務等共通仕様書 {k.article} {k.name}）", ""]
+    if out:
+        out += ["[要確認：特記仕様書に業務の目的の文が見つからないので、共通仕様書の標準の業務目的を写した。今回の路線・箇所と、何のための業務かを書いて直し、確かめたらこの行を消す]", ""]
+    return out
+
+
+def policy(project: Path, led) -> list[str]:
+    """「業務方針」の下書き：何に基づいて行うか（業務台帳の適用基準）と、監督職員との連絡（共通仕様書 第1111条）。"""
+    basis = [str(x).strip() for x in led.get("適用基準") or [] if str(x).strip()]
+    out = ["本業務は、設計図書（設計書・特記仕様書など）及び次の基準等に基づいて実施する。", ""]
+    out += [f"- {b}" for b in basis] or ["- [要確認：業務で使う基準（業務台帳の適用基準が空欄）]"]
+    out += ["", "業務の実施中は、主任技術者が監督職員と常に密接な連絡をとり、業務の方針及び条件等の疑義を正す（共通仕様書第1111条）。", "",
+            "[要確認：今回の業務で特に気をつけること（関連する業務との整合・現場の条件・関係者との調整など）を書く。書いたらこの行を消す]", ""]
+    return out
+
+
+_TAIL = re.compile(r"(?:の?(?:計画|設計|検討|選定|確認|整理|決定|作成|策定))+$")
+
+
+def _cores(name: str) -> set[str]:
+    return {c for x in re.split(r"[・、･]|及び|および|並びに", re.sub(r"[（(].*?[）)]", "", name))
+            if len(c := _TAIL.sub("", spectext.flat(x))) >= 2}
+
+
+def guide(title: str, project: Path, led, limit: int = 260) -> str:
+    """報告書の節の題名に当たる業務内容の項目があれば、特記仕様書・共通仕様書が求めること（「節に書くこと」の案内）。なければ ""。
+    「縦断計画」の節は「平面・縦断設計」の項目に当たる。"""
+    from . import outline
+    items, name = outline.work_items(project)
+    items = [i for i in items if not _repeated(project, name, i)]
+    kinds = kinds_of(led, items)
+    title = re.sub(r"\[要確認[^\]]*\]", "", title)
+    if not spectext.flat(title):
+        return ""
+    cut = lambda ps: (lambda t: t[:limit] + ("…" if len(t) > limit else ""))(" ".join(x.removeprefix("- ") for x in _body(ps) if x)).replace("]", "］").replace("[", "［")  # noqa: E731
+    mine = next((i for i in items if spectext._same(i, title)), None)
+    if mine and (text := spec_texts(project, items, name).get(mine)):
+        return f"特記仕様書の業務内容「{mine}」：{cut(text)}"
+    want = _cores(title)
+    for test in (lambda w: spectext._same(w, title), lambda w: bool(want) and want <= _cores(w)):
+        for _, k in kinds:
+            for w in k.works:
+                if test(w) and (got := spectext.find(k.part, k.article, w)):
+                    return f"共通仕様書{got.ref}「{w}」：{cut(got.paras)}"
+    return ""
+
+
 # ---- 実施方法 ----
 
 def markdown(project: Path, led) -> list[str]:

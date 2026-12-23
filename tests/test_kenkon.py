@@ -3488,7 +3488,7 @@ def test_outline(sample, monkeypatch):
         ("1.3", "業務内容", 4), ("1.3.1", "設計計画", 4), ("1.3.2", "現地踏査", 4),
         ("第2章", "設計条件", 5), ("2.1", "道路規格", 5), ("2.2", "幅員構成", 5), ("第3章", "比較検討", 6)]
     ch1 = (p / "drafts" / "報告書_第1章_業務概要.md").read_text(encoding="utf-8")
-    assert ch1.startswith("# 第1章 業務概要\n\n## 1.1 業務目的\n\n[要確認：この節の本文を")
+    assert ch1.startswith("# 第1章 業務概要\n\n## 1.1 業務目的\n\n道路詳細設計は、")
     assert "### 1.3.1 設計計画" in ch1 and "## 1.3 業務内容\n\n### 1.3.1" in ch1  # 子の見出しがある節には [要確認] を置かない
     assert "本業務は" not in ch1 and "1.5 m" not in ch1 and "飛んだ番号" not in ch1 and "架空川大橋" not in ch1
     assert "報告書.pdf」p.4" in ch1
@@ -3560,7 +3560,7 @@ def test_outline_plan(sample, monkeypatch):
     assert res.ref == "設計/参考A/業務計画書.pdf" and [w.name for w in res.written] == ["業務計画書.md"]
     md = (p / "drafts" / "業務計画書.md").read_text(encoding="utf-8")
     assert md.startswith("# 業務計画書\n") and "業務名：町道サンプル線道路詳細設計業務委託" in md
-    assert "## 1. 業務概要\n\n### 1.1 業務目的\n\n[要確認：この節を" in md and "## 6. 成果品の内容、部数" in md and "## 7. 本業務は" not in md
+    assert "## 1. 業務概要\n\n### 1.1 業務目的\n\n道路詳細設計は、" in md and "## 6. 成果品の内容、部数" in md and "## 7. 本業務は" not in md
     assert "架空" not in md and "架替え" not in md  # 本文・氏名は写さない
     # 第1112条の記載事項のうち見出しにないものを章として補う
     for k, item in enumerate(["成果品の品質を確保するための計画", "使用する主な図書及び基準", "連絡体制（緊急時含む）",

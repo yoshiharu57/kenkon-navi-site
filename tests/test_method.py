@@ -117,3 +117,34 @@ def test_method_is_not_counted_as_done(tmp_path):
     d.mkdir()
     (d / "報告書_第1章_業務概要.md").write_text(md, encoding="utf-8")
     assert "舗装工設計" not in "".join(t for _, t in roadwork._texts(tmp_path))
+
+
+def test_purpose_from_work_article_and_spaced_title(tmp_path):
+    _spec(tmp_path, "第２条（目  的）\n本業務は、○○橋の架け替えの設計を行うことを目的とする。\n第３条（業務内容）\n（１）設計計画\n")
+    assert outline.spec_purpose(tmp_path) == ("本業務は、○○橋の架け替えの設計を行うことを目的とする。", "特記仕様書 第2条")
+    _spec(tmp_path, "（総 則）\n第１条 本業務は、この仕様書による。\n（業務内容）\n第２条 本業務は、整備計画書を作成\nすることを目的とし、業務内容は次のとおりとする。\n（１） 整備計画書作成\n")
+    assert outline.spec_purpose(tmp_path) == ("本業務は、整備計画書を作成することを目的とする。", "特記仕様書 第2条")
+
+
+def test_purpose_from_article_when_spec_has_none(tmp_path):
+    text = "\n".join(outline.prefill("業務の目的", tmp_path, _led("道路詳細設計業務委託", "道路詳細設計")))
+    assert "工事発注に必要な図面・報告書を作成することを目的とする" in text and "第6408条" in text and "[要確認：特記仕様書に" in text
+    assert outline.prefill("業務の目的", tmp_path, _led("業務委託")) is None
+
+
+def test_policy_uses_ledger_standards(tmp_path):
+    led = _led("道路詳細設計業務委託", "道路詳細設計")
+    assert "適用基準が空欄" in "\n".join(outline.prefill("業務方針", tmp_path, led))
+    getattr(led, "data", led)["適用基準"] = ["道路構造令"]
+    text = "\n".join(outline.prefill("業務方針", tmp_path, led))
+    assert "- 道路構造令" in text and "共通仕様書第1111条" in text and "[要確認：今回の業務で" in text
+
+
+def test_guide_for_report_sections(tmp_path):
+    led = _led("道路詳細設計業務委託", "道路詳細設計")
+    assert method.guide("縦断計画", tmp_path, led).startswith("共通仕様書第6408条第2項(3)「平面・縦断設計」")
+    assert method.guide("横断設計", tmp_path, led).startswith("共通仕様書第6408条第2項(4)")
+    assert method.guide("設計速度", tmp_path, led) == "" and method.guide("概要", tmp_path, led) == ""
+    _spec(tmp_path, "第４条（業務内容）\n（１）横断設計\n20ｍごとに横断図を作り、法面の形を決める[重要]。\n")
+    g = method.guide("横断設計", tmp_path, led)
+    assert g.startswith("特記仕様書の業務内容「横断設計」") and "]" not in g
