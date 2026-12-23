@@ -106,6 +106,7 @@ python -m kenkon wordstyle projects/<業務フォルダ> [--doc 報告書|業務
 python -m kenkon references [--force]                                 # 参考報告書（過去の業務の報告書 PDF・Word・Excel。projects/_参考報告書/<種類>/<業務>/）を章ごとの文字・目次・写さない言葉にする（check が下書きに残った写さない言葉と、参考報告書の本文の40文字以上の写しを知らせる）
 python -m kenkon references --reviewed 設計/参考A --by 氏名          # 写さない言葉を技術者が見直したと記録する（後で言葉が変わると知らせる。画面の「写さない言葉を見直す」の「見直した」と同じ）
 python -m kenkon references --allow "氏名" [--allow ...]             # 社内の人の氏名などを写してよい言葉に足し、各参考報告書の写さない言葉の同じ行を消す（画面の「写してよい言葉を編集する」と同じ）
+python -m kenkon search 打合せ 着手時 [--project projects/<業務フォルダ>] [--references]  # 言葉でさがす（発注者資料・台帳・下書き・記録、基準の要点と原本、参考報告書のページ・行。画面は「言葉でさがす」）
 python -m kenkon kinds [--kind 設計] [--out 設計種別・調査種別の一覧.xlsx]   # 道路編・河川編の設計種別ごとの業務内容・設計概要書の項目・標準の貸与資料・成果品一覧表と、環境影響評価・河川水辺環境調査の調査種別ごとの業務内容・条文が求めることの一覧（roadwork・deliverables が使う写し。画面は「基準の要点」→「設計種別・調査種別の一覧」）
 python -m kenkon articles [--kind 設計] [--out 条文の対応表.xlsx]       # 共通仕様書の条文ごとに、建コンナビで見ること・コマンド・技術者が行うことの対応表（standards/tochigi/条文の対応表.yaml。画面は「基準の要点」→「条文の対応表」）
 python -m kenkon staff [--days 90]                                    # 技術者の配置（業務ごとの体制）と資格の有効期限。会社の技術者名簿は projects/技術者名簿.csv。橋梁点検は点検データの定期点検者と道路橋に関する資格（道路橋定期点検要領 3.）も見る

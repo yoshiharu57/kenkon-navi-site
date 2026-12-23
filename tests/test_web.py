@@ -1673,3 +1673,51 @@ def test_flow_table(web):
     r = taro.post(f"/p/{folder}/run/flow", data={"csrf": csrf}, follow_redirects=True)
     assert "業務フロー.docx を作成しました" in r.text and (p / "output" / "業務フロー.docx").is_file()
     assert "まだ保存していない案" not in taro.get(f"/p/{folder}/table", params=q).text
+
+
+def test_search_pages(web):
+    """言葉でさがす：担当でない業務の中身は出さない。リンク先がすべて開ける。書いた言葉はそのまま文字として出す。"""
+    import html
+    import re
+    from kenkon import search
+    store, app = web
+    taro, hanako = _login(app, "taro", "taro-password-1"), _login(app, "hanako", "hanako-password-1")
+    token = re.search(r'name="csrf" value="([^"]+)"', taro.get("/").text)[1]
+    taro.post("/projects", data={"csrf": token, "number": "R8-S1", "name": "架空川橋設計業務", "kind": "設計"})
+    p = next(x for x in store.projects_dir().iterdir() if x.name.startswith("R8-S1"))
+    (p / "drafts" / "メモ.md").write_text("# 章\n\n特殊な合言葉ヤマモモを <b>書く</b>\n", encoding="utf-8")
+    (p / "drafts" / "質疑応答.csv").write_text("区分,内容\n質問,ヤマモモの確認\n", encoding="utf-8-sig")
+    (p / "input" / "_text").mkdir(parents=True, exist_ok=True)
+    from pypdf import PdfWriter
+    w = PdfWriter()
+    w.add_blank_page(200, 200)
+    w.write(p / "input" / "特記仕様書.pdf")
+    (p / "input" / "_text" / "特記仕様書.txt").write_text("===== 特記仕様書.pdf p.1 =====\nヤ マ モ モ の条\n", encoding="utf-8")
+
+    for url in ("/search?q=ヤマモモ&go=1&mine=1", f"/p/{p.name}/search?q=ヤマモモ"):
+        r = taro.get(url)
+        assert r.status_code == 200 and "3か所" in r.text and "<b>書く" not in r.text
+        links = [html.unescape(x) for x in re.findall(r'<li><a href="([^"]+)"', r.text)]
+        assert len(links) == 3 and all(taro.get(x.split("#")[0]).status_code == 200 for x in links)
+    assert "<mark>ヤ マ モ モ</mark>" in taro.get(next(x for x in links if "/paper" in x)).text
+    r = hanako.get("/search?q=ヤマモモ&go=1&mine=1")
+    assert "見つかりませんでした" in r.text and p.name not in r.text
+    assert hanako.get(f"/p/{p.name}/search?q=ヤマモモ").status_code == 403
+    assert hanako.get(f"/p/{p.name}/paper?file=input/特記仕様書.pdf").status_code == 403
+
+    r = taro.get(f"/p/{p.name}/search?q=テクリス")
+    link = next(html.unescape(x) for x in re.findall(r'<li><a href="([^"]+)"', r.text) if "/standards/read" in x)
+    back = html.unescape(re.search(r'<a href="([^"]+)">← さがした結果', taro.get(link.split("#")[0]).text)[1])
+    assert back.startswith("/p/R8-S1") and taro.get(back).status_code == 200
+    r = taro.get("/search?q=テクリス")
+    link = next(html.unescape(x) for x in re.findall(r'<li><a href="([^"]+)"', r.text) if "sekkeikyoutuuhen" in html.unescape(x) or "sekkeikyoutuuhen" in x)
+    r = taro.get(link)
+    assert "<mark>" in r.text
+    img = taro.get(html.unescape(re.search(r'<img src="([^"]+)"', r.text)[1]))
+    assert img.headers["content-type"] == "image/jpeg" and img.content[:2] == b"\xff\xd8"
+    for bad in ("../CLAUDE.md", "company/company.json"):
+        for page in ("read", "page.jpg", "original"):
+            assert taro.get(f"/standards/{page}", params={"path": bad}).status_code == 403
+    assert "&lt;script&gt;" in taro.get("/search?q=<script>x</script>").text
+    assert "さがすところを選んでください" in taro.get("/search?q=橋梁&go=1").text
+    assert app and search.MAX_DOCS

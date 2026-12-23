@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import emergency, survey, siteinfo, specs, calcs, compare, construction, estimate, handover, improve, obstacles, recycling, flow, outline, tables, todo, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, ledgerread, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import emergency, survey, siteinfo, specs, calcs, compare, construction, estimate, handover, improve, obstacles, recycling, flow, outline, tables, todo, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, ledgerread, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule, search
 from .docx_writer import markdown_to_docx
 
 
@@ -229,6 +229,26 @@ def cmd_articles(a):
     items = articles.for_kind(articles.load(), a.kind)
     out = articles.write_excel(items, Path(a.out) if a.out else Path(articles.OUT_NAME), a.kind)
     print(f"条文の対応表を出力しました: {out}（{len(items)}条、建コンナビで扱う条文 {sum(1 for x in items if x.handled)}条）")
+
+
+def cmd_search(a):
+    p = _project(a.project) if a.project else None
+    projects = Path("projects") if p is None else p.resolve().parent
+    try:
+        res = search.run(" ".join(a.words), p, standards=not a.no_standards, projects=projects if a.references else None, kind=a.kind or "")
+    except search.SearchError as e:
+        raise SystemExit(str(e)) from None
+    for group, docs in res.groups():
+        print(f"■ {group}")
+        for d in docs:
+            print(f"  {d.label}（{d.total}か所）")
+            for h in d.hits:
+                print(f"    {h.where}：{h.before}【{h.word}】{h.after}")
+    print(f"{res.total}か所で見つかりました" if res.docs else "見つかりませんでした（言葉を短くするか、別の言い方でさがしてください）")
+    for n in res.notes:
+        print(f"[確認] {n}")
+    if res.skipped:
+        print(f"[確認] さがしていないファイルが{len(res.skipped)}件あります（Word・Excel の成果など）")
 
 
 def cmd_kinds(a):
@@ -1261,6 +1281,14 @@ def main(argv=None):
     s.add_argument("--kind", choices=ledger.BUSINESS_TYPES, help="業務区分に当たる条文だけにする")
     s.add_argument("--out", help=f"出力先（省略時は {articles.OUT_NAME}）")
     s.set_defaults(func=cmd_articles)
+
+    s = sub.add_parser("search", help="言葉でさがす（業務の発注者資料・台帳・下書き・記録と、基準の要点・原本、参考報告書のどこに書いてあるか）")
+    s.add_argument("words", nargs="+", help="さがす言葉（2つ以上書くと、すべてあるページ・行だけ）")
+    s.add_argument("--project", help="業務フォルダ（省略すると基準だけ）")
+    s.add_argument("--references", action="store_true", help="参考報告書もさがす")
+    s.add_argument("--kind", choices=ledger.BUSINESS_TYPES, help="参考報告書を業務区分で絞る")
+    s.add_argument("--no-standards", action="store_true", help="基準をさがさない")
+    s.set_defaults(func=cmd_search)
 
     s = sub.add_parser("kinds", help="設計種別・調査種別ごとの業務内容・設計概要書の項目・標準の貸与資料・条文が求めること・成果品一覧表（道路編・河川編の写し）を一覧にする（Excel）")
     s.add_argument("--kind", choices=ledger.BUSINESS_TYPES, help="業務区分で絞る")

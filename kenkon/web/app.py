@@ -29,7 +29,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, calcread, calcs, captions, siteinfo, specs, outline, tables, todo, agenda, articles, kinds, deliverables, compare, construction, emergency, estimate, handover, improve, obstacles, recycling, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, ledgerread, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, practice, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule, versions
+from .. import __version__, calcread, calcs, captions, siteinfo, specs, outline, tables, todo, agenda, articles, kinds, deliverables, compare, construction, emergency, estimate, handover, improve, obstacles, recycling, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, ledgerread, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, practice, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule, search, versions
 from ..docx_writer import markdown_to_docx
 from . import actions, bridgeedit, deliveryedit, formedit, mappingedit, paper, photoedit, quantityedit, scheduleedit, store, tableedit
 
@@ -322,6 +322,156 @@ def index(request: Request):
         all_users=[(u, v.get("表示名", u)) for u, v in users.items() if v.get("有効", True)]))
 
 
+# ---- 言葉でさがす ----
+
+SCOPES = {"mine": "この業務の資料・下書き・記録", "std": "基準の要点と原本（共通仕様書など）", "ref": "参考報告書"}
+
+
+def _search_link(d: search.Doc, h: search.Hit, q: str) -> str:
+    """見つかったところを読む・直す画面。"""
+    f, path, page = quote(d.folder), quote(d.path), f"&page={h.page or 1}&q={quote(q)}"
+    if d.group in (search.POINTS, search.ORIGINAL):
+        return f"/standards/read?path={path}{page}" + (f"&work={f}" if f else "") + (f"#:~:text={quote(h.word, safe='')}" if d.group == search.POINTS else "")
+    if d.group == search.REFERENCE:
+        kind, name, file = d.path.split("/", 2)
+        return f"/references/page?kind={quote(kind)}&name={quote(name)}&file={quote(file)}{page}"
+    if d.path == "ledger.json":
+        return f"/p/{f}/ledger"
+    if d.path.startswith("input/"):
+        return f"/p/{f}/paper?file={path}{page}"
+    if d.path.endswith(".md"):
+        return f"/p/{f}/view?path={path}#:~:text={quote(h.word, safe='')}"
+    return f"/p/{f}/{'table' if d.path.endswith('.csv') else 'edit'}?path={path}"
+
+
+def _search_view(request: Request, q: str, on: set[str], folder: str = "", name: str = "", scopes: dict | None = None, make=None):
+    res, error = None, ""
+    if q.strip():
+        try:
+            if not on:
+                raise search.SearchError("さがすところを選んでください")
+            res = make()
+        except search.SearchError as e:
+            error = str(e)
+        store.audit(_user(request), "言葉でさがす", folder, q.strip()[:200], _ip(request))
+    return templates.TemplateResponse(request, "search.html", _ctx(
+        request, folder=folder, name=name, q=q, on=on, scopes=list(scopes.items()), res=res, error=error, max_docs=search.MAX_DOCS,
+        link=lambda d, h: _search_link(d, h, q)))
+
+
+def _picked(first: set[str], go: str, **marks: str) -> set[str]:
+    return {k for k, v in marks.items() if v} if go else first
+
+
+@app.get("/search", response_class=HTMLResponse)
+def search_page(request: Request, q: str = "", go: str = "", mine: str = "", std: str = "", ref: str = ""):
+    """基準・参考報告書と、自分が見られるすべての業務からさがす。"""
+    me = _user(request)
+    if not me:
+        return _redirect("/login")
+    on = _picked({"std"}, go, mine=mine, std=std, ref=ref)
+
+    def make() -> search.Result:
+        res = search.run(q, standards="std" in on, projects=store.projects_dir() if "ref" in on else None)
+        if "mine" in on:
+            found = []
+            for p in sorted(store.projects_dir().iterdir()):
+                if p.name.startswith((".", "_")) or not (p / ledger.LEDGER_FILE).exists() or not store.can_access(me, p) or practice.is_practice(p):
+                    continue
+                one = search.run(q, p, standards=False)
+                for d in one.docs:
+                    d.folder, d.label, d.group = p.name, f"{d.group}：{d.label}" if d.label != d.group else d.label, f"業務 {p.name}"
+                found += one.docs
+                res.notes += [f"{p.name}：{n}" for n in one.notes]
+                res.skipped += [f"{p.name}/{n}" for n in one.skipped]
+            res.docs = found + res.docs
+        return res
+    return _search_view(request, q, on, scopes={**SCOPES, "mine": "自分が担当の業務すべて"}, make=make)
+
+
+@app.get("/p/{folder}/search", response_class=HTMLResponse)
+def project_search(request: Request, folder: str, q: str = "", go: str = "", mine: str = "", std: str = "", ref: str = ""):
+    """この業務の資料・下書き・記録と、基準・同じ業務区分の参考報告書からさがす。"""
+    p = _project(request, folder)
+    try:
+        led = json.loads((p / ledger.LEDGER_FILE).read_text(encoding="utf-8-sig"))
+        kind, name = str(led.get("業務区分") or ""), str(led.get("業務名") or folder)
+    except (ValueError, AttributeError, OSError):
+        kind, name = "", folder
+    on = _picked({"mine", "std"}, go, mine=mine, std=std, ref=ref)
+
+    def make() -> search.Result:
+        res = search.run(q, p if "mine" in on else None, standards="std" in on, projects=store.projects_dir() if "ref" in on else None, kind=kind)
+        for d in res.docs:
+            d.folder = folder
+        return res
+    return _search_view(request, q, on, folder, name, {**SCOPES, "ref": f"参考報告書（{kind}）" if kind else SCOPES["ref"]}, make)
+
+
+@app.get("/p/{folder}/paper", response_class=HTMLResponse)
+def paper_page(request: Request, folder: str, file: str, page: int = 1, q: str = ""):
+    """発注者資料の1ページ（絵と文字。さがした言葉に色をつける）。"""
+    p = _project(request, folder)
+    if file not in paper.files(p):
+        raise NotAllowed("資料が見つかりません")
+    try:
+        d = paper.page(p, _safe_path(p, file), page)
+    except locmap.LocmapError as e:
+        d = {"no": 1, "total": 1, "text": "", "note": str(e), "image": False}
+    base = f"/p/{quote(folder)}"
+    return templates.TemplateResponse(request, "paper.html", _ctx(
+        request, label=file.removeprefix("input/"), page=d["no"], total=d["total"], note=d["note"], parts=search.mark(d["text"], q),
+        image=f"{base}/locmap/image?file={quote(file)}&page={d['no']}&size=1400" if d["image"] else "",
+        here=f"{base}/paper?file={quote(file)}&q={quote(q)}", back=f"{base}/search?q={quote(q)}", file_url=f"{base}/file?path={quote(file)}"))
+
+
+@app.get("/standards/read", response_class=HTMLResponse)
+def standards_read(request: Request, path: str, page: int = 1, q: str = "", work: str = ""):
+    """基準の要点、または原本の1ページ（絵と文字）を読む。"""
+    if not _user(request):
+        return _redirect("/login")
+    back = (f"/p/{quote(work, safe='')}/search" if work else "/search") + f"?q={quote(q)}"
+    if label := dict(search.POINT_FILES).get(path):
+        from .mdview import render
+        return templates.TemplateResponse(request, "view.html", _ctx(
+            request, folder="", back=back, path=label, editable=False, body=render((search.STANDARDS / path).read_text(encoding="utf-8-sig"))))
+    label = dict(search.ORIGINALS).get(path)
+    pages = search.originals().get(path, {}).get("ページ", [])
+    if not label or not pages:
+        raise NotAllowed("この基準は画面で読めません")
+    page = min(max(page, 1), len(pages))
+    text, seen = pages[page - 1], search.printed(pages[page - 1])
+    return templates.TemplateResponse(request, "paper.html", _ctx(
+        request, label=label, page=page, total=len(pages), parts=search.mark(text, q),
+        note=(f"紙面のページは {seen}。" if seen else "") + "原本の絵を正とする。取り出した文字は、空白や並びが紙面と違うことがある。",
+        image=f"/standards/page.jpg?path={quote(path)}&page={page}", back=back,
+        here=f"/standards/read?path={quote(path)}&q={quote(q)}" + (f"&work={quote(work, safe='')}" if work else ""), file_url=f"/standards/original?path={quote(path)}"))
+
+
+@app.get("/standards/original")
+def standards_original(request: Request, path: str):
+    if not _user(request):
+        return _redirect("/login")
+    if path not in dict(search.ORIGINALS):
+        raise NotAllowed("このファイルは配布していません")
+    return FileResponse(search.STANDARDS / path, filename=Path(path).name)
+
+
+@app.get("/standards/page.jpg")
+def standards_image(request: Request, path: str, page: int = 1):
+    if not _user(request):
+        return _redirect("/login")
+    if path not in dict(search.ORIGINALS):
+        raise NotAllowed("このファイルは配布していません")
+    try:
+        im = locmap.render(search.STANDARDS / path, page, 1400)
+    except locmap.LocmapError as e:
+        raise NotAllowed(str(e)) from None
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=82)
+    return Response(buf.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+
 # ---- 使い方・練習用の業務 ----
 
 @app.get("/guide", response_class=HTMLResponse)
@@ -572,7 +722,7 @@ def _link_reference_pages(html: str) -> str:
 
 
 @app.get("/references/page", response_class=HTMLResponse)
-def references_page_text(request: Request, kind: str, name: str, file: str, page: int = 1):
+def references_page_text(request: Request, kind: str, name: str, file: str, page: int = 1, q: str = ""):
     """参考報告書の1ページの文字を読む（ひな形の参考にするページ）。発注者の成果品なので社内の画面でだけ読む。"""
     me = _user(request)
     if not me:
@@ -583,7 +733,7 @@ def references_page_text(request: Request, kind: str, name: str, file: str, page
     i = nums.index(page) if page in nums else -1
     store.audit(me, "参考報告書の閲覧", detail=f"{kind}/{name}/{file} p.{page}", ip=_ip(request))
     return templates.TemplateResponse(request, "reference_page.html", _ctx(
-        request, kind=kind, name=name, file=file, page=page, lines=lines, found=i >= 0,
+        request, kind=kind, name=name, file=file, page=page, lines=lines, found=i >= 0, q=q, parts=search.mark("\n".join(lines), q),
         prev=nums[i - 1] if i > 0 else None, next=nums[i + 1] if 0 <= i < len(nums) - 1 else None, last=nums[-1]))
 
 

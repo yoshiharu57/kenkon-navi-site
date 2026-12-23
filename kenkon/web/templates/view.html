@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block body %}
-<p><a href="/p/{{ folder | urlencode }}">← 業務に戻る</a>　<a href="/p/{{ folder | urlencode }}/file?path={{ path | urlencode }}">ファイルを保存する</a>{% if editable %}　<a href="/p/{{ folder | urlencode }}/edit?path={{ path | urlencode }}">編集</a>{% endif %}</p>
+{% if folder %}<p><a href="/p/{{ folder | urlencode }}">← 業務に戻る</a>　<a href="/p/{{ folder | urlencode }}/file?path={{ path | urlencode }}">ファイルを保存する</a>{% if editable %}　<a href="/p/{{ folder | urlencode }}/edit?path={{ path | urlencode }}">編集</a>{% endif %}</p>{% else %}<p><a href="{{ back }}">← さがした結果に戻る</a></p>{% endif %}
 <h1>{{ path }}</h1>
-<p class="note">読むための表示。[要確認] は色をつけている。直すときは「編集」か、もとの記録を直して作り直す。</p>
+{% if folder %}<p class="note">読むための表示。[要確認] は色をつけている。直すときは「編集」か、もとの記録を直して作り直す。</p>{% else %}<p class="note">社内で整理した要点。原本（PDF）を正とする。</p>{% endif %}
 <div class="mdview">{{ body | safe }}</div>
 {% endblock %}
