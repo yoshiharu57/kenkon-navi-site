@@ -1529,6 +1529,10 @@ def test_flow_table(web):
     f = p / "drafts" / "リサイクル計画_資材.csv"
     f.write_text(f.read_text(encoding="utf-8-sig").replace("砕石,m3,,,,", "砕石,m3,,10,,"), encoding="utf-8")
     assert "リサイクル計画書.docx を作成しました" in taro.post(f"/p/{folder}/run/recycling", data={"csrf": csrf}, follow_redirects=True).text
+    assert "後の設計で検討" in taro.get(f"/p/{folder}/table", params={"path": "drafts/改善の検討.csv"}).text
+    assert "1件1行で書いてから" in taro.post(f"/p/{folder}/run/improve", data={"csrf": csrf}, follow_redirects=True).text
+    (p / "drafts" / "改善の検討.csv").write_text("区分,項目,検討の内容\nコスト縮減,再生材,使う\n", encoding="utf-8")
+    assert "コスト縮減・新技術の検討.docx を作成しました" in taro.post(f"/p/{folder}/run/improve", data={"csrf": csrf}, follow_redirects=True).text
     r = taro.post(f"/p/{folder}/run/handover", data={"csrf": csrf}, follow_redirects=True)
     assert "もう一度押してください（ないときは" in r.text
     page = taro.get(f"/p/{folder}/table", params={"path": "drafts/申し送り事項.csv"}).text

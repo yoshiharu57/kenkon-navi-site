@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-from .. import (basis, bridge, changes, compare, conditions, construction, ecodesign, emergency, env, envplan, estimate, flow, handover, incidents, infosec, inquiries, liaison, loans, meeting_items, monthly, obstacles,
+from .. import (basis, bridge, changes, compare, conditions, construction, ecodesign, emergency, env, envplan, estimate, flow, handover, improve, incidents, infosec, inquiries, liaison, loans, meeting_items, monthly, obstacles,
                 photobook, planchange, privacy, recycling, repairs, sitework, subcontract, submittals, survey, thirdparty)
 
 MAX_ROWS = 2000
@@ -69,6 +69,9 @@ TABLES = {t.name: t for t in (
           note="作業を1行ずつ書く。施工日数は「数量 ÷（日当り施工量 × 班数）」、工程の日数はそれに割増係数（雨天・休日など）を掛けて計算する。"
                "数量を空欄にすると数量計算データの数量を使う。日数を直接書くときは「施工日数」に書く。"
                "「前の作業」が空欄なら上の行の作業の後に始まる。ほかの作業の後なら作業の名前（「、」で区切る）、工事の始めからなら「着手」と書く。"),
+    Table(improve.LIST_NAME, "コスト縮減・新技術・生産性向上", improve.COLUMNS, "improve", D, {"区分": improve.KINDS, "採否": improve.CHOICES}, move=True,
+          note="検討したことを1件1行で書く（共通仕様書 第1209条第11項・第12項）。登録番号は NETIS などの番号。費用は数字だけを書き、「費用の単位」に 円/m などを書くと、縮減率をプログラムが計算する。"
+               "概略・予備設計の生産性向上の提案は、採否を「後の設計で検討」にする。検討して当たるものがなかったときは、項目に「なし」、理由にそのわけを書く。"),
     Table(recycling.MATERIAL_NAME, "リサイクル計画（資材）", recycling.MATERIAL_COLUMNS, "recycling", D, {"単位": recycling.UNITS}, reuse=("工区", "根拠"), move=True,
           note="工事で使う建設資材を1種類1行で、現場内利用・再生材・新材の内訳の量を書く（共通仕様書 第1209条第9項）。総利用量と再生資源利用率はプログラムが計算する。"
                "再生材利用可能量には他工事からの流用材も含める。土砂の量は地山換算。使わない種類は行を消すか、総利用量に 0 と書く。"),

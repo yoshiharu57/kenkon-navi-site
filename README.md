@@ -70,6 +70,7 @@ python -m kenkon flow    projects/<業務フォルダ>                      # �
 python -m kenkon compare projects/<業務フォルダ>                      # 比較検討の記録（1案1行）から比較表を作る（工事費の比率を計算）
 python -m kenkon estimate projects/<業務フォルダ>                     # 概算工事費を作る（数量計算データの数量 × 協議した単価）
 python -m kenkon construction projects/<業務フォルダ>                 # 施工計画書を作る（計画工程表の日数を計算する）
+python -m kenkon improve projects/<業務フォルダ>                      # コスト縮減・新技術・生産性向上の検討の表を作る（縮減率を計算する）
 python -m kenkon recycling projects/<業務フォルダ>                    # リサイクル計画書を作る（計と利用率を計算する）
 python -m kenkon obstacles projects/<業務フォルダ>                    # 支障物件・埋設物の一覧を作る（協議の抜けを知らせる）
 python -m kenkon handover projects/<業務フォルダ>                     # 申し送り事項（今後の課題・留意事項）の一覧を作る

@@ -254,7 +254,8 @@ def _texts(project: Path) -> list[tuple[str, str]]:
         for f in sorted(d.glob("*.md")):
             try:
                 from .report import without_method, written   # ひな形の [要確認：…] の言葉（手がかりの「NETIS」など）は書いたものに数えない
-                out.append((f"drafts/{f.name}", written(without_method(f.read_text(encoding="utf-8-sig", errors="replace")))))
+                text = written(without_method(f.read_text(encoding="utf-8-sig", errors="replace")))
+                out.append((f"drafts/{f.name}", re.sub(r"〔[^〔〕\n]*〕", "", text)))      # 表の差し込みの印の名前は、書いたことにしない
             except OSError:
                 pass
     return out
@@ -289,15 +290,17 @@ def _surveyed(project: Path) -> list[str]:
 
 def deliverables(project: Path, led) -> list[Deliverable]:
     """第1209条であわせて作るもの・検討すること（ファイル名と下書きの言葉で見る目安）。"""
+    from . import improve
     rough = is_rough(led)
     texts = _texts(project)
+    noted = lambda kind: [f"drafts/{improve.LIST_NAME}"] if improve.recorded(project, kind) else []  # noqa: E731
     mention = lambda *words: [n for n, t in texts if any(w in t for w in words)]  # noqa: E731
     out = [Deliverable("リサイクル計画書", "第9項", True,
                        [n for n in _named(project, "リサイクル") if not n.endswith(".csv")],      # 記録の表は計画書そのものではない
                        "建設副産物の発生抑制・再利用の促進の検討成果として作る")]
-    out.append(Deliverable("生産性向上の提案", "第11項", rough, mention("生産性向上"),
+    out.append(Deliverable("生産性向上の提案", "第11項", rough, noted(improve.WORK) + mention("生産性向上"),
                            "最適案の1ケースについて、後設計時に検討すべき事項を引き継ぐ" if rough else "概略設計・予備設計のときに行う"))
-    out.append(Deliverable("新技術・新工法の活用の検討（NETIS 等）", "第12項", True, mention("NETIS", "新技術"),
+    out.append(Deliverable("新技術・新工法の活用の検討（NETIS 等）", "第12項", True, noted(improve.NEW) + mention("NETIS", "新技術"),
                            "比較案の検討" if rough else "工法等の選定（監督職員と協議のうえ決定）"))
     return out
 

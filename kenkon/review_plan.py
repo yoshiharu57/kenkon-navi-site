@@ -84,10 +84,10 @@ def expand(text: str, project: Path) -> str:
 
 def expand_all(text: str, project: Path) -> str:
     """Word にするときの差し込み（〔業務工程表〕〔照査計画〕、橋梁点検の表、〔設計条件〕〔調査条件〕）。"""
-    from . import basis, bridgetables, captions, compare, conditions, construction, delivery, emergency, envtables, estimate, flow, handover, obstacles, photofig, plantables, quantity, recordtables, recycling, roadwork, schedule, staff, survey
+    from . import basis, bridgetables, captions, compare, conditions, construction, delivery, emergency, envtables, estimate, flow, handover, improve, obstacles, photofig, plantables, quantity, recordtables, recycling, roadwork, schedule, staff, survey
     project = Path(project)
     text = expand(schedule.expand_meetings(schedule.expand(text, project), project), project)
-    for mod in (bridgetables, envtables, conditions, basis, delivery, staff, plantables, quantity, recordtables, roadwork, flow, emergency, survey, compare, handover, estimate, construction, obstacles, recycling, photofig, captions):
+    for mod in (bridgetables, envtables, conditions, basis, delivery, staff, plantables, quantity, recordtables, roadwork, flow, emergency, survey, compare, handover, estimate, construction, obstacles, recycling, improve, photofig, captions):
         text = mod.expand(text, project)
     return text
 
@@ -179,6 +179,9 @@ TABLE_SOURCES = {
     "〔業務項目〕": ("ledger.json",),
     "〔業務概要〕": ("ledger.json",),
     "〔連絡体制〕": ("ledger.json",),
+    "〔コスト縮減〕": ("drafts/改善の検討.csv",),
+    "〔新技術〕": ("drafts/改善の検討.csv",),
+    "〔生産性向上〕": ("drafts/改善の検討.csv",),
     "〔リサイクル計画": ("drafts/リサイクル計画_*.csv",),
     "〔支障物件": ("drafts/支障物件一覧.csv",),
     "〔申し送り事項": ("drafts/申し送り事項.csv",),

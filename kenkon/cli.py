@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import emergency, survey, compare, construction, estimate, handover, obstacles, recycling, flow, outline, tables, todo, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import emergency, survey, compare, construction, estimate, handover, improve, obstacles, recycling, flow, outline, tables, todo, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 
 
@@ -456,6 +456,18 @@ def cmd_recycling(a):
         print("建設資材の利用量と建設副産物の発生量の内訳を書いてください（使わない・発生しない種類は行を消すか、総量に 0）")
     else:
         print(f"リサイクル計画書を出力しました: {res.path}（[要確認] {res.pending}件）" + ("" if a.final else "（下書き表示つき）"))
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
+def cmd_improve(a):
+    res = improve.run(_project(a.project), draft=not a.final)
+    if res.created:
+        print(f"drafts/{improve.LIST_NAME} を作りました")
+    if res.path is None:
+        print(f"drafts/{improve.LIST_NAME} に、検討したことを1件1行で書いてください（検討して当たるものがなかったときは、項目に「なし」）")
+    else:
+        print(f"コスト縮減・新技術などの検討を出力しました: {res.path}（[要確認] {res.pending}件）" + ("" if a.final else "（下書き表示つき）"))
     for w in res.notes:
         print(f"  確認: {w}")
 
@@ -1089,6 +1101,10 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_recycling)
+    s = sub.add_parser("improve", help="コスト縮減・新技術・生産性向上の検討の表を作る（縮減率を計算する。共通仕様書 第1209条第11項・第12項）")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_improve)
     s = sub.add_parser("survey", help="現地踏査の記録から現地踏査報告書を作る（共通仕様書 第1202条）")
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
