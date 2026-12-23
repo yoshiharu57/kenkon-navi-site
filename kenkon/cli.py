@@ -646,13 +646,15 @@ def cmd_captions(a):
         sys.exit(f"エラー: {e}")
     print(f"番号の形: {captions.style(p)}（{captions.STYLES[captions.style(p)][3]}）")
     for x in done:
-        print(f"  表題を入れました: {x}")
+        print(f"  入れました: {x}")
     for b in captions.books(p):
         print(f"{b.name}: 番号のある図・表 {len(b.numbers)}件、題のない表 {len(b.tables)}件")
         for no, title, token in b.numbers:
             print(f"  {no}　{title}（文の中では {token}）")
         for t in b.tables:
             print(f"  題なし: {t.file}「{t.section}」{t.what} → 候補「{t.title}」")
+    for f, line, message in captions.problems(p):
+        print(f"  確認: {f} {line}行目 {message}")
     if done or a.style:
         print("Word は「docx」「report」で作り直すと変わります。題は技術者が確かめてください")
 

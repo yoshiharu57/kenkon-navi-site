@@ -5811,6 +5811,26 @@ def test_captions(tmp_path, capsys):
         assert review_plan.pending(got) == 1 and not review_plan.leftover(got), t
     assert not todo.collect(p, two, led) and "〔表題：工法の比較〕" in tables.find(p)
     assert p / "drafts" / "図表番号の付け方.txt" in review_plan.table_sources(p, ["〔表題：a〕"])
+    # 本文に直接書いた番号：見出し・印・枚数・題の行は見ない。基準の表は「資料の図表らしい」
+    f = d / "報告書_第3章_まとめ.md"
+    f.write_text("# 第3章 図1のまとめ\n\n比較は表２－１、断面は図 2.1 のとおり。表9に示す。写真3枚、平面図1、図12枚、〔図番号：a.png〕、[要確認：表5]。\n\n"
+                 "道路土工要綱の指針の表2.1 による。写真1を見る。\n", encoding="utf-8")
+    m = next(x for x in captions.mentions(p) if x.name == "報告書")
+    assert [(r.text, r.outside, r.guess) for r in m.refs] == [("表２－１", False, "〔表番号：工法の比較〕"), ("図 2.1", False, "〔図番号：b.png〕"), ("表9", False, ""),
+                                                              ("表2.1", True, ""), ("写真1", False, "")]
+    said = [x[2] for x in captions.problems(p)]
+    assert len(said) == 3 and "直接書かれて" in said[0] and "直接書かれて" in said[1] and "「表9」に当たる表が報告書にありません" in said[2]
+    from kenkon import check
+    assert sum(x.kind == "図・表の番号" for x in check.run(p)[2]) == 3
+    with pytest.raises(captions.CaptionError, match="ありません"):
+        captions.fix(p, {m.refs[0].key: "〔表番号：ない〕"})
+    assert len(captions.fix(p, {r.key: r.guess for r in m.refs}, captions.digest(p))) == 2
+    assert "比較は〔表番号：工法の比較〕、断面は〔図番号：b.png〕 のとおり。表9に" in f.read_text(encoding="utf-8")
+    assert "比較は表2.1、断面は図2.1 のとおり。表9に" in docx_text(report.run(p).path)
+    # 手で書いた題を印にすると、その番号を引いている本文も印になる（同じ番号の題が2つあれば直さない）
+    f.write_text("# 第3章 まとめ\n\n条件は表3-1、結果は表3-2による。\n\n表3-1　条件\n\n| a |\n|---|\n\n表3-2 結果1\n\n| a |\n|---|\n\n表3-2 結果2\n\n| a |\n|---|\n", encoding="utf-8")
+    assert not captions.problems(p)
+    assert len(captions.apply(p)) == 4 and "条件は〔表番号：条件〕、結果は表3-2による。" in f.read_text(encoding="utf-8")
     # 参考報告書の番号の形（文字だけの目安）
     ref = tmp_path / "_参考報告書" / "設計" / "架空_1" / "_text"
     ref.mkdir(parents=True)

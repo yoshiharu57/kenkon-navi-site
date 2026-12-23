@@ -3,12 +3,14 @@
 - 番号の形（図1・図3.1・図3-1・図-3.1・節ごとの図3.1.1 など）を業務ごとに1つ決める（drafts/図表番号の付け方.txt。なければ通し番号）。
 - 〔表題：設計条件の一覧〕：すぐ下の表の上に「表3.1　設計条件の一覧」と出る。〔表番号：設計条件の一覧〕：文の中で「表3.1」になる。
 - 番号は、Word にする文の中で出てくる順にプログラムがふる。章ごとの番号は、見出しの「第3章」「3 」から読む。
+- 本文に直接書いた番号（「表2-7」「図3」「写真5」）をさがし、選んだ図・表・写真の印に直す。どの図・表のことかは技術者が選ぶ。
 - 題のない表（表の差し込みの印・Markdown の表）をさがし、題の候補をつけて 〔表題：…〕 を入れる。題は技術者が確かめる。
 """
 
 from __future__ import annotations
 
 import bisect
+import csv
 import hashlib
 import re
 import unicodedata
@@ -287,21 +289,176 @@ def apply(project: Path, picks: dict[str, str] | None = None, seen: str = "") ->
                 todo.setdefault(x.file, []).append((x, title))
         if twice := [t for t, n in now.items() if n > 1 and any(t == y for xs in todo.values() for _, y in xs)]:
             raise CaptionError(f"{b.name}に同じ題の表があります：{'、'.join(twice)}。題を変えてください（保存していません）")
+        # 手で書いた題を印にするとき、その番号を引いている本文も印にする（同じ番号の題が2つあれば、どちらか決められないので直さない）
+        hands = Counter(_key(h) for f in b.files for h in _hand_titles(f))
+        moved = {_key(x.by_hand): f"〔表番号：{title}〕" for xs in todo.values() for x, title in xs if x.by_hand and hands[_key(x.by_hand)] == 1}
+        refs = [r for r in _direct(b) if not r.outside and r.key_no in moved]
         for f in b.files:
-            if f.name not in todo:
+            mine = [r for r in refs if r.file == f.name]
+            if f.name not in todo and not mine:
                 continue
             raw = f.read_bytes()
             lines = raw.decode("utf-8-sig").splitlines()
-            for x, title in reversed(todo[f.name]):
+            _swap(lines, [(r, moved[r.key_no]) for r in mine])
+            done += [f"{f.name} {r.line + 1}行目の「{r.text}」→{moved[r.key_no]}" for r in mine]
+            for x, title in reversed(todo.get(f.name, [])):
                 if x.by_hand:
                     lines[x.line] = f"〔表題：{title}〕"
                 else:
                     lines[x.line:x.line] = [f"〔表題：{title}〕", ""]
                 done.append(f"{f.name}「{title}」")
-            tmp = f.with_name(f".{f.name}.tmp")
-            tmp.write_bytes((b"\xef\xbb\xbf" if raw.startswith(b"\xef\xbb\xbf") else b"") + ("\n".join(lines) + "\n").encode("utf-8"))
-            tmp.replace(f)
+            _write(f, raw, lines)
     return done
+
+
+def _write(f: Path, raw: bytes, lines: list[str]) -> None:
+    tmp = f.with_name(f".{f.name}.tmp")
+    tmp.write_bytes((b"\xef\xbb\xbf" if raw.startswith(b"\xef\xbb\xbf") else b"") + ("\n".join(lines) + "\n").encode("utf-8"))
+    tmp.replace(f)
+
+
+# ---- 本文に直接書いた番号 ----
+
+_REFNO = re.compile(r"(?<![一-龥々〔])(図|表|写真)\s*[-－‐]?\s*[0-9０-９]+(?:\s*[.．\-－‐]\s*[0-9０-９]+)*"
+                    r"(?!\s*[.．\-－‐]?\s*[0-9０-９]|\s*(?:枚|つ|面|点|箇所|か所|カ所|件|種|葉|部|案|回|倍|%|％|[a-zA-Z]))")
+_SKIP = re.compile(r"〔[^〔〕\n]*〕|\[要確認[^\]]*\]|<!--.*?-->|`[^`]*`|!?\[[^\]]*\]\([^)]*\)")
+# 「道路構造令の表3」のような、基準・資料の図表らしい言葉（すぐ前の30文字）
+_OUTSIDE = re.compile(r"(?:仕様書|要領|基準|指針|示方書|便覧|マニュアル|ガイドライン|手引き?|構造令|文献|解説|告示|省令|通達|カタログ|計算書|貸与資料)[^。]{0,30}$")
+
+
+@dataclass
+class Direct:
+    file: str
+    line: int
+    start: int
+    end: int
+    text: str            # 「表2-7」
+    before: str
+    after: str
+    outside: bool        # 基準・資料の図表らしい
+    guess: str = ""      # いまの番号が同じ図・表の印
+
+    @property
+    def key(self) -> str:
+        return f"{self.file}|{self.line}|{self.start}"
+
+    @property
+    def key_no(self) -> str:
+        return _key(self.text)
+
+
+def _key(text: str) -> str:
+    """「表－２．７　題」「表 2-7」→「表2.7」（書き方の違いをそろえて比べる）。"""
+    m = re.match(r"(図|表|写真)-?(\d+(?:[.\-]\d+)*)", re.sub(r"[\s*]", "", _norm(re.sub(r"(?<=[0-9０-９])[\s　:：]+(?=[^\s.．\-－‐])", "|", text, count=1))))
+    return m.group(1) + m.group(2).replace("-", ".") if m else ""
+
+
+def _hand_titles(f: Path) -> list[str]:
+    """下書きに手で書いた図・表・写真の題の行（番号だけで始まる短い行）。"""
+    return [ln.strip() for ln in _read(f).splitlines() if len(ln.strip()) <= 60 and _HAND_LINE.match(ln)]
+
+
+_HAND_LINE = re.compile(r"^\s*\**\s*(?:図|表|写真)\s*[-－‐]?\s*[0-9０-９]+(?:\s*[.．\-－‐]\s*[0-9０-９]+)*[\s　:：]+[^\s。]+[^。]*$")
+
+
+def _direct(b: Book) -> list[Direct]:
+    out = []
+    for f in b.files:
+        for i, ln in enumerate(_read(f).splitlines()):
+            if _HEAD.match(ln) or (_HAND_LINE.match(ln) and len(ln.strip()) <= 60):
+                continue
+            shown = _SKIP.sub(lambda m: "〓" * len(m.group(0)), ln)
+            for m in _REFNO.finditer(shown):
+                out.append(Direct(f.name, i, m.start(), m.end(), m.group(0), ln[max(0, m.start() - 24):m.start()], ln[m.end():m.end() + 24],
+                                  bool(_OUTSIDE.search(shown[max(0, m.start() - 45):m.start()]))))
+    return out
+
+
+def _swap(lines: list[str], refs: list[tuple[Direct, str]]) -> None:
+    for r, token in sorted(refs, key=lambda x: (x[0].line, x[0].start), reverse=True):
+        ln = lines[r.line]
+        lines[r.line] = ln[:r.start] + token + ln[r.end:]
+
+
+def _photos(project: Path) -> list[tuple[str, str, str]]:
+    from . import photobook
+    f = Path(project) / "photos" / photobook.LIST_NAME
+    try:
+        photos = photobook.read_list(f) if f.is_file() else []
+    except (UnicodeDecodeError, ValueError, csv.Error):
+        photos = []
+    return [(f"写真{p.number}", p.text or p.file, f"〔写真番号：{p.file}〕") for p in photos if p.number and not p.skip]
+
+
+@dataclass
+class Mentions:
+    name: str
+    refs: list[Direct]
+    choices: list[tuple[str, str, str]]      # 選べる図・表・写真（番号, 題, 印）
+
+
+def mentions(project: Path, found: list[Book] | None = None) -> list[Mentions]:
+    """書類ごとの、本文に直接書いた番号と、選べる図・表・写真。"""
+    out, photos = [], _photos(project)
+    for b in found if found is not None else books(project):
+        refs = _direct(b)
+        if not refs:
+            continue
+        twice = Counter(t for *_, t in b.numbers)
+        choices = [x for x in b.numbers if twice[x[2]] == 1] + photos
+        now: dict[str, list[str]] = {}
+        for no, _, token in choices:
+            now.setdefault(_key(no), []).append(token)
+        hand = {_key(h) for f in b.files for h in _hand_titles(f)}
+        for r in refs:
+            hit = now.get(r.key_no, [])
+            r.guess = hit[0] if len(hit) == 1 and not r.outside and r.key_no not in hand else ""
+        out.append(Mentions(b.name, refs, choices))
+    return out
+
+
+def fix(project: Path, picks: dict[str, str], seen: str = "") -> list[str]:
+    """本文に直接書いた番号を、選んだ図・表・写真の印に直す。picks：Direct.key → 印（空なら直さない）。"""
+    if seen and seen != digest(project):
+        raise CaptionError("ほかの人が下書きを書き換えています。画面を開き直してください（保存していません）")
+    todo: dict[str, list[tuple[Direct, str]]] = {}
+    files = {}
+    found = books(project)
+    for b, ms in ((b, m) for b in found for m in mentions(project, [b])):
+        files |= {f.name: f for f in b.files}
+        tokens = {t for *_, t in ms.choices}
+        for r in ms.refs:
+            token = picks.get(r.key, "")
+            if not token:
+                continue
+            if token not in tokens:
+                raise CaptionError(f"「{r.text}」に選んだ図・表がありません。画面を開き直してください（保存していません）")
+            todo.setdefault(r.file, []).append((r, token))
+    for name, refs in todo.items():
+        raw = files[name].read_bytes()
+        lines = raw.decode("utf-8-sig").splitlines()
+        _swap(lines, refs)
+        _write(files[name], raw, lines)
+    return [f"{name} {r.line + 1}行目の「{r.text}」→{token}" for name, refs in todo.items() for r, token in refs]
+
+
+def problems(project: Path) -> list[tuple[str, int, str]]:
+    """整合チェック用（drafts/ からのファイル名, 行, 知らせること）。基準・資料の図表らしいものは除く。"""
+    out = []
+    found = books(project)
+    photos = {_key(n) for n, *_ in _photos(project)}
+    for b in found:
+        auto = {_key(n) for n, *_ in b.numbers}
+        hand = {_key(h) for f in b.files for h in _hand_titles(f)}
+        for r in _direct(b):
+            word = r.text[:2] if r.text.startswith("写真") else r.text[:1]
+            if r.outside or r.key_no in hand or (word == "写真" and (not photos or r.key_no in photos)):
+                continue
+            if r.key_no in auto:
+                out.append((r.file, r.line + 1, f"「{r.text}」の番号が直接書かれています。図・表を足すとずれるので、印（{word}番号）に直してください（画面の「図・表の番号と題」で選べる）"))
+            else:
+                out.append((r.file, r.line + 1, f"「{r.text}」に当たる{word}が{b.name}にありません。番号の書き間違いか、題のない{word}か、ほかの資料の{word}かを確かめてください（画面の「図・表の番号と題」）"))
+    return out
 
 
 # ---- 参考報告書の番号の付け方 ----

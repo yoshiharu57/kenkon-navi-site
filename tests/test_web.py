@@ -1433,3 +1433,11 @@ def test_captions_page(web):
     text = post()
     assert "1件の表に題を入れました" in text and "表1-1" in text and "〔表番号：設計の条件〕" in text and captions.style(p) == "図3-1"
     assert f.read_text(encoding="utf-8").count("〔表題：") == 1 and "書き換えています" in post()
+    # 本文に直接書いた番号を、選んだ表の印に直す
+    f.write_text(f.read_text(encoding="utf-8") + "\n条件は表1-1による。\n", encoding="utf-8")
+    page = taro.get(url).text
+    seen, n = page.split('name="seen" value="')[1].split('"')[0], len(f.read_text(encoding="utf-8").splitlines()) - 1
+    assert "本文に直接書いた番号" in page and '<option value="〔表番号：設計の条件〕" selected>' in page
+    fix = lambda token: taro.post(f"{url}/fix", data={"csrf": csrf, "seen": seen, f"r:{f.name}|{n}|3": token}, follow_redirects=True).text  # noqa: E731
+    assert "選ばれていません" in fix("") and "1か所を印に直しました" in fix("〔表番号：設計の条件〕") and "書き換えています" in fix("〔表番号：設計の条件〕")
+    assert "条件は〔表番号：設計の条件〕による。" in f.read_text(encoding="utf-8")

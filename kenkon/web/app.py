@@ -1001,8 +1001,9 @@ async def locmap_place(request: Request, folder: str):
 def captions_page(request: Request, folder: str):
     """図・表の番号の形を選び、題のない表に題をつける。"""
     p = _project(request, folder)
+    books = captions.books(p)
     return templates.TemplateResponse(request, "captions.html", _ctx(
-        request, folder=folder, style=captions.style(p), styles=captions.STYLES, books=captions.books(p), seen=captions.digest(p),
+        request, folder=folder, style=captions.style(p), styles=captions.STYLES, books=books, mentions=captions.mentions(p, books), seen=captions.digest(p),
         refs=captions.ref_styles(store.projects_dir(), str(ledger.load(p).get("業務区分") or ""))))
 
 
@@ -1022,10 +1023,26 @@ async def captions_save(request: Request, folder: str):
             captions.set_style(p, new)
     except ValueError as e:
         return _redirect(back, str(e), "err")
-    said = ([f"番号の形を「{new}」にしました"] if new != old else []) + ([f"{len(done)}件の表に題を入れました"] if done else [])
+    said = ([f"番号の形を「{new}」にしました"] if new != old else []) + ([f"{sum('〔' not in x for x in done)}件の表に題を入れました" + (f"。本文の番号 {n}か所も印に直しました" if (n := sum('〔' in x for x in done)) else "")] if done else [])
     if said:
         store.audit(_user(request), "図・表の番号と題", folder, "。".join(said), _ip(request))
     return _redirect(back, "。".join(said) + "。Word を作り直すと変わります" if said else "変わったところはありません")
+
+
+@app.post("/p/{folder}/captions/fix")
+async def captions_fix(request: Request, folder: str):
+    """本文に直接書いた番号を、選んだ図・表・写真の印に直す。"""
+    form = await request.form()
+    _check_csrf(request, str(form.get("csrf", "")))
+    p = _project(request, folder)
+    back = f"/p/{quote(folder)}/captions"
+    try:
+        done = captions.fix(p, {str(k)[2:]: str(v) for k, v in form.items() if str(k).startswith("r:")}, str(form.get("seen", "")))
+    except ValueError as e:
+        return _redirect(back, str(e), "err")
+    if done:
+        store.audit(_user(request), "図・表の番号と題", folder, "本文の番号を印に直した：" + "、".join(done), _ip(request))
+    return _redirect(back, f"本文の番号 {len(done)}か所を印に直しました。Word を作り直すと変わります" if done else "図・表が選ばれていません", "ok" if done else "err")
 
 
 @app.get("/p/{folder}/locmap/pdf", response_class=HTMLResponse)
