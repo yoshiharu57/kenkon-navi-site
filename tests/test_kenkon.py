@@ -5862,3 +5862,25 @@ def test_reference_prepare_only(tmp_path):
         d.mkdir(parents=True)
     assert len(references.prepare(tmp_path).refs) == 2
     assert [r.name for r in references.prepare(tmp_path, only="設計/架空_2").refs] == ["架空_2"]
+
+
+def test_stdyaml_cache(tmp_path):
+    """基準の写しは覚えておき、ファイルが変われば読み直す。書式の誤りは覚えない。写しを読んだあとの一覧は毎回新しく作る。"""
+    import yaml
+    from kenkon import deliverables, roadwork, stdyaml
+    f = tmp_path / "a.yaml"
+    f.write_text("a: 1\n", encoding="utf-8")
+    assert stdyaml.read(f) is stdyaml.read(f) and stdyaml.read(f) == {"a": 1}
+    f.write_text("a: 23\n", encoding="utf-8")
+    assert stdyaml.read(f) == {"a": 23}
+    f.write_text("a: [1\n", encoding="utf-8")
+    for _ in range(2):
+        with pytest.raises(yaml.YAMLError):
+            stdyaml.read(f)
+    for load in (roadwork.load, deliverables.load):      # 呼んだ側で一覧を変えても、次に読む人に響かない
+        first = load()[1]
+        name, n = first[0].name, len(first)
+        first[0].name = "変えた"
+        first[0].aliases.append("変えた")
+        again = load()[1]
+        assert again[0].name == name and "変えた" not in again[0].aliases and len(again) == n

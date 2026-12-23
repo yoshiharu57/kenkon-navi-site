@@ -14,6 +14,8 @@ import yaml
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
+from . import stdyaml
+
 ROOT = Path(__file__).resolve().parent.parent
 FILE = ROOT / "standards" / "tochigi" / "条文の対応表.yaml"
 OUT_NAME = "条文の対応表.xlsx"
@@ -47,7 +49,7 @@ class Article:
 
 def load(path: Path = FILE) -> list[Article]:
     try:
-        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        raw = stdyaml.read(path)
     except (OSError, yaml.YAMLError) as e:
         raise ArticlesError(f"{Path(path).name} を読み込めません: {e}") from None
     out = []

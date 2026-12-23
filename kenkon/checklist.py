@@ -17,7 +17,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.worksheet.datavalidation import DataValidation
 
-from . import basis as basis_mod
+from . import basis as basis_mod, stdyaml
 from . import bridge as bridge_mod
 from . import env as env_mod
 from . import ledger as ledger_mod
@@ -123,8 +123,7 @@ def read_filled(path: Path) -> Filled:
 
 
 def load_master(path: Path = MASTER_FILE) -> tuple[str, list[dict]]:
-    with path.open(encoding="utf-8") as f:
-        doc = yaml.safe_load(f) or {}
+    doc = stdyaml.read(path)
     return str(doc.get("版", "")), list(doc.get("項目") or [])
 
 
