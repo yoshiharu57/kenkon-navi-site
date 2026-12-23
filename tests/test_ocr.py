@@ -100,12 +100,13 @@ def test_plain_excel_headings():
 
 
 def test_table_in_a_text_pdf(job):
+    # 単位を2文字にしているのは、日本語フォントのない機械では pdfium が1文字だけのマスを返さないため（そのときも「単位なし」と知らせる）
     f = job / "input" / "設計書.pdf"
-    make_table(f, [["工種", "規格", "単位", "数量", "摘要"], ["橋梁詳細設計", "橋長20m", "橋", "2", ""], ["地質調査", "", "本", "3", ""], ["業務価格", "", "式", "1", ""]])
+    make_table(f, [["工種", "規格", "単位", "数量", "摘要"], ["橋梁詳細設計", "橋長20m", "箇所", "2", ""], ["地質調査", "", "", "3", ""], ["業務価格", "", "式", "1", ""]])
     pdftext.extract_dir(job / "input", job / "input" / "_text")
     c = next(c for c in ledgerread.run(job).items if c.field == "業務内容")
-    assert c.value == [{"項目": "橋梁詳細設計", "数量": 2, "単位": "橋", "備考": "橋長20m"}, {"項目": "地質調査", "数量": 3, "単位": "本", "備考": ""}]
-    assert c.source == "設計書 p.1 数量の表" and c.file == "input/設計書.pdf" and "表と見比べる" in c.note
+    assert c.value == [{"項目": "橋梁詳細設計", "数量": 2, "単位": "箇所", "備考": "橋長20m"}, {"項目": "地質調査", "数量": 3, "単位": "", "備考": ""}]
+    assert c.source == "設計書 p.1 数量の表" and c.file == "input/設計書.pdf" and "表と見比べる" in c.note and "地質調査（単位なし）" in c.note
     make_table(f, [["工種", "規格", "単位", "数量", "摘要"], ["橋梁詳細設計", "橋長20m", "橋", "2", ""]], lines=False)     # 罫線がなければ拾わない
     assert not qtytable.from_pdf(f, [(1, "工種 規格 単位 数量")]).rows
 
