@@ -248,8 +248,8 @@ def _texts(project: Path) -> list[tuple[str, str]]:
     if d.is_dir():
         for f in sorted(d.glob("*.md")):
             try:
-                from .report import written   # ひな形の [要確認：…] の言葉（手がかりの「NETIS」など）は書いたものに数えない
-                out.append((f"drafts/{f.name}", written(f.read_text(encoding="utf-8-sig", errors="replace"))))
+                from .report import without_method, written   # ひな形の [要確認：…] の言葉（手がかりの「NETIS」など）は書いたものに数えない
+                out.append((f"drafts/{f.name}", written(without_method(f.read_text(encoding="utf-8-sig", errors="replace")))))
             except OSError:
                 pass
     return out

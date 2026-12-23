@@ -543,6 +543,9 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
     if re.fullmatch(r"(?:業務の?|業務実施の?|調査の?|点検の?)?(?:実施)?(?:フローチャート|フロー図?|の?流れ)", t):
         return ["〔業務フロー〕", "",
                 "[要確認：作業の順番、照査と打合せの時期が今回の業務に合っているか技術者が確かめる（直すときは、画面の「記録の表に書く」の「業務のフローチャート」）。確かめたらこの行を消す]", ""]
+    from . import method
+    if method.TITLES.fullmatch(t):
+        return (method.markdown(project, led) or None) if led is not None else None
     if re.fullmatch(r"(?:業務の?)?(?:実施|基本|業務)方針|実施方針及び業務フロー|業務の実施方針", t):
         from . import roadwork
         if led is not None and roadwork.matched_kinds(led):

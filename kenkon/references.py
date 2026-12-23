@@ -869,7 +869,8 @@ def _standards_text() -> str:
                     parts.append(p.read_text(encoding="utf-8"))
                 except (OSError, UnicodeDecodeError):
                     pass
-    return "\n".join(parts)
+    from . import spectext
+    return "\n".join([*parts, spectext.all_text()])
 
 
 def _quoted(span: str, own: str, slack: int = 10) -> bool:

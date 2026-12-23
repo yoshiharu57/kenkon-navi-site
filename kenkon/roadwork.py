@@ -221,8 +221,9 @@ def _texts(project: Path, summary_only: bool = False, plan: bool = False) -> lis
         try:
             # 「設計図書」（発注者の図書）を「設計図」と取り違えない
             # まだ書いていないところ（ひな形の「- 設計条件：[要確認]」の一覧・[要確認：…] の案内）の言葉は、書いたものに数えない
-            from .report import written
-            out.append((f.name, _norm(written(f.read_text(encoding="utf-8", errors="replace"))).replace("設計図書", "")))
+            # 「実施方法」の節の進め方も、設計の結果を書いたものに数えない
+            from .report import without_method, written
+            out.append((f.name, _norm(written(without_method(f.read_text(encoding="utf-8", errors="replace"), unconfirmed="業務計画書" in f.name))).replace("設計図書", "")))
         except OSError:
             continue
     return out

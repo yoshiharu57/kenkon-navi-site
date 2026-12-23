@@ -76,7 +76,7 @@ def _chapters(project: Path) -> list[tuple[str, str]]:
     out = []
     for ch in report.chapters(project):
         try:
-            out.append((ch.path.name, _flat(report.written(ch.path.read_text(encoding="utf-8", errors="replace")))))
+            out.append((ch.path.name, _flat(report.written(report.without_method(ch.path.read_text(encoding="utf-8", errors="replace"))))))
         except OSError:
             continue
     return out
