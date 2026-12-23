@@ -5738,3 +5738,81 @@ def test_locmap(sample):
     assert locmap.place(p)[1][0].startswith("業務計画書：位置図を入れる節")
     assert "書き換えられている" in locmap.place(p, {"業務計画書": "業務計画書.md|9|なし"})[1][0]
     assert locmap.place(p, {"業務計画書": "業務計画書.md|2|1. 方針"})[0] and "本文\n\n〔位置図〕\n\n## 2. 体制" in plan.read_text(encoding="utf-8")
+
+
+def test_captions(tmp_path, capsys):
+    """図・表の番号の形を選び、題のない表に題をつける。番号は章ごとに出てくる順、文の中の印も同じ番号になる。"""
+    from PIL import Image
+    from docx import Document
+    from kenkon import captions, ledger, photofig, report, review_plan, tables, todo
+    from kenkon.cli import main
+    from kenkon.docx_writer import docx_text
+    p = tmp_path / "design"
+    shutil.copytree(ROOT / "samples" / "design", p)
+    d = p / "drafts"
+    d.mkdir(exist_ok=True)
+    for f in d.glob("*.md"):
+        f.unlink()
+    (p / "figures").mkdir(exist_ok=True)
+    for n in ("a.png", "b.png"):
+        Image.new("RGB", (300, 200), "white").save(p / "figures" / n)
+    one, two, plan = d / "報告書_第1章_概要.md", d / "報告書_第2章_設計.md", d / "業務計画書.md"
+    one.write_text("# 第1章 概要\n\n## 1.1 業務概要\n\n〔業務概要〕\n\n〔図：a.png｜平面図〕\n\n比較は〔表番号：工法の比較〕、断面は〔図番号：b.png〕。\n", encoding="utf-8")
+    two.write_text("# 第2章 設計\n\n## 2.1 比較\n\n表2-7　工法の比較\n\n| 案 | 評価 |\n|---|---|\n| A | ○ |\n\n## 2.2 工程\n\n〔業務工程表〕\n\n〔図：b.png｜断面図〕\n\n"
+                   "| 項目 | 値 |\n|---|---|\n| 幅 | 5 |\n", encoding="utf-8")
+    plan.write_text("# 業務計画書\n\n## 3. 業務概要\n\n〔業務概要〕\n", encoding="utf-8")
+    led = ledger.load(p)
+    # 題の候補：印の名前・手で書いた題・節の題。画面を開いた後に書き換わっていれば保存しない
+    books = {b.name: b for b in captions.books(p)}
+    assert [(t.title, bool(t.by_hand)) for t in books["報告書"].tables] == [("業務概要", False), ("工法の比較", True), ("業務工程表", False), ("工程", False)]
+    assert [n for n, *_ in books["報告書"].numbers] == ["図1", "図2"]      # 手で書いた「表2-7」は印で引けないので出さない
+    seen = captions.digest(p)
+    one.write_text(one.read_text(encoding="utf-8") + "\n追記。\n", encoding="utf-8")
+    with pytest.raises(captions.CaptionError, match="書き換えて"):
+        captions.apply(p, seen=seen)
+    same = {t.key: "同じ" for t in books["報告書"].tables}
+    with pytest.raises(captions.CaptionError, match="同じ題"):
+        captions.apply(p, same)
+    assert "〔表題" not in one.read_text(encoding="utf-8")
+    main(["captions", str(p), "--style", "図3.1", "--apply"])
+    said = capsys.readouterr().out
+    assert "番号の形: 図3.1" in said and "題のない表 0件" in said and "表2.2　業務工程表" in said and not captions.apply(p)
+    assert "〔表題：工法の比較〕\n\n| 案" in two.read_text(encoding="utf-8") and "表2-7" not in two.read_text(encoding="utf-8")
+    res = report.run(p)
+    text = docx_text(res.path)
+    assert "比較は表2.1、断面は図2.1。" in text and "表1.1　業務概要" in text and "図1.1　平面図" in text and "表2.3　工程" in text and "〔" not in text
+    # 題は表のすぐ上（表の前書きは題の上）・中央・表と同じページ
+    body = Document(str(res.path)).element.body
+    rows = [("".join(t.text or "" for t in x.xpath(".//w:t")), x) for x in body]
+    k = next(i for i, (t, _) in enumerate(rows) if t == "表2.2　業務工程表")
+    assert rows[k + 1][1].tag.endswith("}tbl") and rows[k - 1][0].startswith("履行期間") and rows[k][1].xpath(".//w:keepNext") and rows[k][1].xpath(".//w:jc[@w:val='center']")
+    # 番号の形ごと。計画書は「## 3. 業務概要」が章
+    t2 = two.read_text(encoding="utf-8")
+    for style, want in (("図1", ("表1　工", "図1　断", "表3　工程")), ("図-1", ("表-1　工", "図-1　断", "表-3　工程")), ("図3-1", ("表2-1　工", "図2-1　断", "表2-3　工程")),
+                        ("図-3.1", ("表-2.1　工", "図-2.1　断", "表-2.3　工程")), ("図3.2.1", ("表2.1.1　工", "図2.2.1　断", "表2.2.2　工程")), ("図3-2-1", ("表2-1-1　工", "図2-2-1　断", "表2-2-2　工程"))):
+        captions.set_style(p, style)
+        got = review_plan.render(t2, p, led)
+        assert all(w in got for w in want), (style, got)
+    captions.set_style(p, "図3.1")
+    assert "表3.1　業務概要" in review_plan.render(plan.read_text(encoding="utf-8"), p, led)
+    with pytest.raises(captions.CaptionError):
+        captions.set_style(p, "図A")
+    # 1章だけの Word：ほかの章の表は番号を入れず、下書き表示を外せない
+    single = review_plan.render(one.read_text(encoding="utf-8"), p, led)
+    assert captions.ELSEWHERE in single and photofig.ELSEWHERE in single
+    with pytest.raises(ValueError, match="ほかの下書き"):
+        review_plan.final_guard(single, "")
+    # 表のない題・同じ題の表を引いた印は残して知らせる。題のない印・ない表は [要確認]
+    assert review_plan.leftover(review_plan.render("# 1 章\n\n〔表題：長い題" + "あ" * 40 + "〕\n\n本文。\n", p, led))
+    twice = "〔表番号：同〕\n\n" + "〔表題：同〕\n\n| a |\n|---|\n\n" * 2
+    assert review_plan.leftover(review_plan.render(twice, p, led)) == ["〔表番号：同〕"]
+    for t in ("〔表番号〕", "〔表番号：ない表〕", "〔表題〕"):
+        got = review_plan.expand_all(t, p)
+        assert review_plan.pending(got) == 1 and not review_plan.leftover(got), t
+    assert not todo.collect(p, two, led) and "〔表題：工法の比較〕" in tables.find(p)
+    assert p / "drafts" / "図表番号の付け方.txt" in review_plan.table_sources(p, ["〔表題：a〕"])
+    # 参考報告書の番号の形（文字だけの目安）
+    ref = tmp_path / "_参考報告書" / "設計" / "架空_1" / "_text"
+    ref.mkdir(parents=True)
+    (ref / "a.txt").write_text("図 4.1 平面\n表－3．2　条件\n図4.2 縦断\n表に示す\n", encoding="utf-8")
+    assert captions.ref_styles(tmp_path, "設計") == [("図3.1", ["架空_1"])]

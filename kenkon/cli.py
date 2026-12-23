@@ -635,6 +635,28 @@ def cmd_locmap(a):
     print("Word は「docx」「report」で作り直すと変わります")
 
 
+def cmd_captions(a):
+    from . import captions
+    p = _project(a.project)
+    try:
+        if a.style:
+            captions.set_style(p, a.style)
+        done = captions.apply(p) if a.apply else []
+    except ValueError as e:
+        sys.exit(f"エラー: {e}")
+    print(f"番号の形: {captions.style(p)}（{captions.STYLES[captions.style(p)][3]}）")
+    for x in done:
+        print(f"  表題を入れました: {x}")
+    for b in captions.books(p):
+        print(f"{b.name}: 番号のある図・表 {len(b.numbers)}件、題のない表 {len(b.tables)}件")
+        for no, title, token in b.numbers:
+            print(f"  {no}　{title}（文の中では {token}）")
+        for t in b.tables:
+            print(f"  題なし: {t.file}「{t.section}」{t.what} → 候補「{t.title}」")
+    if done or a.style:
+        print("Word は「docx」「report」で作り直すと変わります。題は技術者が確かめてください")
+
+
 def cmd_photos(a):
     res = photobook.run(_project(a.project), draft=not a.final)
     print(f"写真台帳を出力しました: {res.path}（{res.photos}枚）" + ("" if a.final else "（下書き表示つき）"))
@@ -820,6 +842,12 @@ def main(argv=None):
     s.add_argument("--area", help="切り出す範囲（左,上,右,下。％。例：5,10,95,80）")
     s.add_argument("--rotate", type=int, default=0, choices=(0, 90, 180, 270))
     s.set_defaults(func=cmd_locmap)
+
+    s = sub.add_parser("captions", help="図・表の番号の形（図1・図3.1 など）を決め、題のない表に題をつける")
+    s.add_argument("project")
+    s.add_argument("--style", help="番号の形（図1、図-1、図3.1、図3-1、図-3.1、図3.2.1、図3-2-1、図-3.2.1）")
+    s.add_argument("--apply", action="store_true", help="題のない表に、題の候補を入れる")
+    s.set_defaults(func=cmd_captions)
 
     s = sub.add_parser("photos", help="photos/ の写真と写真一覧から写真台帳（Excel、A4に3枚）を作る")
     s.add_argument("project")

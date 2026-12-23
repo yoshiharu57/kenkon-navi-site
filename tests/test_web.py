@@ -1410,3 +1410,26 @@ def test_locmap_page(web):
     assert "下書きに入れました：報告書_第1章_概要.md" in r.text and "〔位置図〕" in (p / "drafts" / "報告書_第1章_概要.md").read_text(encoding="utf-8")
     assert "まだ入っていない下書き" not in taro.get(f"/p/{folder}").text
     assert "figures/平面図.png を作りました" in cut(name="平面図") and "もうあります" in cut(name="平面図")
+
+
+def test_captions_page(web):
+    """図・表の番号と題の画面：番号の形を選び、チェックした表にだけ題を入れる。"""
+    from kenkon import captions
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-027", "name": "図表の業務", "kind": "設計"})
+    folder = "R8-027_図表の業務"
+    p, url = store.projects_dir() / folder, f"/p/{folder}/captions"
+    f = p / "drafts" / "報告書_第1章_概要.md"
+    f.write_text("# 第1章 総則\n\n## 1.1 条件\n\n| a |\n|---|\n| 1 |\n\n## 1.2 結果\n\n| b |\n|---|\n| 2 |\n", encoding="utf-8")
+    assert "/captions\">図・表の番号と題" in taro.get(f"/p/{folder}").text
+    page = taro.get(url).text
+    seen = page.split('name="seen" value="')[1].split('"')[0]
+    a, b = f"{f.name}|4", f"{f.name}|10"
+    assert f'name="on:{a}"' in page and f'name="t:{b}" value="結果"' in page
+    post = lambda **kw: taro.post(url, data={"csrf": csrf, "seen": seen, "style": "図3-1", f"on:{a}": "1", f"t:{a}": "設計の条件", f"t:{b}": "結果", **kw}, follow_redirects=True).text  # noqa: E731
+    assert "番号の形を選んで" in post(style="x") and "〔表題" not in f.read_text(encoding="utf-8")
+    text = post()
+    assert "1件の表に題を入れました" in text and "表1-1" in text and "〔表番号：設計の条件〕" in text and captions.style(p) == "図3-1"
+    assert f.read_text(encoding="utf-8").count("〔表題：") == 1 and "書き換えています" in post()

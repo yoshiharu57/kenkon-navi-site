@@ -84,10 +84,10 @@ def expand(text: str, project: Path) -> str:
 
 def expand_all(text: str, project: Path) -> str:
     """Word にするときの差し込み（〔業務工程表〕〔照査計画〕、橋梁点検の表、〔設計条件〕〔調査条件〕）。"""
-    from . import basis, bridgetables, conditions, delivery, envtables, photofig, plantables, quantity, recordtables, roadwork, schedule, staff
+    from . import basis, bridgetables, captions, conditions, delivery, envtables, photofig, plantables, quantity, recordtables, roadwork, schedule, staff
     project = Path(project)
     text = expand(schedule.expand_meetings(schedule.expand(text, project), project), project)
-    for mod in (bridgetables, envtables, conditions, basis, delivery, staff, plantables, quantity, recordtables, roadwork, photofig):
+    for mod in (bridgetables, envtables, conditions, basis, delivery, staff, plantables, quantity, recordtables, roadwork, photofig, captions):
         text = mod.expand(text, project)
     return text
 
@@ -106,7 +106,7 @@ def pending(text: str) -> int:
     return len(PENDING.findall(text))
 
 
-LEFTOVER = re.compile(r"〔[^〔〕\n]{1,30}〕")
+LEFTOVER = re.compile(r"〔(?:[^〔〕\n]{1,30}|表(?:題|番号)[：:][^〔〕\n]*)〕")
 
 
 def leftover(text: str) -> list[str]:
@@ -120,9 +120,9 @@ def final_guard(text: str, raw: str) -> None:
     if left:
         raise ValueError(f"置き換わらない印が残っているため、下書き表示を外せません：{'、'.join(left[:5])}"
                          "（印の名前の書き違いか、業務台帳にない値。「表の差し込みを確かめる」で使える印を確かめる）")
-    from .photofig import ELSEWHERE
-    if ELSEWHERE in text:
-        raise ValueError("ほかの下書きにある図の番号を引いているため、下書き表示を外せません（図をこの下書きに入れるか、章をつないだ報告書で作る）")
+    from . import captions, photofig
+    if photofig.ELSEWHERE in text or captions.ELSEWHERE in text:
+        raise ValueError("ほかの下書きにある図・表の番号を引いているため、下書き表示を外せません（図・表をこの下書きに入れるか、章をつないだ報告書で作る）")
     n = pending(text)
     if n:
         extra = n - pending(raw)
@@ -163,8 +163,9 @@ TABLE_SOURCES = {
     "〔関係機関協議〕": ("drafts/関係者との協議.csv",),
     "〔現地作業〕": ("drafts/現地作業.csv",),
     "〔写真": ("photos/写真台帳.csv",),
-    "〔図": ("figures/**/*",),
-    "〔位置図〕": ("figures/位置図.*",),
+    "〔図": ("figures/**/*", "drafts/図表番号の付け方.txt"),
+    "〔位置図〕": ("figures/位置図.*", "drafts/図表番号の付け方.txt"),
+    "〔表題": ("drafts/図表番号の付け方.txt",),
 }
 
 

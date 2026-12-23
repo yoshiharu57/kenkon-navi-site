@@ -24,6 +24,7 @@ from docx.oxml import OxmlElement
 from docx.shared import Mm, Pt, RGBColor
 
 from .ledger import Ledger
+from .captions import LINE as TABLE_TITLE
 from .photofig import IMAGE
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -435,6 +436,14 @@ def markdown_to_docx(markdown: str, out_path: str | Path, ledger: Ledger | None 
                 i += 1
             _figures(doc, Path(photos), figs, bfont)
             continue
+        elif stripped.startswith("表") and TABLE_TITLE.fullmatch(stripped) and \
+                next((s for s in lines[i + 1:] if s.strip()), "").strip().startswith(("|", "[要確認")):
+            flush()      # 表の番号と題（表の上・中央。表と同じページに置く）
+            p = doc.add_paragraph()
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p.paragraph_format.keep_with_next = True
+            p.paragraph_format.space_before, p.paragraph_format.space_after = Pt(6), Pt(2)
+            _add_inline(p, stripped, 9.5, bfont)
         elif stripped.startswith("|"):
             flush()
             rows = []

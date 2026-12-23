@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, outline, tables, todo, agenda, articles, kinds, deliverables, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, captions, outline, tables, todo, agenda, articles, kinds, deliverables, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import bridgeedit, deliveryedit, formedit, mappingedit, photoedit, quantityedit, scheduleedit, store, tableedit
 
@@ -995,6 +995,37 @@ async def locmap_place(request: Request, folder: str):
     if done:
         store.audit(_user(request), "位置図", folder, "下書きに入れた：" + "、".join(done), _ip(request))
     return _redirect(f"/p/{quote(folder)}/locmap", (_placed(done, notes) or "。入れる節が選ばれていません").removeprefix("。"), "ok" if done else "err")
+
+
+@app.get("/p/{folder}/captions", response_class=HTMLResponse)
+def captions_page(request: Request, folder: str):
+    """図・表の番号の形を選び、題のない表に題をつける。"""
+    p = _project(request, folder)
+    return templates.TemplateResponse(request, "captions.html", _ctx(
+        request, folder=folder, style=captions.style(p), styles=captions.STYLES, books=captions.books(p), seen=captions.digest(p),
+        refs=captions.ref_styles(store.projects_dir(), str(ledger.load(p).get("業務区分") or ""))))
+
+
+@app.post("/p/{folder}/captions")
+async def captions_save(request: Request, folder: str):
+    form = await request.form()
+    _check_csrf(request, str(form.get("csrf", "")))
+    p = _project(request, folder)
+    back = f"/p/{quote(folder)}/captions"
+    picks = {str(k)[2:]: str(v) for k, v in form.items() if str(k).startswith("t:") and form.get(f"on:{str(k)[2:]}")}
+    old, new = captions.style(p), str(form.get("style", ""))
+    try:
+        if new not in captions.STYLES:
+            raise captions.CaptionError("番号の形を選んでください")
+        done = captions.apply(p, picks, str(form.get("seen", "")))
+        if new != old:
+            captions.set_style(p, new)
+    except ValueError as e:
+        return _redirect(back, str(e), "err")
+    said = ([f"番号の形を「{new}」にしました"] if new != old else []) + ([f"{len(done)}件の表に題を入れました"] if done else [])
+    if said:
+        store.audit(_user(request), "図・表の番号と題", folder, "。".join(said), _ip(request))
+    return _redirect(back, "。".join(said) + "。Word を作り直すと変わります" if said else "変わったところはありません")
 
 
 @app.get("/p/{folder}/locmap/pdf", response_class=HTMLResponse)

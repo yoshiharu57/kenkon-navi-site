@@ -3,7 +3,7 @@
 - 〔写真：ファイル名〕：Word にするとき、photos/ の写真と「写真3　説明」の題になる。「、」で区切ると2枚ずつ横に並べる。
 - 〔写真番号：ファイル名〕：文の中で「写真3」になる（番号を振り直しても本文とずれない）。
 - 番号・説明は写真一覧（photos/写真台帳.csv）から写す。一覧にない・番号や説明が空のものは [要確認] にする。
-- 〔図：ファイル名｜題〕：figures/ の画像と「図1　題」。題を省くとファイル名になる。番号は、Word にする文の中で出てくる順にふる。
+- 〔図：ファイル名｜題〕：figures/ の画像と「図1　題」。題を省くとファイル名になる。番号は、Word にする文の中で出てくる順にふる（形は captions.py：図1・図3.1 など）。
 - 〔図番号：ファイル名〕：文の中で「図1」になる（図を足したり並べ替えたりしても本文とずれない）。
 """
 
@@ -74,7 +74,7 @@ def figures(project: Path) -> list[str]:
 
 
 def _expand_figures(text: str, project: Path) -> str:
-    from . import locmap, photobook
+    from . import captions, locmap, photobook
     root = Path(project) / FIG_DIR
     if locmap.TOKEN in text:      # 位置図（1つの図をどの書類にも入れる）
         now = locmap.current(project)
@@ -88,24 +88,26 @@ def _expand_figures(text: str, project: Path) -> str:
         hit = [n for n in have if Path(n).stem == name]
         return hit[0] if len(hit) == 1 else name
 
-    order: dict[str, int] = {}
+    order: dict[str, str] = {}
+    num = captions.Numberer(text, captions.style(project))
     for m in _DRAW.finditer(text):       # 番号は出てくる順。同じ図を2回入れたら同じ番号
         for name, _ in _names(m.group(1)):
-            order.setdefault(full(name), len(order) + 1)
+            if full(name) not in order:
+                order[full(name)] = num.next("図", m.start())
 
     def number(m: re.Match) -> str:
         name = full(_name(m.group(1) or "")[0])
         if not name:
             return f"[要確認：{FIG_HOW}]"
         if name in order:
-            return f"図{order[name]}"
+            return order[name]
         return ELSEWHERE if name in _placed(project) else f"[要確認：図「{name}」が下書きに入っていない（図の印で入れる）]"
 
     def figure(m: re.Match) -> str:
         out = []
         for name, title in _names(m.group(1)):
             name = full(name)
-            head = f"図{order[name]}　{title or Path(name).stem}"
+            head = f"{order[name]}　{title or Path(name).stem}"
             src = photobook._resolve(root, name)
             if src is None or src.suffix.lower() not in photobook.IMAGE_SUFFIX or not src.is_file() or not _readable(src):
                 out.append(f"{head}　[要確認：{FIG_DIR}/{name} が見つからないか読めない（PNG・JPEG の画像にする）]")
