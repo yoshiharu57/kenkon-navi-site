@@ -56,6 +56,7 @@ Claude Code を起動し、ふだんの言葉で依頼します。
 ```bash
 python -m kenkon new R8-123 ○○線道路詳細設計業務委託 --type 設計   # 業務フォルダを作る
 python -m kenkon extract projects/<業務フォルダ>                      # PDF・Word（.docx）・Excel（.xlsx）からテキストを取り出す
+python -m kenkon ledgerread projects/<業務フォルダ>                   # 設計書・特記仕様書・契約書から業務台帳の値の候補を読み取る（台帳は書き換えない）
 python -m kenkon ledger  projects/<業務フォルダ>                      # 業務台帳を検証
 python -m kenkon docx    projects/<業務フォルダ> drafts/業務計画書.md --title 業務計画書
 python -m kenkon schedule projects/<業務フォルダ> [--final]           # 業務工程表（schedule/工程表.yaml、旬単位のExcelと計画書用の月単位の表）

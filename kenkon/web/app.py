@@ -29,7 +29,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, calcread, calcs, captions, siteinfo, specs, outline, tables, todo, agenda, articles, kinds, deliverables, compare, construction, emergency, estimate, handover, improve, obstacles, recycling, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, practice, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule, versions
+from .. import __version__, calcread, calcs, captions, siteinfo, specs, outline, tables, todo, agenda, articles, kinds, deliverables, compare, construction, emergency, estimate, handover, improve, obstacles, recycling, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, ledgerread, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, practice, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule, versions
 from ..docx_writer import markdown_to_docx
 from . import actions, bridgeedit, deliveryedit, formedit, mappingedit, paper, photoedit, quantityedit, scheduleedit, store, tableedit
 
@@ -1520,7 +1520,24 @@ def _ledger_view(request: Request, folder: str, p: Path, d: dict, issues: list, 
     sources = "\n".join(f"{k}: {v}" for k, v in (d.get("出典") or {}).items())
     return templates.TemplateResponse(request, "ledger.html", _ctx(
         request, folder=folder, d=d, issues=issues, kinds=ledger.BUSINESS_TYPES, work=work, sources=sources, seen=seen, error=error,
-        cols=_WORK, papers=paper.files(p)))
+        cols=_WORK, papers=paper.files(p), found=_found(p, d)))
+
+
+def _found(p: Path, d: dict) -> dict:
+    """資料から読み取った候補（画面で「欄に入れる」を押すと欄に入る。保存するまで台帳は変わらない）。"""
+    try:
+        res = ledgerread.run(p, d)
+    except Exception as e:      # 思わぬ形の資料で読み取れなくても、台帳は開けるようにする
+        res = ledgerread.Result(notes=[f"資料から候補を読み取れませんでした（{type(e).__name__}）。資料を見て書いてください"])
+    items = []
+    for c in res.items:
+        if c.field == "業務内容":
+            value: object = [["" if r[k] is None else str(r[k]) for k in _WORK] for r in c.value]
+        else:
+            value = ("、" if c.field == "打合せ時期" else "\n").join(c.lines).replace(",", "" if c.field == "契約金額" else ",")
+        items.append({"c": c, "pick": json.dumps({"field": c.field, "value": value, "key": c.key, "source": c.source}, ensure_ascii=False)})
+    return {"entries": items, "notes": res.notes, "n": {s: sum(c.state == s for c in res.items) for s in (ledgerread.BLANK, ledgerread.DIFF, ledgerread.SAME)},
+            "none": [k for k in ledgerread.FIELDS if res.files and not any(c.field == k for c in res.items)]}
 
 
 @app.get("/p/{folder}/ledger/page")
@@ -1642,7 +1659,7 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         if not res:
             return "発注者資料に PDF・Word（.docx）・Excel（.xlsx）がありません" + old
         empty = [f"{d.stem}（p.{','.join(map(str, e))}）" for d, e in res if e and d.stem == d.stem.removesuffix("_docx").removesuffix("_xlsx")]
-        return f"{len(res)}件のファイル（PDF・Word・Excel）から文字を取り出しました" + (f"。文字が取れないページ：{'、'.join(empty)}（スキャン画像の可能性。「台帳を開く」の画面で、ページの絵を見ながら書けます）" if empty else "") + old
+        return f"{len(res)}件のファイル（PDF・Word・Excel）から文字を取り出しました。「台帳を開く」に、読み取った業務名・履行期間・業務内容などの候補が出ます" + (f"。文字が取れないページ：{'、'.join(empty)}（スキャン画像の可能性。「台帳を開く」の画面で、ページの絵を見ながら書けます）" if empty else "") + old
     if action == "quantity":
         outs = quantity.run(p, draft=not final)
         return (f"数量計算書を{len(outs) - 1}件と{quantity.SUMMARY_NAME}を作成しました" if outs

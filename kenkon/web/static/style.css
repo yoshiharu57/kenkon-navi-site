@@ -171,3 +171,4 @@ h3:target { background: var(--pale); }
 }
 .practice{border:2px solid var(--blue)}.lessons li{margin:0 0 14px}.guide dt{font-weight:bold;color:var(--navy);margin-top:12px}.guide dd{margin:2px 0 0}
 .diff{table-layout:fixed;width:100%}.diff td{white-space:pre-wrap;overflow-wrap:anywhere;width:50%}.diff .del{background:#fdecea}.diff .add{background:#e7f5ec}.diff .skip td{color:#667;background:var(--pale);text-align:center}
+.found th[scope=row]{position:static;text-align:left;white-space:nowrap}.found td.read{min-width:200px;max-width:560px;overflow-wrap:anywhere}.found td .note{margin:2px 0 0;font-size:12px}.differs{color:#a33}.found .sheet{max-height:60vh;overflow:auto}

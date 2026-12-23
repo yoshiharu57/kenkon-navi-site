@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import emergency, survey, siteinfo, specs, calcs, compare, construction, estimate, handover, improve, obstacles, recycling, flow, outline, tables, todo, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import emergency, survey, siteinfo, specs, calcs, compare, construction, estimate, handover, improve, obstacles, recycling, flow, outline, tables, todo, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, ledgerread, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 
 
@@ -47,6 +47,23 @@ def cmd_ledger(a):
         print(i)
     if any(i.level == "エラー" for i in led.issues):
         sys.exit(1)
+
+
+def cmd_ledgerread(a):
+    p = _project(a.project)
+    res = ledgerread.run(p)
+    for c in res.items:
+        print(f"[{c.state}] {c.field}：{' / '.join(c.lines) or '—'}（{c.source}）")
+        if c.note:
+            print(f"    注意：{c.note}")
+        if c.state == ledgerread.DIFF:
+            print(f"    今の台帳：{c.now}")
+    for n in res.notes:
+        print(f"[確認] {n}")
+    none = [k for k in ledgerread.FIELDS if not any(c.field == k for c in res.items)]
+    if res.files and none:
+        print(f"読み取れなかった欄：{'、'.join(none)}（資料を見て書く。なければ [要確認]）")
+    print("業務台帳は書き換えていません。資料のページと見比べて、使う値だけを ledger.json（画面の「台帳を開く」）に入れてください")
 
 
 def cmd_status(a):
@@ -908,6 +925,10 @@ def main(argv=None):
     s = sub.add_parser("ledger", help="業務台帳を検証する")
     s.add_argument("project")
     s.set_defaults(func=cmd_ledger)
+
+    s = sub.add_parser("ledgerread", help="設計書・特記仕様書・契約書から業務台帳の値の候補を読み取り、今の台帳と比べる（台帳は書き換えない）")
+    s.add_argument("project")
+    s.set_defaults(func=cmd_ledgerread)
 
     s = sub.add_parser("status", help="業務の進み具合（手順ごとの 済／要確認／未）を表示する")
     s.add_argument("project")

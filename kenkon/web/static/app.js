@@ -233,5 +233,56 @@ document.querySelectorAll("[data-paper]").forEach(function (box) {
     form.dispatchEvent(new Event("input", { bubbles: true }));
     said.textContent = "出典に書きました：" + key + "（" + page + "）";
   });
+  // 資料から読み取った候補の「ページを見る」
+  document.querySelectorAll("[data-look]").forEach(function (b) {
+    b.addEventListener("click", function () { file.value = b.dataset.look; show(Number(b.dataset.lookPage)); if (window.innerWidth <= 1000) { box.scrollIntoView({ block: "start" }); } });
+  });
   show(1);
+});
+// 業務台帳：資料から読み取った候補を欄に入れる（もう一度押すと、入れる前に戻す）
+document.querySelectorAll("[data-found]").forEach(function (box) {
+  var form = document.querySelector("form[data-table-form]"), said = box.querySelector("[data-pick-said]");
+  var sheet = form.querySelector('[data-source="業務内容"]');
+  function cells(row) { return Array.from(row.querySelectorAll("input")); }
+  function table() { return Array.from(sheet.querySelectorAll("tbody tr")).map(function (r) { return cells(r).map(function (f) { return f.value; }); }); }
+  function get(name) { return name === "業務内容" ? table() : form.elements[name].value; }
+  function put(name, value) {
+    if (name !== "業務内容") { form.elements[name].value = value; return; }
+    while (sheet.querySelectorAll("tbody tr").length < value.length) { sheet.querySelector("[data-row-add]").click(); }
+    sheet.querySelectorAll("tbody tr").forEach(function (r, i) { cells(r).forEach(function (f, k) { f.value = value[i] ? value[i][k] || "" : ""; }); });
+  }
+  function cite(key, source) {      // 出典の1行を、この資料とページにする（着手と完了のように同じ項目の2つ目は足す）
+    var out = form.elements["出典"], lines = out.value.split("\n").filter(function (x) { return x.trim(); });
+    var hit = lines.findIndex(function (x) { return x.split(/[:：]/)[0].trim() === key; });
+    if (hit < 0) { lines.push(key + ": " + source); } else if (lines[hit].indexOf(source) < 0) { lines[hit] += (/[:：]\s*$/.test(lines[hit]) ? " " : "、") + source; }
+    out.value = lines.join("\n");
+  }
+  function pick(b) {
+    var d = JSON.parse(b.dataset.pick);
+    b.undo = { value: get(d.field), source: form.elements["出典"].value };
+    put(d.field, d.value); cite(d.key, d.source);
+    b.cited = form.elements["出典"].value; b.textContent = "もとに戻す";
+    return d.field;
+  }
+  function done(text) { said.textContent = text; form.dispatchEvent(new Event("input", { bubbles: true })); }
+  box.querySelectorAll("[data-pick]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var name = JSON.parse(b.dataset.pick).field;
+      if (b.undo) {
+        put(name, b.undo.value);
+        if (form.elements["出典"].value === b.cited) { form.elements["出典"].value = b.undo.source; }      // 後で出典を変えていれば、出典はそのまま
+        b.undo = null; b.textContent = "欄に入れる"; done(name + " を入れる前に戻しました（出典の欄も確かめてください）"); return;
+      }
+      pick(b); done(name + " の欄に入れました（まだ保存していません）");
+    });
+  });
+  box.querySelector("[data-pick-blank]") && box.querySelector("[data-pick-blank]").addEventListener("click", function () {
+    var names = [];
+    box.querySelectorAll("[data-pick][data-blank]").forEach(function (b) {
+      var name = JSON.parse(b.dataset.pick).field, now = get(name);
+      if (b.undo || names.indexOf(name) >= 0 || (Array.isArray(now) ? now.some(function (r) { return r.some(function (x) { return x.trim(); }); }) : now.trim() && now.indexOf("[要確認") !== 0)) { return; }
+      names.push(pick(b));
+    });
+    done(names.length ? names.join("、") + " の欄に入れました。資料と見比べてから保存してください（まだ保存していません）" : "空欄の欄に入れられる候補はありません");
+  });
 });

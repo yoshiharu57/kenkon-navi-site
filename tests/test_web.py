@@ -1521,6 +1521,35 @@ def test_captions_page(web):
     assert "条件は〔表番号：設計の条件〕による。" in f.read_text(encoding="utf-8")
 
 
+def test_ledger_candidates(web, monkeypatch):
+    """業務台帳：資料から読み取った候補を並べる。開いただけでは台帳は変わらない。資料の文字はそのまま文字として出す。"""
+    import html
+    import json
+    import re
+    from test_ledgerread import SPEC
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    taro.post("/projects", data={"csrf": _csrf(taro), "number": "R8-032", "name": "候補の業務", "kind": "設計"})
+    p, url = store.projects_dir() / "R8-032_候補の業務", "/p/R8-032_候補の業務/ledger"
+    assert "data-found" not in taro.get(url).text
+    (p / "input" / "特記仕様書.pdf").write_bytes(b"x")
+    assert "まだ取り出していない資料" in taro.get(url).text
+    (p / "input" / "_text").mkdir(exist_ok=True)
+    (p / "input" / "_text" / "特記仕様書.txt").write_text(SPEC.replace("・地質調査報告書", "・地質調査<b>報告書"), encoding="utf-8")
+    before = (p / "ledger.json").read_bytes()
+    page = taro.get(url).text
+    assert "資料から読み取った候補" in page and "台帳と違う" in page and "<b>報告書" not in page
+    picks = {d["field"]: d for d in (json.loads(html.unescape(x)) for x in re.findall(r'data-pick="([^"]*)"', page))}
+    assert picks["業務内容"]["value"][0] == ["橋梁詳細設計", "1", "橋", ""] and picks["業務内容"]["source"] == "特記仕様書 p.1 第4条"
+    assert picks["打合せ時期"] == {"field": "打合せ時期", "value": "業務着手時、中間（2回）、成果品納入時", "key": "打合せ", "source": "特記仕様書 p.2 第5条"}
+    assert "完了" not in picks                       # 日付が決まらないものに「欄に入れる」は出さない
+    assert 'data-look="input/特記仕様書.pdf" data-look-page="2"' in page
+    assert (p / "ledger.json").read_bytes() == before
+    monkeypatch.setattr("kenkon.ledgerread._read", lambda *a: 1 / 0)       # 読み取れなくても台帳は開く
+    r = taro.get(url)
+    assert r.status_code == 200 and "候補を読み取れませんでした" in r.text
+
+
 def test_ledger_beside_paper(web):
     """業務台帳：資料のページを横に見る。項目に「、」があっても切れず、ほかの人の保存を黙って上書きしない。"""
     import json

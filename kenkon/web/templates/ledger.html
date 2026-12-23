@@ -8,6 +8,24 @@
 {% if issues %}<ul class="issues">{% for i in issues %}<li class="{{ 'err' if i.level == 'エラー' else 'warn' }}">[{{ i.level }}] {{ i.item }}：{{ i.message }}</li>{% endfor %}</ul>{% else %}<p class="msg ok">確認事項はありません。</p>{% endif %}
 <p class="note">{% if papers %}右の資料（input/）を見ながら書ける。契約金額・日付・数量は、資料のとおりに写して見直す。{% else %}発注者資料に設計書・特記仕様書（PDF など）を入れると、この画面の横で見ながら書ける。{% endif %}</p>
 <div class="{{ 'with-paper' if papers }}">
+<div>
+{% if papers %}<details class="group found" data-found{% if found.n['空欄'] %} open{% endif %}>
+  <summary>資料から読み取った候補（{{ found.entries | length }}件{% if found.entries %}：今の台帳と 同じ {{ found.n['同じ'] }}・違う {{ found.n['違う'] }}・台帳が空欄 {{ found.n['空欄'] }}{% endif %}）</summary>
+  <p class="note">資料の言葉から拾った案。「ページを見る」で資料と見比べ、合っていれば「欄に入れる」を押す（出典も入る）。「保存して検証」を押すまで台帳は変わらない。</p>
+  {% if found.notes %}<ul class="issues">{% for n in found.notes %}<li class="warn">{{ n }}</li>{% endfor %}</ul>{% endif %}
+  {% if found.entries %}<p><button type="button" data-pick-blank>空欄の欄にまとめて入れる</button> <span class="note" data-pick-said role="status"></span></p>
+  <div class="sheet"><table class="list small">
+    <thead><tr><th>欄</th><th>読み取った値（今の台帳との比べ）</th><th>出典</th><th></th></tr></thead>
+    <tbody>{% for x in found.entries %}<tr>
+      <th scope="row">{{ x.c.field }}</th>
+      <td class="read">{% for v in x.c.lines %}<div>{{ v }}</div>{% endfor %}{% if x.c.note %}<div class="note">{{ x.c.note }}</div>{% endif %}
+        <div class="note">{% if x.c.state == '違う' %}<b class="differs">台帳と違う</b>（今：{{ x.c.now }}）{% elif x.c.state == '同じ' %}台帳と同じ{% else %}台帳は空欄{% endif %}</div></td>
+      <td>{{ x.c.source }}<br><button type="button" class="link" data-look="{{ x.c.file }}" data-look-page="{{ x.c.page }}">ページを見る</button></td>
+      <td>{% if x.c.lines and x.c.state != '同じ' %}<button type="button" data-pick="{{ x.pick }}"{% if x.c.state == '空欄' %} data-blank{% endif %}>欄に入れる</button>{% endif %}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>{% endif %}
+  {% if found.none %}<p class="note">読み取れなかった欄：{{ found.none | join('、') }}（資料を見て書く）</p>{% endif %}
+</details>{% endif %}
 <form method="post" action="/p/{{ folder | urlencode }}/ledger" class="grid" data-unsaved data-table-form>
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="seen" value="{{ seen }}"><input type="hidden" name="data" value="">
   <label>業務番号<input name="業務番号" value="{{ d.get('業務番号', '') }}"></label>
@@ -39,6 +57,7 @@
   <label class="span">出典（1行に「項目: 資料名 p.ページ」）<textarea name="出典" rows="4">{{ sources }}</textarea></label>
   <button class="span">保存して検証</button>
 </form>
+</div>
 {% if papers %}<aside class="paper" data-paper="/p/{{ folder | urlencode }}">
   <p class="paper-bar"><select data-paper-file aria-label="見る資料">{% for f in papers %}<option value="{{ f }}">{{ f[6:] }}</option>{% endfor %}</select>
     <button type="button" class="link" data-paper-go="-1">← 前</button> <span data-paper-no></span> <button type="button" class="link" data-paper-go="1">次 →</button>
