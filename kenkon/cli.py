@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import carry, emergency, survey, siteinfo, specs, calcs, compare, construction, estimate, handover, improve, obstacles, recycling, flow, outline, tables, todo, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, ledgerread, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule, search
+from . import ocr, carry, emergency, survey, siteinfo, specs, calcs, compare, construction, estimate, handover, improve, obstacles, recycling, flow, outline, tables, todo, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, ledgerread, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule, search
 from .docx_writer import markdown_to_docx
 
 
@@ -37,6 +37,18 @@ def cmd_extract(a):
     for dest, empty in results:
         msg = f"  文字が取れないページ: {empty}（スキャン画像の可能性。目視で確認）" if empty else ""
         print(f"抽出: {dest}{msg}")
+
+
+def cmd_ocr(a):
+    p = _project(a.project)
+    if why := ocr.missing():
+        sys.exit(why)
+    try:
+        nos = [n for x in a.pages.split(",") if x for lo, _, hi in [x.partition("-")] for n in range(int(lo), int(hi or lo) + 1)] if a.pages else None
+    except ValueError:
+        sys.exit("ページは 3 や 1-8,12 のように書いてください")
+    res = ocr.run(p, a.file, nos, a.again, tell=lambda done, total, name: print(f"  {done}/{total} {name}") if name else None)
+    print(ocr.message(res))
 
 
 def cmd_ledger(a):
@@ -966,6 +978,13 @@ def main(argv=None):
     s = sub.add_parser("ledger", help="業務台帳を検証する")
     s.add_argument("project")
     s.set_defaults(func=cmd_ledger)
+
+    s = sub.add_parser("ocr", help="文字のないスキャンのページを、このパソコンの Tesseract で読み取る（外に送らない。読み違いがある）")
+    s.add_argument("project")
+    s.add_argument("--file", default="", help="1つの資料だけ読むとき、業務フォルダからの場所（input/設計書.pdf）")
+    s.add_argument("--pages", default="", help="読むページ（1-8,12 など。--file と一緒に使う）")
+    s.add_argument("--again", action="store_true", help="読み取り済みのページも読み直す")
+    s.set_defaults(func=cmd_ocr)
 
     s = sub.add_parser("ledgerread", help="設計書・特記仕様書・契約書から業務台帳の値の候補を読み取り、今の台帳と比べる（台帳は書き換えない）")
     s.add_argument("project")

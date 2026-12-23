@@ -4,7 +4,8 @@
 適用基準・貸与資料・成果品などの候補を、資料名・ページ・条と並べる。書いてあるとおりに写すだけで、推測で補わない。
 業務台帳は書き換えない。どれを使うかは技術者が資料と見比べて決める（画面では「欄に入れる」を押し、保存して初めて変わる）。
 すでに台帳に書いてあれば、読み取った値と同じか違うかも示す（写し間違いの見直し）。
-文字のないスキャンのページは読めない。言葉と形だけで拾うので、拾えないもの・余分なものがある。
+設計書の数量総括表は表の列にそって読み（qtytable.py）、業務内容の候補にする。
+文字のないスキャンのページは、ocr.py で読み取ってあればその文字を使う（読み違いがあるので注意をつける）。言葉と形だけで拾うので、拾えないもの・余分なものがある。
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import pdftext, references
+from . import ocr, pdftext, qtytable, references
 
 SAME, DIFF, BLANK = "同じ", "違う", "空欄"
 # 台帳の欄の順（画面の並びと同じ）。値の形：文字／行の並び／業務内容の表
@@ -106,7 +107,7 @@ _PLAIN = re.compile(r"^\s*(?P<no>[0-9０-９]{1,2})[.．\s　]+(?P<t>[^\s　、�
 def _pages(text: str) -> list[tuple[int, str]]:
     """（ページ, 行）の並び。欄外の契約番号・ページ番号の行は除く。"""
     out, no = [], 1
-    for ln in text.splitlines():
+    for ln in ocr.without_head(text).splitlines():
         if m := _PAGE.match(ln):
             no = int(m.group("no"))
             if no > MAX_PAGES:
@@ -439,7 +440,8 @@ def _read(name: str, file: str, text: str, start: str) -> list[Candidate]:
         return []
     stem = re.sub(r"\.[^.]+$", "", name)
     sections = _sections(rows)
-    spec = any(s.label for s in sections[1:]) and ("仕様書" in name or any("仕様書" in re.sub(r"\s", "", x) for _, x in rows[:4]))
+    spec = any(s.label for s in sections[1:]) and ("仕様書" in name or any("仕様書" in re.sub(r"\s", "", x) for _, x in rows[:4])
+                                                   or any(re.fullmatch(r"特記仕様書", re.sub(r"\s", "", x)) for _, x in rows))      # 設計書に綴じた特記仕様書
     width = max(_wide(x) for _, x in rows)       # 本文の1行の長さ（箇条書きの折り返しを見分ける）
     out: list[Candidate] = []
 
@@ -527,6 +529,19 @@ def _read(name: str, file: str, text: str, start: str) -> list[Candidate]:
     return out
 
 
+def _quantities(path: Path, file: str, text: str, scans: set[int]) -> list[Candidate]:
+    """設計書の数量総括表から、業務内容の候補。"""
+    t = qtytable.from_text(text, scans)
+    if path.suffix.lower() == ".pdf":
+        parts = re.split(r"^===== .+ p\.(\d+) =====\n", text, flags=re.M)
+        real = qtytable.from_pdf(path, [(int(a), b) for a, b in zip(parts[1::2], parts[2::2]) if int(a) not in scans and int(a) <= MAX_PAGES])
+        t = real if len(real.rows) >= len(t.rows) else t
+    if not t.rows:
+        return []
+    where = f"p.{t.pages[0]}" if len(t.pages) == 1 else f"p.{t.pages[0]}〜{t.pages[-1]}"
+    return [Candidate("業務内容", [r.ledger() for r in t.rows], f"{path.stem} {where} {TABLE}", file, t.pages[0], qtytable.note(t))]
+
+
 def _page_of(rows: list[tuple[int, str]], hit: str) -> int:
     head = re.sub(r"\s", "", hit)[:6]
     return next((p for p, x in rows if head in re.sub(r"\s", "", x)), next((p for p, x in rows if head[:3] in re.sub(r"\s", "", x)), 1))
@@ -575,6 +590,7 @@ def _compare(c: Candidate, data: dict) -> None:
 
 _PAPERS = re.compile("特記|仕様書|設計書|契約|注文書|見積")      # 読む資料の名前。貸与資料の過去の報告書などから、別の業務の値を拾わない
 MAX_PAGES = 60
+TABLE = "数量の表"
 
 
 def _targets(files: list[Path]) -> tuple[list[Path], list[Path]]:
@@ -617,13 +633,18 @@ def run(project_dir: str | Path, data: dict | None = None) -> Result:
             scans.append(f.name)
             continue
         res.files.append(f.name)
-        res.items += _read(f.name, f.relative_to(p).as_posix(), text, start)
+        rel, conf = f.relative_to(p).as_posix(), ocr.load(p, f).conf
+        got = _read(f.name, rel, text, start) + _quantities(f, rel, text, set(conf))
+        for c in got:
+            if c.page in conf:
+                c.note = f"{ocr.NOTE}{f'。{c.note}' if c.note else ''}"
+        res.items += got
     if missing:
         res.notes.append(f"文字をまだ取り出していない資料：{'、'.join(missing)}（「発注者資料から文字を取り出す」を先に使う）")
     if old:
         res.notes.append(f"文字を取り出した後に変わった資料：{'、'.join(old)}（取り出し直す）")
     if scans:
-        res.notes.append(f"文字のない資料（スキャン）は読めない：{'、'.join(scans)}（ページの絵を見て書く）")
+        res.notes.append(f"文字のない資料（スキャン）は読めない：{'、'.join(scans)}（「スキャンのページの文字を読み取る」を使うか、ページの絵を見て書く）")
     order = {k: i for i, k in enumerate(FIELDS)}
     seen, items = set(), []
     for c in sorted(res.items, key=lambda c: order[c.field]):     # 同じ値を2つの資料から拾ったら1つにまとめる
@@ -634,7 +655,7 @@ def run(project_dir: str | Path, data: dict | None = None) -> Result:
         _compare(c, data)
         items.append(c)
     res.items = items
-    many = [k for k in FIELDS if sum(c.field == k for c in items) > 1]
+    many = [k for k in FIELDS if sum(c.field == k and not c.source.endswith(TABLE) for c in items) > 1]
     if many:
         res.notes.append(f"資料によって値が違う欄：{'、'.join(many)}（変更の特記仕様書・契約書など、新しいものかを確かめて選ぶ）")
     return res

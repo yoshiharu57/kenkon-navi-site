@@ -14,7 +14,7 @@
 {% if error %}<p class="msg err">{{ error }}</p>{% endif %}
 {% if res %}
 {% if res.docs %}<p><strong>{{ res.total }}か所</strong>（{{ res.docs | length }}の文書）で見つかりました。</p>
-{% else %}<p class="msg warn">「{{ q }}」は見つかりませんでした。言葉を短くするか、別の言い方でさがしてください。文字のないページや Word・Excel の下書きにあることもあります。</p>{% endif %}
+{% else %}<p class="msg warn">「{{ q }}」は見つかりませんでした。言葉を短くするか、別の言い方でさがしてください。文字のないページ（スキャン）にあることもあります。</p>{% endif %}
 {% for group, docs in res.groups() %}
 <section class="card hits"><h2>{{ group }} <small>{{ docs | sum(attribute='total') }}か所</small></h2>
 {% for d in docs[:max_docs] %}
@@ -26,7 +26,7 @@
 </section>
 {% endfor %}
 {% if res.notes %}<ul class="issues">{% for n in res.notes %}<li class="warn">{{ n }}</li>{% endfor %}</ul>{% endif %}
-{% if res.skipped %}<details><summary>さがしていないファイル（{{ res.skipped | length }}件。Word・Excel・PDF の成果、文字を取り出していない資料など）</summary><ul>{% for f in res.skipped[:200] %}<li>{{ f }}</li>{% endfor %}</ul></details>{% endif %}
+{% if res.skipped %}<details><summary>さがしていないファイル（{{ res.skipped | length }}件。古い形式の .doc・.xls、文字を取り出していない資料など）</summary><ul>{% for f in res.skipped[:200] %}<li>{{ f }}</li>{% endfor %}</ul></details>{% endif %}
 {% endif %}
 <p class="note">全角と半角、大文字と小文字、「打合せ」「打ち合わせ」のような用語統一表の書き方の違いは、同じ言葉とみる。意味の近い別の言葉はさがさない。見つからないことは、書いていないことの証明にはならない。大事なことは、もとの資料で確かめる。</p>
 {% endblock %}

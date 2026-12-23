@@ -6,7 +6,7 @@
 <p>{% if file %}<a href="{{ base }}">← 計算書を選び直す</a>{% else %}<a href="/p/{{ folder | urlencode }}">← 業務に戻る</a>{% endif %}　<a href="/p/{{ folder | urlencode }}/table?path={{ list_path | urlencode }}">計算結果の一覧を開く（{{ count }}件）</a></p>
 <h1>計算書のページを見ながら照査を写す</h1>
 {% if not file %}
-<p class="note">計算書の PDF から「計算値 ≦ 許容値」の形の照査を読み取り、選んだものを計算結果の一覧に入れる。構造物・部位・項目の名前は技術者が書く。文字のないスキャンの PDF は読み取れない。</p>
+<p class="note">計算書の PDF から「計算値 ≦ 許容値」の形の照査を読み取り、選んだものを計算結果の一覧に入れる。構造物・部位・項目の名前は技術者が書く。文字のないスキャンの PDF は、選んだ画面で「スキャンのページの文字を読み取る」を押すと読み取れる（読み違いがある）。</p>
 {% if files %}<h2>計算書を選ぶ</h2><ul class="files">{% for f in files %}<li><a href="{{ base }}?file={{ f | urlencode }}">{{ f }}</a></li>{% endfor %}</ul>{% endif %}
 <h2>計算書を入れる</h2>
 <form method="post" action="{{ base }}/file" enctype="multipart/form-data" class="grid">
@@ -17,7 +17,10 @@
 {% else %}
 <p>{{ file.split('/')[-1] }}　p.{{ page }} / {{ total }}　{% if prev %}<a href="{{ base }}?file={{ file | urlencode }}&amp;page={{ prev }}">← 照査のある前のページ（p.{{ prev }}）</a>　{% endif %}{% if next %}<a href="{{ base }}?file={{ file | urlencode }}&amp;page={{ next }}">照査のある次のページ（p.{{ next }}）→</a>{% endif %}</p>
 <form method="get" action="{{ base }}" class="photo-tools"><input type="hidden" name="file" value="{{ file }}"><label>ページ <input type="number" name="page" value="{{ page }}" min="1" max="{{ total }}"></label> <button class="sub">開く</button></form>
-{% if empty %}<p class="msg warn">この PDF には文字がありません（スキャン）。照査は読み取れないので、ページを見ながら計算結果の一覧に書いてください。</p>{% endif %}
+{% if ocr_job.running %}<p class="msg warn" id="ocr-job" data-reload="20">スキャンのページの文字を読み取っています（{{ ocr_job.done }}／{{ ocr_job.total }}ページ）。20秒ごとに開き直します。</p>
+{% elif scans %}<div class="msg warn"><p>この PDF には文字のないページ（スキャン）が{{ scans }}ページあります。{% if ocr_off %}{{ ocr_off }}。{% if empty %}照査は読み取れないので、{% endif %}ページを見ながら計算結果の一覧に書いてください。{% endif %}</p>
+{% if not ocr_off %}<form method="post" action="/p/{{ folder | urlencode }}/ocr"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="file" value="{{ file }}"><button class="sub">スキャンのページの文字を読み取る</button></form>{% endif %}</div>{% endif %}
+{% if scan %}<p class="msg warn">このページは機械で読み取った文字です。数字・小数点・不等号の読み違いがあります。右のページの絵と1つずつ見比べてください。</p>{% endif %}
 <div class="with-paper">
 <form method="post" action="{{ base }}" data-unsaved>
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="file" value="{{ file }}"><input type="hidden" name="page" value="{{ page }}">

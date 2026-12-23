@@ -3,7 +3,7 @@
 - candidates：ページの文字から「計算値 ≦ 許容値」の形を拾う。構造物・部位・項目の名前は、計算書の表の組み方しだいで決められないので、
   技術者がページを見て書く（同じ行の記号・すぐ上の見出しを手がかりに出す）。
 - verify：一覧の「計算書のページ」に「安定計算書.pdf p.12」と書いてある行の計算値・許容値が、そのページの文字にあるかを確かめる。
-ページは PDF の先頭から数えた番号。文字のないスキャンのページは読めない。大小の比較・照査の合否は決めない。
+ページは PDF の先頭から数えた番号。文字のないスキャンのページは、ocr.py で読み取ってあればその文字を使う（読み違いがある）。大小の比較・照査の合否は決めない。
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from . import calcs, locmap
+from . import calcs, locmap, ocr
 from .calcs import GE, GT, LE, LT, _number
 
 _NUM = r"[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|[+-]?\.\d+"
@@ -100,9 +100,22 @@ def _texts(path: str, _mtime: int, _size: int) -> tuple[str, ...]:
     return tuple(out)
 
 
-def pages(path: Path) -> list[tuple[int, int]]:
+def read(project: Path, path: Path) -> tuple[tuple[str, ...], set[int]]:
+    """（ページごとの文字, スキャンの絵から機械で読み取ったページ）。読み取り（ocr.py）をしていないページは空のまま。"""
+    out = list(texts(path))
+    if all(t.strip() for t in out):
+        return tuple(out), set()
+    got, used = ocr.load(project, path), set()
+    for no, t in enumerate(out, 1):
+        if not t.strip() and got.pages.get(no):
+            out[no - 1] = got.pages[no]
+            used.add(no)
+    return tuple(out), used
+
+
+def pages(path: Path, got_texts: tuple[str, ...] | None = None) -> list[tuple[int, int]]:
     """照査の候補があるページ（ページ, 候補の数）。"""
-    return [(no, len(got)) for no, t in enumerate(texts(path), 1) if (got := candidates(t))]
+    return [(no, len(got)) for no, t in enumerate(texts(path) if got_texts is None else got_texts, 1) if (got := candidates(t))]
 
 
 def ref(path: str | Path, no: int) -> str:
@@ -133,7 +146,7 @@ def verify(project: Path, items: list[calcs.Item]) -> list[str]:
         if at is None:
             continue
         try:
-            pages_ = texts(project / at[0])
+            pages_, scans = read(project, project / at[0])
         except (locmap.LocmapError, OSError):
             continue
         if not 1 <= at[1] <= len(pages_):
@@ -148,7 +161,7 @@ def verify(project: Path, items: list[calcs.Item]) -> list[str]:
         bad = [f"{what} {v}" for what, v, nums in (("計算値", x.value, [_number(x.value)]), ("許容値", x.limit, x.limits))
                if nums and None not in nums and any(d not in have for d in nums)]
         if bad:
-            lost.append(f"No.{n} の{'・'.join(bad)}（{x.page}）")
+            lost.append(f"No.{n} の{'・'.join(bad)}（{x.page}{'。スキャンの読み取りなので、読み違いのこともある' if at[1] in scans else ''}）")
     out = []
     if lost:
         out.append(f"計算書のそのページに見当たらない値があります（写し間違いか、ページの違い。ページは PDF の先頭から数える）：{calcs._more(lost)}")

@@ -176,3 +176,12 @@ h3:target { background: var(--pale); }
 .paperview{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:16px;align-items:start}.paperview img{width:100%;height:auto;border:1px solid var(--line)}.paperview pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.paperview h2{margin-top:0}
 @media (max-width:800px){.paperview{grid-template-columns:minmax(0,1fr)}}
 @media (min-width:801px){header.top{flex-wrap:wrap;gap:4px 24px}header.top .brand{white-space:nowrap}header.top nav{flex-wrap:wrap}header.top nav a,header.top nav button{white-space:nowrap}}
+.asks-line { margin: 8px 0; }
+.asklist { margin: 6px 0; padding-left: 20px; }
+.asklist li { margin: 8px 0; }
+.ask h2 { font-size: 16px; line-height: 1.8; }
+.ask.closed { opacity: .75; }
+.ask .talk { margin: 8px 0 14px; padding-left: 22px; }
+.ask .talk li { margin: 8px 0; }
+.ask .talk .note { margin: 0; }
+.ask .say { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }

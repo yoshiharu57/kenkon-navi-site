@@ -16,6 +16,10 @@
   <form method="post" action="/p/{{ folder | urlencode }}/practice/delete" data-confirm="この練習用の業務を、書いたものごと消します。元に戻せません。よろしいですか？"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="sub">練習を終えて、この業務を消す</button></form>
 </section>{% endif %}
 
+{% if ocr_job.running %}<div class="msg warn" id="ocr-job" data-reload="20"><p>スキャンのページの文字を読み取っています（{{ ocr_job.done }}／{{ ocr_job.total }}ページ{% if ocr_job.name %}。{{ ocr_job.name }}{% endif %}）。20秒ごとに開き直します。</p>
+<form method="post" action="/p/{{ folder | urlencode }}/ocr"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="sub" name="stop" value="1">止める（読んだページは残る）</button></form></div>
+{% elif ocr_job.msg %}<p class="msg {{ ocr_job.level }}" id="ocr-job">前回の読み取り：{{ ocr_job.msg }}</p>{% endif %}
+<p class="asks-line">{% if my_asks %}<span class="tag warn">あなたの番 {{ my_asks | length }}件</span> {% endif %}<a href="/p/{{ folder | urlencode }}/asks">確認の依頼と返事{% if open_asks %}（続いているもの {{ open_asks }}件）{% endif %}</a></p>
 <section class="card">
   <h2>進み具合</h2>
   {% if deadlines %}<table class="list small deadlines"><tr><th>期限</th><th>日付</th><th>残り</th><th>備考</th></tr>

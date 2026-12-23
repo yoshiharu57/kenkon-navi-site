@@ -29,7 +29,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, calcread, carry, calcs, captions, siteinfo, specs, outline, tables, todo, agenda, articles, kinds, deliverables, compare, construction, emergency, estimate, handover, improve, obstacles, recycling, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, ledgerread, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, practice, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule, search, versions
+from .. import __version__, asks, ocr, calcread, carry, calcs, captions, siteinfo, specs, outline, tables, todo, agenda, articles, kinds, deliverables, compare, construction, emergency, estimate, handover, improve, obstacles, recycling, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, ledgerread, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, practice, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule, search, versions
 from ..docx_writer import markdown_to_docx
 from . import actions, bridgeedit, deliveryedit, formedit, mappingedit, paper, photoedit, quantityedit, scheduleedit, store, tableedit
 
@@ -181,7 +181,7 @@ MAX_REQUEST = 1024 * 1024 * 1024  # 1回の送信は1GBまで（一時フォル�
 # 送った画面 → 変更の履歴に書く言葉
 _HISTORY_WORDS = {"edit": "文字で編集", "table": "表で編集", "delete": "削除", "upload": "アップロード", "newfile": "新規作成", "ledger": "業務台帳を保存", "todo": "[要確認] を埋めた",
                   "hikari": "光AIの回答を保存", "history": "前の内容に戻した", "bridge": "点検データを保存", "quantity": "数量計算データを保存", "schedule": "業務工程を保存",
-                  "delivery": "成果品の構成を保存", "photos": "写真の説明を保存", "captions": "図・表の番号と題", "locmap": "位置図", "calcread": "計算書から写した", "carry": "前の業務から写した", "form": "画面で保存", "mapping": "差し込み定義を保存"}
+                  "delivery": "成果品の構成を保存", "photos": "写真の説明を保存", "captions": "図・表の番号と題", "locmap": "位置図", "calcread": "計算書から写した", "asks": "確認の依頼", "ocr": "スキャンの読み取り", "carry": "前の業務から写した", "form": "画面で保存", "mapping": "差し込み定義を保存"}
 
 
 def _keep_history(p: Path, user: str, action: str) -> None:
@@ -302,9 +302,10 @@ def index(request: Request):
     username = _user(request)
     if not username:
         return _redirect("/login")
-    rows = []
+    rows, mine = [], []
     for p in sorted(store.projects_dir().iterdir()):
         if not p.name.startswith(".") and (p / ledger.LEDGER_FILE).exists() and store.can_access(username, p) and not practice.is_practice(p):
+            mine += [(p.name, a) for a in asks.waiting(p, username)]
             try:
                 led = ledger.load(p)
                 data, errors = led.data, sum(1 for i in led.issues if i.level == "エラー")
@@ -318,7 +319,7 @@ def index(request: Request):
                          "total": sum(1 for s in steps if s.status != progress.NA), "next": nxt})
     users = store.load_users()
     return templates.TemplateResponse(request, "index.html", _ctx(
-        request, projects=rows, kinds=ledger.BUSINESS_TYPES, soon=progress.SOON_DAYS,
+        request, projects=rows, asks=sorted(mine, key=lambda x: (x[1].due or "9", x[1].at)), names=_names(), kinds=ledger.BUSINESS_TYPES, soon=progress.SOON_DAYS,
         all_users=[(u, v.get("表示名", u)) for u, v in users.items() if v.get("有効", True)]))
 
 
@@ -338,6 +339,8 @@ def _search_link(d: search.Doc, h: search.Hit, q: str) -> str:
     if d.path == "ledger.json":
         return f"/p/{f}/ledger"
     if d.path.startswith("input/"):
+        return f"/p/{f}/paper?file={path}{page}"
+    if d.path.lower().endswith((".docx", ".xlsx", ".pdf")):
         return f"/p/{f}/paper?file={path}{page}"
     if d.path.endswith(".md"):
         return f"/p/{f}/view?path={path}#:~:text={quote(h.word, safe='')}"
@@ -412,7 +415,7 @@ def project_search(request: Request, folder: str, q: str = "", go: str = "", min
 def paper_page(request: Request, folder: str, file: str, page: int = 1, q: str = ""):
     """発注者資料の1ページ（絵と文字。さがした言葉に色をつける）。"""
     p = _project(request, folder)
-    if file not in paper.files(p):
+    if file not in paper.files(p) and not (paper.made(file) and _safe_path(p, file).is_file()):
         raise NotAllowed("資料が見つかりません")
     try:
         d = paper.page(p, _safe_path(p, file), page)
@@ -683,6 +686,7 @@ def project_page(request: Request, folder: str):
         request, folder=folder, led=led.data, issues=led.issues, areas=areas, outputs=_files(p, "output"),
         drafts=[f for f in _files(p, "drafts") if f["rel"].endswith(".md")],
         hikari_docs=hikari.docs_for(led.data.get("業務区分", "")), attachments=_attachments(p),
+        ocr_job=_ocr_state(folder), my_asks=asks.waiting(p, _user(request)), open_asks=_open_asks(p), names=_names(),
         members=store.members(p), all_users=[(u, v.get("表示名", u)) for u, v in users.items() if v.get("有効", True)],
         form_defs=forms.available(p, str(led.data.get("業務区分", ""))),
         locmap_now=locmap.current(p), locmap_missing=locmap.missing(p), figures={f"{photofig.FIG_DIR}/{n}": n for n in photofig.figures(p)}, mappings=mappingedit.links(p), actions=actions.groups(folder, p, str(led.data.get("業務区分") or "")),
@@ -691,6 +695,13 @@ def project_page(request: Request, folder: str):
         quantity_files=[f.name for f in sorted((p / "quantities").glob("*.yaml"))] if led.data.get("業務区分") == "設計" else [],
         progress=(steps := progress.steps(p, led)), now=progress.now(steps), phases=progress.PHASES, deadlines=progress.deadlines(p, led), history=store.read_audit(30, folder),
         refs=_ranking(p), practice=practice.is_practice(p), lessons=[(x, done, progress.BUTTONS.get(x.action, "")) for x, done in practice.lessons(p)]))
+
+
+def _open_asks(p: Path) -> int:
+    try:
+        return sum(a.state == asks.OPEN for a in asks.load(p))
+    except asks.AskError:
+        return 0
 
 
 def _ranking(p: Path) -> list:
@@ -799,6 +810,7 @@ def delete(request: Request, folder: str, csrf: str = Form(""), path: str = Form
     if target.parent == p.resolve() or not target.is_file():
         raise NotAllowed("このファイルは削除できません")
     target.unlink()
+    ocr.forget(p, target)               # 取り出した文字も消す（返却・消去した資料の写しを残さない）
     store.audit(_user(request), "削除", folder, path, _ip(request))
     return _redirect(f"/p/{quote(folder)}", f"{path} を削除しました")
 
@@ -1320,17 +1332,18 @@ def calcread_page(request: Request, folder: str, file: str = "", page: int = 0):
     """計算書のページを見ながら、読み取った「計算値 ≦ 許容値」を選んで計算結果の一覧に入れる。"""
     p = _project(request, folder)
     base = f"/p/{quote(folder)}/calcread"
-    found, got, total, empty, done = [], [], 0, False, []
+    found, got, total, empty, done, scans, scan = [], [], 0, False, [], [], False
     if file:
         target = _pdf(p, file)
         try:
-            texts = calcread.texts(target)
+            texts, read = calcread.read(p, target)
         except locmap.LocmapError as e:
             return _redirect(base, str(e), "err")
-        total, found = len(texts), calcread.pages(target)
+        total, found = len(texts), calcread.pages(target, texts)
         page = min(max(page or (found[0][0] if found else 1), 1), max(total, 1))
         got = calcread.candidates(texts[page - 1]) if total else []
         empty = not any(t.strip() for t in texts)
+        scans, scan = [i for i, t in enumerate(texts, 1) if not t.strip()], page in read
     try:
         items = calcs.load(p)
     except calcs.CalcError as e:
@@ -1342,7 +1355,7 @@ def calcread_page(request: Request, folder: str, file: str = "", page: int = 0):
              (("構造物", "body"), ("部位", "part"), ("状態", "state"), ("項目", "name"), ("適用基準", "basis"))}
     near = [n for n, _ in found]
     return templates.TemplateResponse(request, "calcread.html", _ctx(
-        request, folder=folder, files=calcread.pdfs(p), file=file, page=page, total=total, found=found, got=got, empty=empty, last=last, words=words, kinds=calcs.KINDS,
+        request, folder=folder, files=calcread.pdfs(p), file=file, page=page, total=total, found=found, got=got, empty=empty, scans=len(scans), scan=scan, ocr_job=_ocr_state(folder), ocr_off=ocr.missing() if scans else "", last=last, words=words, kinds=calcs.KINDS,
         signs=calcs.SIGNS, entered=[(calcs._number(c.value), calcs._number(c.limit)) in done for c in got], count=len(items), list_path=f"drafts/{calcs.LIST_NAME}",
         prev=max((n for n in near if n < page), default=0), next=min((n for n in near if n > page), default=0)))
 
@@ -1835,6 +1848,8 @@ def run_action(request: Request, folder: str, action: str, csrf: str = Form(""),
                title: str = Form(""), final: str = Form(""), form: str = Form("")):
     _check_csrf(request, csrf)
     p = _project(request, folder)
+    if action == "ocr":
+        return _redirect(f"/p/{quote(folder)}", *_start_ocr(request, p))
     try:
         msg = _run(p, action, path, title, final == "1", form, stage.strip())
         level = "ok"
@@ -1844,6 +1859,126 @@ def run_action(request: Request, folder: str, action: str, csrf: str = Form(""),
         msg, level = f"エラー：{type(e).__name__}: {e}", "err"
     store.audit(_user(request), f"実行:{action}", folder, msg[:300], _ip(request))
     return _redirect(f"/p/{quote(folder)}", msg, level)
+
+
+# ---- スキャンのページの文字の読み取り（1ページ数秒かかるので裏で動かす。サーバーの負担を増やさないよう、一度に1つの業務だけ） ----
+_OCR: dict[str, dict] = {}
+_OCR_LOCK = threading.Lock()
+
+
+def _ocr_state(folder: str) -> dict:
+    with _OCR_LOCK:
+        return dict(_OCR.get(folder) or {})
+
+
+def _start_ocr(request: Request, p: Path, only: str = "") -> tuple[str, str]:
+    """（知らせる文, 色）。"""
+    if why := ocr.missing():
+        return why, "err"
+    left = sum(map(len, ocr.todo(p, only).values()))
+    if not left:
+        return "読み取っていないスキャンのページはありません", "ok"
+    me, ip = _user(request), _ip(request)
+    with _OCR_LOCK:
+        if busy := next((k for k, v in _OCR.items() if v.get("running")), ""):
+            return ("この業務の読み取りを続けています。終わるまでお待ちください" if busy == p.name
+                    else "いま別の業務のスキャンを読み取っています。終わってからもう一度押してください"), "warn"
+        _OCR[p.name] = {"running": True, "done": 0, "total": left, "name": "", "stop": False}
+    threading.Thread(target=_ocr_job, args=(p, only, me, ip), daemon=True).start()
+    return f"スキャンの{left}ページの読み取りを始めました（1ページ3〜15秒ほど）。終わるまで、ほかの作業を続けられます", "ok"
+
+
+def _ocr_job(p: Path, only: str, me: str, ip: str) -> None:
+    def tell(done: int, total: int, name: str) -> None:
+        with _OCR_LOCK:
+            _OCR[p.name].update(done=done, total=total, name=name)
+
+    def stop() -> bool:
+        with _OCR_LOCK:
+            return bool(_OCR[p.name].get("stop"))
+    try:
+        res = ocr.run(p, only, tell=tell, stop=stop)
+        msg, level = ocr.message(res), "warn" if res.low or res.notes or res.stopped else "ok"
+    except (ValueError, OSError) as e:
+        msg, level = f"エラー：{e}", "err"
+    except Exception as e:  # noqa: BLE001
+        msg, level = f"エラー：{type(e).__name__}: {e}", "err"
+    store.audit(me, "スキャンの読み取り", p.name, msg[:300], ip)
+    with _OCR_LOCK:
+        _OCR[p.name] = {"running": False, "msg": msg, "level": level}
+
+
+@app.post("/p/{folder}/ocr")
+def ocr_start(request: Request, folder: str, csrf: str = Form(""), file: str = Form(""), stop: str = Form("")):
+    """計算書の画面から1つの PDF だけを読み取る。stop なら、いまの読み取りを止める。"""
+    _check_csrf(request, csrf)
+    p = _project(request, folder)
+    if stop:
+        with _OCR_LOCK:
+            if _OCR.get(folder, {}).get("running"):
+                _OCR[folder]["stop"] = True
+        return _redirect(f"/p/{quote(folder)}", "読み取りを止めます。いま読んでいるページが終わると止まります", "warn")
+    _pdf(p, file)
+    return _redirect(f"/p/{quote(folder)}/calcread?file={quote(file)}", *_start_ocr(request, p, file))
+
+
+# ---- 確認の依頼と返事 ----
+
+def _names() -> dict[str, str]:
+    return {u: str(v.get("表示名") or u) for u, v in store.load_users().items()}
+
+
+def _ask_link(folder: str, path: str) -> str:
+    kind = "view" if path.endswith(".md") else "table" if path.endswith(".csv") else "file"
+    return f"/p/{quote(folder)}/{kind}?path={quote(path)}"
+
+
+@app.get("/p/{folder}/asks", response_class=HTMLResponse)
+def asks_page(request: Request, folder: str, path: str = ""):
+    p = _project(request, folder)
+    me, users = _user(request), store.load_users()
+    try:
+        items, error = asks.load(p), ""
+    except asks.AskError as e:
+        items, error = [], str(e)
+    # 担当者と、すべての業務を見られる管理者（無効にした人は除く）
+    others = [u for u in dict.fromkeys([*store.members(p), *(u for u, v in users.items() if v.get("管理者"))])
+              if u != me and users.get(u, {}).get("有効", True) and u in users]
+    files = [f["rel"] for a in ("drafts", "output", "quantities", "bridge", "env", "schedule", "delivery", "input") for f in _files(p, a)]
+    return templates.TemplateResponse(request, "asks.html", _ctx(
+        request, folder=folder, asks=items, error=error, others=others, names=_names(), files=files, path=path, link=lambda x: _ask_link(folder, x)))
+
+
+@app.post("/p/{folder}/asks")
+def asks_add(request: Request, folder: str, csrf: str = Form(""), to: list[str] = Form([]), text: str = Form(""), path: str = Form(""),
+             place: str = Form(""), due: str = Form("")):
+    _check_csrf(request, csrf)
+    p = _project(request, folder)
+    back = f"/p/{quote(folder)}/asks"
+    if path and not _safe_path(p, path).is_file():
+        return _redirect(back, "ファイルが見つかりません", "err")
+    if any(not store.can_access(u, p) for u in to):
+        return _redirect(back, "この業務の担当者だけに頼めます", "err")
+    try:
+        a = asks.add(p, _user(request), to, text, path, place, due)
+    except asks.AskError as e:
+        return _redirect(back, str(e), "err")
+    store.audit(_user(request), "確認の依頼", folder, f"{path or '業務全体'} → {', '.join(a.to)}", _ip(request))
+    names = _names()
+    return _redirect(back, f"{'、'.join(names.get(u, u) for u in a.to)} に頼みました。相手の業務一覧に出ます（メールなどは送りません）")
+
+
+@app.post("/p/{folder}/asks/answer")
+def asks_answer(request: Request, folder: str, csrf: str = Form(""), id: str = Form(...), kind: str = Form(""), text: str = Form("")):
+    _check_csrf(request, csrf)
+    p, me = _project(request, folder), _user(request)
+    back = f"/p/{quote(folder)}/asks"
+    try:
+        a = asks.answer(p, id, me, kind, text, bool(store.load_users().get(me, {}).get("管理者")))
+    except asks.AskError as e:
+        return _redirect(back, str(e), "err")
+    store.audit(me, "確認の依頼への返事", folder, f"{kind}：{a.path or '業務全体'}", _ip(request))
+    return _redirect(back, {asks.REPLY: "返事をしました", asks.AGAIN: "もう一度頼みました", asks.CLOSE: "終わりにしました", asks.REOPEN: "もう一度始めました"}[kind])
 
 
 def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "", stage: str = "") -> str:
@@ -1863,7 +1998,7 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         if not res:
             return "発注者資料に PDF・Word（.docx）・Excel（.xlsx）がありません" + old
         empty = [f"{d.stem}（p.{','.join(map(str, e))}）" for d, e in res if e and d.stem == d.stem.removesuffix("_docx").removesuffix("_xlsx")]
-        return f"{len(res)}件のファイル（PDF・Word・Excel）から文字を取り出しました。「台帳を開く」に、読み取った業務名・履行期間・業務内容などの候補が出ます" + (f"。文字が取れないページ：{'、'.join(empty)}（スキャン画像の可能性。「台帳を開く」の画面で、ページの絵を見ながら書けます）" if empty else "") + old
+        return f"{len(res)}件のファイル（PDF・Word・Excel）から文字を取り出しました。「台帳を開く」に、読み取った業務名・履行期間・業務内容などの候補が出ます" + (f"。文字が取れないページ：{'、'.join(empty)}（スキャン画像の可能性。「スキャンのページの文字を読み取る」で読み取るか、「台帳を開く」の画面で、ページの絵を見ながら書けます）" if empty else "") + old
     if action == "quantity":
         outs = quantity.run(p, draft=not final)
         return (f"数量計算書を{len(outs) - 1}件と{quantity.SUMMARY_NAME}を作成しました" if outs

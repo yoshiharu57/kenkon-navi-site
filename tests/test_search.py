@@ -92,3 +92,30 @@ def test_references(tmp_path):
     res = search.run("護岸", standards=False, projects=tmp_path)
     assert [(x.path, x.hits[0].page) for x in res.docs] == [("設計/参考A/報告書.pdf", 1)]
     assert not search.run("護岸", standards=False, projects=tmp_path, kind="環境調査").docs
+
+
+def test_word_excel_and_pdf(tmp_path):
+    """作った Word・Excel・PDF もさがす。壊れたファイルは、さがしていないファイルに出す。"""
+    from docx import Document
+    from openpyxl import Workbook
+    from kenkon import project
+    p = project.create("R9-010", "架空川橋設計業務", "設計", base=tmp_path)
+    d = Document()
+    d.add_paragraph("はじめに")
+    d.add_page_break()
+    d.add_paragraph("架空堰の計画高水位を示す。")
+    for x in ("output", "delivery"):
+        (p / x).mkdir(exist_ok=True)
+    d.save(p / "output" / "報告書.docx")
+    wb = Workbook()
+    wb.active.title = "集計"
+    wb.active.append(["項目", "数量"])
+    wb.active.append(["架空堰の計画高水位", 12.3])
+    wb.save(p / "delivery" / "数量.xlsx")
+    (p / "output" / "壊れた.xlsx").write_bytes(b"x")
+    (p / "output" / "古い.xls").write_bytes(b"x")
+    (p / "drafts" / "章.md").write_text("架空堰の計画高水位", encoding="utf-8")
+    r = search.run("架空堰 計画高水位", p, standards=False)
+    assert [(x.group, x.path, x.hits[0].where) for x in r.docs] == [
+        (search.DRAFT, "drafts/章.md", "1行目"), (search.OFFICE, "delivery/数量.xlsx", "シート「集計」"), (search.OFFICE, "output/報告書.docx", "p.2（目安）")]
+    assert r.docs[1].hits[0].after.endswith("｜12.3") and sorted(r.skipped) == ["output/古い.xls", "output/壊れた.xlsx"]

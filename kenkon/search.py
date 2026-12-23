@@ -5,7 +5,8 @@
 - 全角と半角、大文字と小文字、言葉の途中の改行・空白（PDF の折り返し）の違いは同じとみる。用語統一表（terms.csv）の
   言い換え（打合せ・打ち合わせ）もさがす。それ以外の言い換え・意味の近い言葉はさがさない。
 - 基準の原本（共通仕様書などの PDF）の文字は、先に取り出したもの（standards/原本の文字.json.gz。python -m kenkon.search で作り直す）を使う。
-- Word・Excel の下書きと成果、文字のないスキャンのページはさがせない。さがさなかったファイルは知らせる。
+- 作った Word・Excel・PDF も、ページ（Word は目安）・シートの行ごとに見る。
+- 文字のないスキャンのページは、ocr.py で読み取ってあればさがせる（読み違いで当たらないことがある）。さがさなかったファイルは知らせる。
 """
 
 from __future__ import annotations
@@ -21,14 +22,14 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
-from . import pdftext, references
+from . import ocr, pdftext, references
 
 ROOT = Path(__file__).resolve().parent.parent
 STANDARDS = ROOT / "standards"
 ORIGINALS_FILE = STANDARDS / "原本の文字.json.gz"
 TERMS = STANDARDS / "company" / "terms.csv"
-PAPER, LEDGER, DRAFT, RECORD, DATA, POINTS, ORIGINAL, REFERENCE = (
-    "発注者資料", "業務台帳", "下書き", "記録の表", "工程・数量・点検などのデータ", "基準の要点", "基準の原本", "参考報告書")
+PAPER, LEDGER, DRAFT, RECORD, DATA, OFFICE, POINTS, ORIGINAL, REFERENCE = (
+    "発注者資料", "業務台帳", "下書き", "記録の表", "工程・数量・点検などのデータ", "作った書類（Word・Excel・PDF）", "基準の要点", "基準の原本", "参考報告書")
 PER_DOC = 5          # 1つの文書で見せる件数（残りは件数だけ）
 MAX_DOCS = 60        # 1つのまとまりで見せる文書の数
 AROUND = 45          # 前後に見せる文字数
@@ -246,13 +247,35 @@ def _read(path: Path) -> str:
         return raw.decode("cp932", errors="replace")
 
 
+def office(path: Path) -> list[tuple[str, int, str]]:
+    """作った Word・Excel・PDF を、さがす単位（ページの目安・シートの行・ページ）に分ける。"""
+    st = path.stat()
+    return _office(str(path), st.st_mtime_ns, st.st_size)
+
+
+@lru_cache(maxsize=400)
+def _office(path: str, _mtime: int, _size: int) -> list[tuple[str, int, str]]:
+    f = Path(path)
+    if f.suffix.lower() == ".pdf":
+        from . import calcread
+        return [(f"p.{i}", i, t) for i, t in enumerate(calcread.texts(f), 1) if t.strip()]
+    text, _ = pdftext.extract(f)
+    if f.suffix.lower() == ".docx":
+        return [(where + "（目安）", no, body) for where, no, body in _pages(text) if body.strip()]
+    out = []
+    for _, no, body in _pages(text):
+        first, _, rest = body.partition("\n")
+        out += [(f"シート「{first.strip('［］')}」", no, re.sub(r"\t+", "｜", ln).strip("｜")) for ln in rest.splitlines() if ln.strip()]
+    return out
+
+
 _AREAS = (("drafts", DRAFT), ("schedule", DATA), ("quantities", DATA), ("bridge", DATA), ("env", RECORD), ("photos", RECORD),
-          ("figures", RECORD), ("delivery", DATA), ("forms", DATA))
+          ("figures", RECORD), ("delivery", DATA), ("forms", DATA), ("review", DATA), ("output", OFFICE))
 
 
 def _project_docs(p: Path, pats, res: Result) -> list[Doc]:
     out = []
-    scans = missing = 0
+    scans = missing = read = 0
     for f in pdftext.sources(p / "input") if (p / "input").is_dir() else []:
         rel = f.relative_to(p).as_posix()
         t = p / "input" / "_text" / f"{pdftext.text_stem(f)}.txt"
@@ -261,12 +284,17 @@ def _project_docs(p: Path, pats, res: Result) -> list[Doc]:
             res.skipped.append(rel)
             continue
         text = _read(t)
-        scans += sum(not body.strip() for _, _, body in _pages(text))
-        out.append(_scan(PAPER, rel.removeprefix("input/"), rel, _pages(text), pats))
+        blank = {no for _, no, body in _pages(text) if not body.strip()}
+        got = ocr.load(p, f).pages if f.suffix.lower() == ".pdf" else {}
+        scans += len(blank - set(got))
+        read += sum(1 for no in got if got[no])
+        out.append(_scan(PAPER, rel.removeprefix("input/"), rel, ((f"{w}（機械の読み取り）" if no in got else w, no, body) for w, no, body in _pages(text)), pats))
     if missing:
         res.notes.append(f"文字をまだ取り出していない発注者資料が{missing}件ある（「発注者資料から文字を取り出す」を使うとさがせる）")
     if scans:
-        res.notes.append(f"発注者資料に文字のないページ（スキャン）が{scans}ページある。そのページはさがせない")
+        res.notes.append(f"発注者資料に文字のないページ（スキャン）が{scans}ページある。そのページはさがせない（「スキャンのページの文字を読み取る」を使うとさがせる）")
+    if read:
+        res.notes.append(f"発注者資料の{read}ページは、スキャンから機械で読み取った文字でさがした。読み違いで見つからないことがある")
     ledger = p / "ledger.json"
     if ledger.is_file():
         try:
@@ -279,7 +307,12 @@ def _project_docs(p: Path, pats, res: Result) -> list[Doc]:
             if not f.is_file() or any(x.startswith((".", "~$", "_")) for x in rel.parts):
                 continue
             suffix, name = f.suffix.lower(), rel.as_posix()
-            if suffix in (".docx", ".xlsx", ".pdf", ".doc", ".xls"):
+            if suffix in (".docx", ".xlsx", ".pdf"):
+                try:
+                    out.append(_scan(OFFICE, name, name, office(f), pats))
+                except Exception:  # noqa: BLE001 - 壊れたファイル・パスワードのついたファイル
+                    res.skipped.append(name)
+            elif suffix in (".doc", ".xls"):
                 res.skipped.append(name)
             elif suffix == ".csv":
                 try:
@@ -289,7 +322,8 @@ def _project_docs(p: Path, pats, res: Result) -> list[Doc]:
             elif suffix in (".md", ".txt", ".yaml", ".yml"):
                 out.append(_scan(group, name, name, _md(_read(f)) if suffix == ".md" else
                                  ((f"{i}行目", 0, ln) for i, ln in enumerate(_read(f).splitlines(), 1) if ln.strip()), pats))
-    return [d for d in out if d]
+    found = [d for d in out if d]
+    return [d for d in found if d.group != OFFICE] + [d for d in found if d.group == OFFICE]
 
 
 # ---- 基準の原本 ----

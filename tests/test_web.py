@@ -1758,3 +1758,124 @@ def test_carry_page(web):
     assert "1件を写しました" in taro.post(url, data={"csrf": token, "src": old.name, "pick": keys[0]}).text
     assert json.loads((new / "ledger.json").read_text(encoding="utf-8"))["体制"] == {"主任技術者": "主任 R7-C1"}
     assert "前の業務から写した" in taro.get(f"/p/{new.name}/history").text and (new / versions.DIR).is_dir()
+
+
+def _new_job(store, client, number="R8-Q1"):
+    import re
+    token = re.search(r'name="csrf" value="([^"]+)"', client.get("/").text)[1]
+    client.post("/projects", data={"csrf": token, "number": number, "name": "架空川橋設計業務", "kind": "設計"})
+    return next(x for x in store.projects_dir().iterdir() if x.name.startswith(number)), token
+
+
+def test_asks(web):
+    """確認の依頼：頼まれた人の業務一覧に出て、返事をすると頼んだ人の番になる。担当でない人には見せない・頼めない。"""
+    import re
+    from kenkon import asks
+    store, app = web
+    taro, hanako, admin = _login(app, "taro", "taro-password-1"), _login(app, "hanako", "hanako-password-1"), _login(app, "admin", "admin-password-1")
+    p, token = _new_job(store, taro)
+    url = f"/p/{p.name}/asks"
+    key = lambda c: re.search(r'name="csrf" value="([^"]+)"', c.get("/").text)[1]
+    send = lambda c, to_url, /, **d: c.post(to_url, data={"csrf": key(c), **d}).text
+    assert "照査 花子" not in taro.get(url).text and "管理 者" in taro.get(url).text
+    assert "担当者だけに頼めます" in send(taro, url, to="hanako", text="見てください") and hanako.get(url).status_code == 403
+    store.set_members(p, ["taro", "hanako"])
+    (p / "drafts" / "第3章.md").write_text("# 第3章\n", encoding="utf-8")
+    assert "頼む相手を選んで" in send(taro, url, text="見てください") and "書いてください" in send(taro, url, to="hanako", text=" ")
+    assert "見つかりません" in send(taro, url, to="hanako", text="x", path="drafts/ない.md") and not asks.load(p)
+    page = send(taro, url, to="hanako", text="<b>3.2</b> の式を見てください", path="drafts/第3章.md", place="3.2", due="2020-01-01")
+    assert "照査 花子 に頼みました" in page and "&lt;b&gt;3.2" in page
+    a, = asks.load(p)
+    home = hanako.get("/").text
+    assert "あなたの返事・確認を待っている依頼" in home and "建設 太郎さんから" in home and "2020-01-01 を過ぎている" in home and f"#ask-{a.id}" in home
+    assert "待っている依頼" not in taro.get("/").text and "あなたの番 1件" in hanako.get(f"/p/{p.name}").text
+    assert "頼んだ人だけ" in send(hanako, url + "/answer", id=a.id, kind="終わり") and "返事の内容を書いて" in send(hanako, url + "/answer", id=a.id, kind="返事")
+    assert "返事をしました" in send(hanako, url + "/answer", id=a.id, kind="返事", text="直しました")
+    assert "待っている依頼" not in hanako.get("/").text and "返事が来ています：直しました" in taro.get("/").text
+    send(taro, url + "/answer", id=a.id, kind="もう一度頼む", text="単位も")
+    assert asks.waiting(p, "hanako") and not asks.waiting(p, "taro")
+    assert "終わりにしました" in send(admin, url + "/answer", id=a.id, kind="終わり") and "見つかりません" in send(taro, url + "/answer", id="x", kind="終わり")
+    assert "状態が変わっています" in send(hanako, url + "/answer", id=a.id, kind="返事", text="遅れた返事") and "続いているもの" not in taro.get(f"/p/{p.name}").text
+    a, = asks.load(p)
+    assert [n.kind for n in a.notes] == ["依頼", "返事", "もう一度頼む", "終わり"] and not a.waiting
+    assert "もう一度始めました" in send(taro, url + "/answer", id=a.id, kind="もう一度始める") and asks.waiting(p, "hanako")
+    assert "この書類の確認を頼む" in taro.get(f"/p/{p.name}/view?path=drafts/第3章.md").text
+    assert '<option selected>drafts/第3章.md' in taro.get(f"{url}?path=drafts/第3章.md").text and token
+    assert taro.post(url, data={"csrf": "x", "to": "hanako", "text": "a"}).status_code == 403
+    (p / asks.NAME).write_text("{", encoding="utf-8")                 # 記録が壊れていても、業務と一覧は開ける
+    assert "記録が読めません" in taro.get(url).text and taro.get(f"/p/{p.name}").status_code == taro.get("/").status_code == 200
+
+
+def test_ocr_from_the_screen(web, monkeypatch):
+    """スキャンの読み取り：裏で動かし、進み具合と結果を出す。計算書は1つだけ読める。消すと文字も消える。"""
+    import time
+    from kenkon import ocr
+    from kenkon.web import app as web_app
+    from test_ocr import make_scan
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    p, token = _new_job(store, taro, "R8-Q2")
+    run = lambda: taro.post(f"/p/{p.name}/run/ocr", data={"csrf": token}).text
+    monkeypatch.setattr(ocr, "program", lambda: "")
+    assert "入っていません" in run()
+    monkeypatch.setattr(ocr, "program", lambda: "tesseract")
+    monkeypatch.setattr(ocr, "_run", lambda args, data=None: "jpn")
+    assert "読み取っていないスキャンのページはありません" in run()
+    make_scan(p / "input" / "設計書.pdf", 2)
+    make_scan(p / "delivery" / "安定計算書.pdf")
+    gate = [False]
+
+    def page(path, no):
+        while not gate[0]:
+            time.sleep(0.01)
+        return "滑動 Fs = 1.62 ≧ 1.50", 55.0
+    monkeypatch.setattr(ocr, "read_page", page)
+
+    def wait():
+        gate[0], end = True, time.time() + 20
+        while web_app._ocr_state(p.name).get("running") and time.time() < end:
+            time.sleep(0.02)
+    calc = f"/p/{p.name}/calcread?file=delivery/安定計算書.pdf"
+    assert "スキャンのページの文字を読み取る" in taro.get(calc).text
+    r = taro.post(f"/p/{p.name}/ocr", data={"csrf": token, "file": "delivery/安定計算書.pdf"}).text
+    assert "読み取りを始めました" in r and "開き直します" in r and "続けています" in run()
+    wait()
+    r = taro.get(calc).text
+    assert "機械で読み取った文字です" in r and 'value="1.62"' in r
+    gate[0] = False
+    assert "2ページの読み取りを始めました" in run() and "／2ページ" in taro.get(f"/p/{p.name}").text
+    assert "止めます" in taro.post(f"/p/{p.name}/ocr", data={"csrf": token, "stop": "1"}).text
+    wait()
+    r = taro.get(f"/p/{p.name}").text
+    assert "前回の読み取り：" in r and "読み違いが多そうなページ" in r
+    r = taro.get(f"/p/{p.name}/paper?file=input/設計書.pdf&q=滑動").text
+    assert "<mark>滑動</mark>" in r and "見比べて" in r
+    taro.post(f"/p/{p.name}/delete", data={"csrf": token, "path": "input/設計書.pdf"})
+    assert not (p / "input" / "_text" / "設計書.txt").exists() and [f.name for f in (p / ".ocr").iterdir()] == ["delivery__安定計算書.pdf.json"]
+    assert taro.post(f"/p/{p.name}/ocr", data={"csrf": token, "file": "ledger.json"}).status_code == 403
+
+
+def test_reading_made_files(web):
+    """さがして見つかった Word・Excel は、文字だけの画面で読める。"""
+    import html
+    import re
+    from docx import Document
+    from openpyxl import Workbook
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    p, _ = _new_job(store, taro, "R8-Q3")
+    d = Document()
+    d.add_paragraph("架空堰の計画")
+    (p / "output").mkdir(exist_ok=True)
+    d.save(p / "output" / "報告書.docx")
+    wb = Workbook()
+    wb.active.append(["架空堰の計画", 1])
+    wb.save(p / "output" / "一覧.xlsx")
+    r = taro.get(f"/p/{p.name}/search?q=架空堰").text
+    links = [html.unescape(x) for x in re.findall(r'<li><a href="([^"]+)"', r)]
+    assert len(links) == 2 and all("<mark>架空堰</mark>" in taro.get(x).text for x in links)
+    (p / "output" / "壊れた.docx").write_bytes(b"x")
+    r = taro.get(f"/p/{p.name}/paper?file=output/壊れた.docx")
+    assert r.status_code == 200 and "読めません" in r.text
+    for bad in ("output/../ledger.json", ".asks.json", "output/ない.docx", "output/../../x.docx"):
+        assert taro.get(f"/p/{p.name}/paper", params={"file": bad}).status_code == 403

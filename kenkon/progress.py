@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import calcs, compare, construction, estimate, handover, improve, obstacles, recycling, siteinfo, specs, survey as _survey
+from . import calcs, compare, construction, estimate, handover, improve, obstacles, ocr, pdftext, recycling, siteinfo, specs, survey as _survey
 from . import basis, bridgestatus, env, records, conditions, deliverables, roadwork, ecodesign, studyresults, envplan, infosec, incidents, inquiries, thirdparty, sensitive, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
@@ -44,7 +44,7 @@ class Step:
 
 
 FIRST, MIDDLE, LAST = PHASES = ("着手のとき", "業務の途中", "まとめ・提出")
-_FIRST = frozenset("ledger extract plancheck schedule flow emergency submittals basis conditions loans infosec roadwork".split())
+_FIRST = frozenset("ledger extract ocr plancheck schedule flow emergency submittals basis conditions loans infosec roadwork".split())
 _LAST = frozenset("report check review delivery edelivery completion repairs deliverables results sensitive".split())
 NOW_MAX = 8        # 「いま行うこと」に出す数
 
@@ -53,6 +53,7 @@ NOW_MAX = 8        # 「いま行うこと」に出す数
 BUTTONS = {
     "ledger": "台帳を開く",
     "extract": "発注者資料（PDF・Word・Excel）から文字を取り出す",
+    "ocr": "スキャンのページの文字を読み取る",
     "docx": "Wordを作る",
     "form": "様式に差し込む",
     "schedule": "業務工程表を作る",
@@ -262,6 +263,20 @@ def _edelivery_ng(path: Path) -> int | None:
         return None
 
 
+_BLANK = re.compile(r"^===== (?P<name>.+\.pdf) p\.(?P<no>\d+) =====\n(?=\s*(?:=====|\Z))", re.M | re.I)
+
+
+def _scans(p: Path) -> int:
+    """取り出した文字のファイルで、文字がなく、機械での読み取りもまだのページの数。"""
+    n = 0
+    for f in _files(p / "input" / "_text", "*.txt"):
+        nos = {int(m["no"]) for m in _BLANK.finditer(f.read_text(encoding="utf-8", errors="replace"))}
+        src = next((x for x in pdftext.sources(p / "input") if pdftext.text_stem(x) == f.stem), None) if nos else None
+        if src:
+            n += len(nos - set(ocr.load(p, src).pages))
+    return n
+
+
 def steps(project: Path, led) -> list[Step]:
     p = Path(project)
     out, kind = p / "output", str(led.get("業務区分") or "")
@@ -273,6 +288,9 @@ def steps(project: Path, led) -> list[Step]:
         s.append(Step("発注者資料の文字の取り出し", NA, "input/ に PDF がありません", "extract"))
     else:
         s.append(_made(_files(p / "input" / "_text", "*"), pdfs, "発注者資料の文字の取り出し", "extract"))
+        if scans := _scans(p):
+            s.append(Step("スキャンのページの文字の読み取り", TODO, f"文字のないページが{scans}ページある", "ocr") if ocr.program() else
+                     Step("スキャンのページの文字の読み取り", NA, f"文字のないページが{scans}ページある。読み取りソフトが入っていないので、ページの絵を見て書く", "ocr"))
 
     plan_md = [f for f in _files(p / "drafts", "*計画書*.md") if not meeting_items.is_report_chapter(f.name)]
     plan_doc = _files(out, "*計画書*.docx")
