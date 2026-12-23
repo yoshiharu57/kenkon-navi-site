@@ -343,6 +343,8 @@ def run(project_dir: str | Path, draft: bool = True) -> Result:
     lost = unmatched(project, items)
     if lost:
         notes.append(f"報告書の印の言葉に当たる行がありません：{'、'.join(lost[:5])}{f' ほか{len(lost) - 5}件' if len(lost) > 5 else ''}")
+    from . import calcread
+    notes += calcread.verify(project, items)
     bad = [str(n) for n, x in enumerate(items, 1) if not x.result or x.result == NG and not x.action]
     if not draft and bad:
         raise CalcError(f"許容値と比べられない照査か、満たさないのに対応のない照査（No.{_more(bad)}）があるため、下書き表示を外せません")

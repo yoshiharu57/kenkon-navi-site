@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, calcs, captions, siteinfo, specs, outline, tables, todo, agenda, articles, kinds, deliverables, compare, construction, emergency, estimate, handover, improve, obstacles, recycling, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, calcread, calcs, captions, siteinfo, specs, outline, tables, todo, agenda, articles, kinds, deliverables, compare, construction, emergency, estimate, handover, improve, obstacles, recycling, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import actions, bridgeedit, deliveryedit, formedit, mappingedit, paper, photoedit, quantityedit, scheduleedit, store, tableedit
 
@@ -961,6 +961,100 @@ def mapping_save(request: Request, folder: str, path: str, csrf: str = Form(""),
     return _redirect(back, msg, level)
 
 
+def _keep_pdf(request: Request, folder: str, p: Path, area: str, name: str, data: bytes) -> bool:
+    """アップロードした PDF を置く。同じ名前で中身の違うものがあれば置かずに False。"""
+    dest = _safe_path(p, f"{area}/{name}")
+    if dest.exists():
+        return dest.read_bytes() == data
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(f".upload-{secrets.token_hex(6)}")
+    tmp.write_bytes(data)
+    os.replace(tmp, dest)
+    store.audit(_user(request), "アップロード", folder, f"{area}: {name}", _ip(request))
+    return True
+
+
+# ---- 計算書から照査を写す ----
+
+@app.get("/p/{folder}/calcread", response_class=HTMLResponse)
+def calcread_page(request: Request, folder: str, file: str = "", page: int = 0):
+    """計算書のページを見ながら、読み取った「計算値 ≦ 許容値」を選んで計算結果の一覧に入れる。"""
+    p = _project(request, folder)
+    base = f"/p/{quote(folder)}/calcread"
+    found, got, total, empty, done = [], [], 0, False, []
+    if file:
+        target = _pdf(p, file)
+        try:
+            texts = calcread.texts(target)
+        except locmap.LocmapError as e:
+            return _redirect(base, str(e), "err")
+        total, found = len(texts), calcread.pages(target)
+        page = min(max(page or (found[0][0] if found else 1), 1), max(total, 1))
+        got = calcread.candidates(texts[page - 1]) if total else []
+        empty = not any(t.strip() for t in texts)
+    try:
+        items = calcs.load(p)
+    except calcs.CalcError as e:
+        return _redirect(f"/p/{quote(folder)}", str(e), "err")
+    if file:
+        done = [(calcs._number(x.value), calcs._number(x.limit)) for x in items if calcread.source(x.page, [file]) == (file, page)]
+    last = items[-1] if items else calcs.Item()
+    words = {k: list(dict.fromkeys(getattr(x, a) for x in reversed(items) if getattr(x, a))) for k, a in
+             (("構造物", "body"), ("部位", "part"), ("状態", "state"), ("項目", "name"), ("適用基準", "basis"))}
+    near = [n for n, _ in found]
+    return templates.TemplateResponse(request, "calcread.html", _ctx(
+        request, folder=folder, files=calcread.pdfs(p), file=file, page=page, total=total, found=found, got=got, empty=empty, last=last, words=words, kinds=calcs.KINDS,
+        signs=calcs.SIGNS, entered=[(calcs._number(c.value), calcs._number(c.limit)) in done for c in got], count=len(items), list_path=f"drafts/{calcs.LIST_NAME}",
+        prev=max((n for n in near if n < page), default=0), next=min((n for n in near if n > page), default=0)))
+
+
+@app.post("/p/{folder}/calcread/file")
+def calcread_upload(request: Request, folder: str, csrf: str = Form(""), file: UploadFile = File(...)):
+    _check_csrf(request, csrf)
+    p = _project(request, folder)
+    back, name = f"/p/{quote(folder)}/calcread", _safe_name(file.filename or "")
+    if Path(name).suffix.lower() != ".pdf":
+        return _redirect(back, f"{name}：PDF にしてください。Excel の計算書は「PDF として保存」してから入れます", "err")
+    data = file.file.read(MAX_UPLOAD + 1)
+    if len(data) > MAX_UPLOAD:
+        raise NotAllowed(f"{name}: 1ファイル200MBまでです")
+    if not _keep_pdf(request, folder, p, "delivery", name, data):
+        return _redirect(back, f"成果品に同じ名前で中身の違う {name} があります。名前を変えてから入れてください", "err")
+    return _redirect(f"{back}?file={quote('delivery/' + name)}", f"{name} を成果品（delivery/）に入れました")
+
+
+@app.post("/p/{folder}/calcread")
+async def calcread_add(request: Request, folder: str):
+    form = await request.form()
+    _check_csrf(request, str(form.get("csrf") or ""))
+    p = _project(request, folder)
+    file, get = str(form.get("file") or ""), lambda k: str(form.get(k) or "").strip()      # noqa: E731
+    target = _pdf(p, file)
+    page = int(get("page")) if get("page").isdigit() else 1
+    back = f"/p/{quote(folder)}/calcread?file={quote(file)}&page={page}"
+    picks = [k[5:] for k in form if k.startswith("pick:")]
+    if not picks:
+        return _redirect(back, "一覧に入れる照査が選ばれていません", "err")
+    f = p / "drafts" / calcs.LIST_NAME
+    try:
+        items = calcs.load(p)
+    except calcs.CalcError as e:
+        return _redirect(back, str(e), "err")
+    added, same = 0, 0
+    for i in picks:
+        x = calcs.Item(get("body"), get("part"), get("kind"), get("state"), get(f"name:{i}"), get(f"value:{i}"), get(f"sign:{i}"), get(f"limit:{i}"),
+                       get(f"unit:{i}"), calcread.ref(target, page), get("basis"))
+        if any(x.row()[:10] == y.row()[:10] for y in items):
+            same += 1
+            continue
+        items.append(x)
+        added += 1
+    if added:
+        calcs.write_list(f, items)
+        store.audit(_user(request), "編集", folder, f"drafts/{calcs.LIST_NAME}（{target.name} p.{page} から {added}件）", _ip(request))
+    return _redirect(back, f"計算結果の一覧に {added}件を入れました" + (f"（同じ行が {same}件あったので入れていません）" if same else "") , "ok" if added else "err")
+
+
 # ---- 位置図 ----
 
 def _pdf(p: Path, file: str) -> Path:
@@ -996,15 +1090,8 @@ def locmap_upload(request: Request, folder: str, csrf: str = Form(""), file: Upl
     if len(data) > MAX_UPLOAD:
         raise NotAllowed(f"{name}: 1ファイル200MBまでです")
     if suffix == ".pdf":
-        dest = _safe_path(p, f"input/{name}")
-        if dest.exists() and dest.read_bytes() != data:
+        if not _keep_pdf(request, folder, p, "input", name, data):
             return _redirect(back, f"発注者資料に同じ名前で中身の違う {name} があります。名前を変えてから入れてください", "err")
-        if not dest.exists():
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            tmp = dest.with_name(f".upload-{secrets.token_hex(6)}")
-            tmp.write_bytes(data)
-            os.replace(tmp, dest)
-            store.audit(_user(request), "アップロード", folder, f"input: {name}", _ip(request))
         return _redirect(f"{back}/pdf?file={quote('input/' + name)}", f"{name} を発注者資料に入れました。位置図のページを選んでください")
     try:
         made = locmap.store(p, locmap.NAME, data, suffix, name)

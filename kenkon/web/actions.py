@@ -91,6 +91,7 @@ GROUPS = (
 FINAL = frozenset("specs siteinfo calcs schedule flow emergency survey compare handover estimate construction obstacles recycling improve quantity photos meetings loans changes extension sitework submittals completion repairs subcontract liaison incidents privacy basis planchange envplan inquiries thirdparty sensitive bridgestatus conditions infosec eco results deliverables roadwork".split())
 # 記録の表（CSV）でない、画面で書くところ：コマンド → （アドレス, 名前）
 PAGES = {
+    "calcs": (("calcread", "計算書（PDF）のページを見ながら照査を写す"),),
     "schedule": (("schedule", "業務工程（作業・打合せ・照査の日）"),),
     "outline_plan": (("locmap", "位置図（設計書の PDF から業務計画書・報告書へ）"),),
     "report": (("captions", "図・表の番号と題（図3.1・表3.1 など）"),),

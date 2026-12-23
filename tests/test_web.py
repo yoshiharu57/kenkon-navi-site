@@ -1412,6 +1412,35 @@ def test_locmap_page(web):
     assert "figures/平面図.png を作りました" in cut(name="平面図") and "もうあります" in cut(name="平面図")
 
 
+def test_calcread_page(web, tmp_path):
+    """計算書の PDF のページから、選んだ照査だけを計算結果の一覧に入れる。"""
+    from urllib.parse import quote
+    from test_calcs import make_pdf
+    from kenkon import calcs
+    store, app = web
+    taro = _login(app, "taro", "taro-password-1")
+    csrf = _csrf(taro)
+    taro.post("/projects", data={"csrf": csrf, "number": "R8-029", "name": "計算の業務", "kind": "設計"})
+    folder = "R8-029_計算の業務"
+    p, url = store.projects_dir() / folder, f"/p/{folder}/calcread"
+    assert "計算書を入れる" in taro.get(url).text and f"/p/{quote(folder)}/calcread" in taro.get(f"/p/{folder}").text
+    data = make_pdf(tmp_path / "a.pdf", ["cover"], ["Fs = 1.62 >= 1.50", "s = 5.2 <= 12.0"], ["none"], ["q = 412 <= 450"]).read_bytes()
+    up = lambda name, d: taro.post(f"{url}/file", data={"csrf": csrf}, files={"file": (name, d)}, follow_redirects=True).text  # noqa: E731
+    text = up("計算書.pdf", data)
+    assert "p.2 / 4" in text and 'value="1.62"' in text and "次のページ（p.4）" in text and (p / "delivery" / "計算書.pdf").is_file()
+    assert "PDF にしてください" in up("a.xlsx", b"x") and "中身の違う" in up("計算書.pdf", data + b"\n")
+    form = {"csrf": csrf, "file": "delivery/計算書.pdf", "page": "2", "body": "擁壁", "state": "常時", "name:0": "滑動の安全率", "value:0": "1.62", "sign:0": "≧", "limit:0": "1.50",
+            "name:1": "s", "value:1": "5.2", "sign:1": "≦", "limit:1": "12.0"}
+    add = lambda **k: taro.post(url, data={**form, **k}, follow_redirects=True).text  # noqa: E731
+    assert "選ばれていません" in add() and "1件を入れました" in add(**{"pick:0": "1"})
+    x, = calcs.load(p)
+    assert (x.body, x.name, x.value, x.page, x.result) == ("擁壁", "滑動の安全率", "1.62", "計算書.pdf p.2", calcs.OK)
+    text = add(**{"pick:0": "1"})
+    assert "同じ行が 1件" in text and text.count("入れてある") == 1 and len(calcs.load(p)) == 1
+    assert "見つかりません" in taro.get(url, params={"file": "delivery/計算書.pdf", "page": 3}).text
+    assert taro.get(url, params={"file": "ledger.json"}).status_code == 403 and taro.post(url, data={**form, "csrf": "x"}).status_code == 403
+
+
 def test_captions_page(web):
     """図・表の番号と題の画面：番号の形を選び、チェックした表にだけ題を入れる。"""
     from kenkon import captions
