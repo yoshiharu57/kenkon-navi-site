@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, captions, outline, tables, todo, agenda, articles, kinds, deliverables, compare, construction, emergency, estimate, handover, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, captions, outline, tables, todo, agenda, articles, kinds, deliverables, compare, construction, emergency, estimate, handover, obstacles, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import bridgeedit, deliveryedit, formedit, mappingedit, paper, photoedit, quantityedit, scheduleedit, store, tableedit
 
@@ -1651,6 +1651,13 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         end = construction.total_days(res.bars)
         return (f"{res.path.name} を作成しました（{f'全体の工程 {end}日、' if end else ''}[要確認] {res.pending}件）。"
                 f"報告書には 〔施工計画〕 〔計画工程表〕 の印で同じ表が入ります{tail}")
+    if action == "obstacles":
+        res = obstacles.run(p, draft=not final)
+        tail = f"。確認事項：{'／'.join(res.notes)}" if res.notes else ""
+        if res.path is None:
+            return f"「記録の表に書く」の「支障物件・埋設物」に、地下埋設物と地上物件を1件1行で書いてから、もう一度押してください（ないときは、種類に「なし」）{tail}"
+        return (f"{res.path.name} を作成しました（{sum(not x.none for x in res.items)}件、支障あり {sum(x.state == obstacles.HIT for x in res.items)}件）。"
+                f"報告書には 〔支障物件〕 の印で表が入ります{tail}")
     if action == "survey":
         res = survey.run(p, draft=not final)
         if res.path is None:

@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import emergency, survey, compare, construction, estimate, handover, flow, outline, tables, todo, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import emergency, survey, compare, construction, estimate, handover, obstacles, flow, outline, tables, todo, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 
 
@@ -432,6 +432,18 @@ def cmd_construction(a):
     else:
         end = construction.total_days(res.bars)
         print(f"施工計画書を出力しました: {res.path}（{f'全体の工程 {end}日、' if end else ''}[要確認] {res.pending}件）" + ("" if a.final else "（下書き表示つき）"))
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
+def cmd_obstacles(a):
+    res = obstacles.run(_project(a.project), draft=not a.final)
+    if res.created:
+        print(f"drafts/{obstacles.LIST_NAME} を作りました")
+    if res.path is None:
+        print(f"drafts/{obstacles.LIST_NAME} に、地下埋設物と地上物件を1件1行で書いてください（ないときは、種類に「なし」）")
+    else:
+        print(f"支障物件・埋設物の一覧を出力しました: {res.path}（{sum(not x.none for x in res.items)}件、支障あり {sum(x.state == obstacles.HIT for x in res.items)}件）")
     for w in res.notes:
         print(f"  確認: {w}")
 
@@ -1057,6 +1069,10 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_construction)
+    s = sub.add_parser("obstacles", help="支障物件・埋設物の一覧を作る（支障の有無・対応・管理者との協議の抜けを知らせる）")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_obstacles)
     s = sub.add_parser("survey", help="現地踏査の記録から現地踏査報告書を作る（共通仕様書 第1202条）")
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")

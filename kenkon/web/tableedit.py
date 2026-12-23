@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-from .. import (basis, bridge, changes, compare, conditions, construction, ecodesign, emergency, env, envplan, estimate, flow, handover, incidents, infosec, inquiries, liaison, loans, meeting_items, monthly,
+from .. import (basis, bridge, changes, compare, conditions, construction, ecodesign, emergency, env, envplan, estimate, flow, handover, incidents, infosec, inquiries, liaison, loans, meeting_items, monthly, obstacles,
                 photobook, planchange, privacy, repairs, sitework, subcontract, submittals, survey, thirdparty)
 
 MAX_ROWS = 2000
@@ -69,6 +69,12 @@ TABLES = {t.name: t for t in (
           note="作業を1行ずつ書く。施工日数は「数量 ÷（日当り施工量 × 班数）」、工程の日数はそれに割増係数（雨天・休日など）を掛けて計算する。"
                "数量を空欄にすると数量計算データの数量を使う。日数を直接書くときは「施工日数」に書く。"
                "「前の作業」が空欄なら上の行の作業の後に始まる。ほかの作業の後なら作業の名前（「、」で区切る）、工事の始めからなら「着手」と書く。"),
+    Table(obstacles.LIST_NAME, "支障物件・埋設物", obstacles.COLUMNS, "obstacles", D,
+          {"区分": obstacles.KINDS, "確認の方法": obstacles.WAYS, "支障": obstacles.STATES, "対応": obstacles.ACTIONS},
+          reuse=("位置", "管理者", "確認した資料・日"), move=True,
+          note="地下埋設物（水道・下水道・ガス・通信・電力など）と地上物件（電柱・標識・樹木など）を1件1行で書く。土被りは数字（m）で書く。"
+               "支障になるか、どう対応するかは技術者が決める。区分に当たる物件がないときは、種類に「なし」と書く。"
+               "報告書の 〔支障物件〕 が、Word にするときこの表になる。"),
     Table(handover.LIST_NAME, "申し送り事項", handover.COLUMNS, "handover", ALL, {"申し送り先": handover.STAGES, "載せる": (handover.YES, handover.NO)}, move=True,
           note="次の設計・施工・維持管理などに向けた課題・留意事項を1件1行で書く。「候補：」の行は、終わっていない協議事項などからプログラムが足したもの。"
                "載せるかを「載せる」の列で決め、内容・理由を読み手に合わせて書き直す（「もとの記録」は書き換えない）。ないときは、申し送る内容に「なし」と書く。"
