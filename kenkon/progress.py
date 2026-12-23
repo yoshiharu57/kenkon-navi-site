@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import compare, estimate, handover, survey as _survey
+from . import compare, construction, estimate, handover, survey as _survey
 from . import basis, bridgestatus, env, records, conditions, deliverables, roadwork, ecodesign, studyresults, envplan, infosec, incidents, inquiries, thirdparty, sensitive, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
@@ -58,6 +58,7 @@ BUTTONS = {
     "survey": "現地踏査報告書を作る",
     "compare": "比較検討表を作る",
     "estimate": "概算工事費を作る",
+    "construction": "施工計画書を作る",
     "handover": "申し送り事項を作る",
     "basis": "使用する技術基準の一覧を作る",
     "planchange": "業務計画書の変更を確かめる",
@@ -310,6 +311,11 @@ def steps(project: Path, led) -> list[Step]:
         if estimate.priced(p):       # 概算工事費は、算定する業務だけ
             from . import quantity
             s.append(_made(_files(out, estimate.OUT_NAME), _files(p / "drafts", estimate.LIST_NAME) + quantity.data_files(p), "概算工事費", "estimate"))
+        if construction.recorded(p):
+            from . import quantity
+            made = [f for f in _files(out, "*施工計画書*.docx")]
+            s.append(_made(made, _files(p / "drafts", construction.LIST_NAME) + _files(p / "drafts", construction.STEP_NAME) + quantity.data_files(p),
+                           "施工計画書", "construction"))
         if compare.recorded(p):      # 比較検討は、する業務だけ
             st = _made(_files(out, compare.OUT_NAME), _files(p / "drafts", compare.LIST_NAME), "比較検討", "compare")
             left = compare.check(p, *compare.load(p))

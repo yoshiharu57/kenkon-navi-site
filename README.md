@@ -69,6 +69,7 @@ python -m kenkon form    projects/<業務フォルダ> [差し込み定義] [--d
 python -m kenkon flow    projects/<業務フォルダ>                      # 業務のフローチャート（START から納品まで。照査・打合せつき）を作る
 python -m kenkon compare projects/<業務フォルダ>                      # 比較検討の記録（1案1行）から比較表を作る（工事費の比率を計算）
 python -m kenkon estimate projects/<業務フォルダ>                     # 概算工事費を作る（数量計算データの数量 × 協議した単価）
+python -m kenkon construction projects/<業務フォルダ>                 # 施工計画書を作る（計画工程表の日数を計算する）
 python -m kenkon handover projects/<業務フォルダ>                     # 申し送り事項（今後の課題・留意事項）の一覧を作る
 python -m kenkon survey projects/<業務フォルダ>                       # 現地踏査の記録（表と写真）から現地踏査報告書を作る
 python -m kenkon emergency projects/<業務フォルダ>                    # 緊急時の連絡体制（連絡先の表と、事故発生からの連絡の順番の図）を作る

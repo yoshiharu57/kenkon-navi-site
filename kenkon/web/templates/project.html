@@ -41,7 +41,7 @@
 <section class="card">
   <h2>② 計算・様式・チェック</h2>
   {% set all3 = ['設計','橋梁点検','環境調査'] %}
-  {% set final_plain = ('schedule', 'flow', 'emergency', 'survey', 'compare', 'handover', 'estimate', 'quantity', 'photos', 'meetings', 'loans', 'changes', 'extension', 'sitework', 'submittals', 'completion', 'repairs', 'subcontract', 'liaison', 'incidents', 'privacy', 'basis', 'planchange', 'envplan', 'inquiries', 'thirdparty', 'sensitive', 'bridgestatus', 'conditions', 'infosec', 'eco', 'results', 'deliverables', 'roadwork') %}
+  {% set final_plain = ('schedule', 'flow', 'emergency', 'survey', 'compare', 'handover', 'estimate', 'construction', 'quantity', 'photos', 'meetings', 'loans', 'changes', 'extension', 'sitework', 'submittals', 'completion', 'repairs', 'subcontract', 'liaison', 'incidents', 'privacy', 'basis', 'planchange', 'envplan', 'inquiries', 'thirdparty', 'sensitive', 'bridgestatus', 'conditions', 'infosec', 'eco', 'results', 'deliverables', 'roadwork') %}
   {% for group, acts in [
       ('書類をつくる', [
         ('extract', '発注者資料（PDF・Word・Excel）から文字を取り出す', all3),
@@ -54,6 +54,7 @@
         ('outline_plan', '参考の業務計画書の章立てから業務計画書のひな形を作る（第1112条の記載事項を補う）', all3),
         ('plancheck', '業務計画書の記載事項を確かめる（第1112条）', all3),
         ('quantity', '数量計算書を作る（Excel）', all3),
+        ('construction', '施工計画書を作る（計画工程表の日数を、数量と日当り施工量から計算する。Word）', ['設計']),
         ('estimate', '概算工事費を作る（数量計算データの数量に協議した単価を掛ける。Word）', ['設計']),
         ('bridge', '点検調書と国交省の点検記録様式1〜3を作る（Excel）', ['橋梁点検']),
         ('bridgestatus', '橋ごとの点検の進み具合を作る（予定日・区分の確定・前回から5年）', ['橋梁点検']),

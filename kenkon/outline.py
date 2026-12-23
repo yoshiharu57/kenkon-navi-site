@@ -23,7 +23,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import compare, estimate, handover, method, references, survey
+from . import compare, construction, estimate, handover, method, references, survey
 from .report import OUTLINE
 
 RECORD = "参考にした報告書.md"
@@ -1328,6 +1328,8 @@ def _build(project_dir: str | Path, ref: str = "", file: str = "", force: bool =
                     else:
                         res.filled += 1
                     continue
+                if led is not None and led.get("業務区分") == "設計" and (marks := construction.tokens(h.title, title, tuple(x.title for x in mine if x is not h))):
+                    out += ["\n\n".join(marks), "", "（Word にするとき、施工計画の記録（drafts/施工計画.csv・施工計画_工程.csv）の表に置き換わる）", ""]
                 what = compare.subject(h.title) if led is not None and led.get("業務区分") == "設計" else ""
                 if what:
                     out += [f"〔比較検討：{what}〕", "", "（Word にするとき、比較検討の記録（drafts/比較検討.csv）の比較表と採用した案に置き換わる）", "",

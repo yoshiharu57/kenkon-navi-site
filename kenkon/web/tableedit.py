@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-from .. import (basis, bridge, changes, compare, conditions, ecodesign, emergency, env, envplan, estimate, flow, handover, incidents, infosec, inquiries, liaison, loans, meeting_items, monthly,
+from .. import (basis, bridge, changes, compare, conditions, construction, ecodesign, emergency, env, envplan, estimate, flow, handover, incidents, infosec, inquiries, liaison, loans, meeting_items, monthly,
                 photobook, planchange, privacy, repairs, sitework, subcontract, submittals, survey, thirdparty)
 
 MAX_ROWS = 2000
@@ -62,6 +62,13 @@ TABLES = {t.name: t for t in (
     Table(estimate.LIST_NAME, "概算工事費", estimate.COLUMNS, "estimate", D, {"費目": estimate.KINDS}, reuse=("案・工区", "工種", "単価の根拠"), move=True,
           note="1項目1行。単価は監督職員と協議したもの（円の数字だけ）を技術者が書く。数量を空欄にすると、数量計算データの同じ工種・種別・規格・単位の数量を使う。"
                "諸経費・消費税は、単位に「%」、数量に率を書くと計算する。比較案や工区ごとに分けるときは「案・工区」に名前を書く。金額・合計はプログラムが計算する。"),
+    Table(construction.LIST_NAME, "施工計画", construction.COLUMNS, "construction", D, {"区分": construction.KINDS}, move=True,
+          note="施工方法・使用機械・施工管理・仮設備計画・特記事項を1件1行で書く（共通仕様書 第1211条(6)）。ないときは、内容に「なし」と書く。"
+               "報告書の 〔施工計画〕 が、Word にするときこの表になる。"),
+    Table(construction.STEP_NAME, "施工計画の工程", construction.STEP_COLUMNS, "construction", D, reuse=("根拠",), move=True,
+          note="作業を1行ずつ書く。施工日数は「数量 ÷（日当り施工量 × 班数）」、工程の日数はそれに割増係数（雨天・休日など）を掛けて計算する。"
+               "数量を空欄にすると数量計算データの数量を使う。日数を直接書くときは「施工日数」に書く。"
+               "「前の作業」が空欄なら上の行の作業の後に始まる。ほかの作業の後なら作業の名前（「、」で区切る）、工事の始めからなら「着手」と書く。"),
     Table(handover.LIST_NAME, "申し送り事項", handover.COLUMNS, "handover", ALL, {"申し送り先": handover.STAGES, "載せる": (handover.YES, handover.NO)}, move=True,
           note="次の設計・施工・維持管理などに向けた課題・留意事項を1件1行で書く。「候補：」の行は、終わっていない協議事項などからプログラムが足したもの。"
                "載せるかを「載せる」の列で決め、内容・理由を読み手に合わせて書き直す（「もとの記録」は書き換えない）。ないときは、申し送る内容に「なし」と書く。"

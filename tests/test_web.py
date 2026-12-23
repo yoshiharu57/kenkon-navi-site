@@ -1514,6 +1514,12 @@ def test_flow_table(web):
     assert "単価の協議日" in page and "用地補償費" in page
     (p / "drafts" / "概算工事費.csv").write_text("工種,種別,単位,数量,単価（円）\n土工,掘削,m3,10,500\n", encoding="utf-8")
     assert "概算工事費.docx を作成しました" in taro.post(f"/p/{folder}/run/estimate", data={"csrf": csrf}, follow_redirects=True).text
+    page = taro.get(f"/p/{folder}/table", params={"path": "drafts/施工計画_工程.csv"}).text
+    assert "日当り施工量" in page and "掘削" not in page and "後片付け" in page
+    assert "仮設備計画" in taro.get(f"/p/{folder}/table", params={"path": "drafts/施工計画.csv"}).text
+    assert "日当り施工量などを書いてから" in taro.post(f"/p/{folder}/run/construction", data={"csrf": csrf}, follow_redirects=True).text
+    (p / "drafts" / "施工計画_工程.csv").write_text("作業,日当り施工量,施工日数\n準備工,,10\n", encoding="utf-8")
+    assert "全体の工程 10日" in taro.post(f"/p/{folder}/run/construction", data={"csrf": csrf}, follow_redirects=True).text
     r = taro.post(f"/p/{folder}/run/handover", data={"csrf": csrf}, follow_redirects=True)
     assert "もう一度押してください（ないときは" in r.text
     page = taro.get(f"/p/{folder}/table", params={"path": "drafts/申し送り事項.csv"}).text
