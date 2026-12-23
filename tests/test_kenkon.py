@@ -4866,7 +4866,7 @@ def test_articles_table(sample):
     assert outline.prefill("実施方針", e, ledger.load(e)) is None   # 当たる調査種別がない
     text = review_plan.expand_all(roadwork.TOKEN, p)
     assert "| 道路詳細設計 | 道路詳細設計 | 道路編 第6408条 第2項 | 設計計画、現地踏査、平面・縦断設計" in text
-    assert "| 擁壁工詳細設計 | 一般構造物詳細設計 | 道路編 第6424条 第2項 |" in text and "当たらない業務内容：現地踏査" in text
+    assert "| 擁壁工詳細設計 | 一般構造物詳細設計 | 道路編 第6424条 第2項 |" in text and "上の表のほかの業務内容：現地踏査" in text
     # 業務計画書の記載事項の確認では、表の条と項目を計画書にあるものとして見る
     (p / "drafts").mkdir(exist_ok=True)
     (p / "drafts" / "業務計画書.md").write_text(f"# 業務計画書\n\n## 2 実施方針\n\n{roadwork.TOKEN}\n", encoding="utf-8")
@@ -6010,3 +6010,20 @@ def test_notes_not_in_word(tmp_path):
     markdown_to_docx(review_plan.render("（Word にするとき、業務台帳の表に置き換わる）\n\n本文\n", p, led), p / "output" / "new.docx", draft=False)
     assert "案内文が 1か所" in delivery.check_file(p, "output/old.docx")[0] and delivery.check_file(p, "output/new.docx") == []
     assert "本文" in docx_text(p / "output" / "new.docx")
+
+
+def test_table_column_widths(tmp_path):
+    """表の列幅は書いてある長さに合わせる（No. は細く、資料名は広く）。合計は本文の幅のまま。"""
+    from docx import Document
+    from kenkon.docx_writer import column_widths, markdown_to_docx
+    rows = [["No.", "資料名", "受領日", "備考"], ["1", "令和4年度 仮名線測量業務委託 報告書", "", ""]]
+    w = column_widths(rows, 48)
+    assert abs(sum(w) - 48) < 0.01 and w[0] < 5 and w[1] > 20 and w[2] >= 6
+    long = column_widths([["区分", "内容", "理由"], ["甲", "あ" * 200, "い" * 100]], 48)      # 長い列があっても短い列はつぶれない
+    assert abs(sum(long) - 48) < 0.01 and long[0] >= 3.5 and long[1] > long[2] > 10
+    assert column_widths([["番号", "所見"], ["1", "[要確認：" + "説明" * 60 + "]"]], 48)[0] < 9
+    many = column_widths([["列"] * 30, ["あ" * 9] * 30], 48)
+    assert min(many) > 1 and abs(sum(many) - 48) < 0.01
+    out = markdown_to_docx("| No. | 資料名 |\n|---|---|\n| 1 | 仮名線測量業務委託 報告書 |\n", tmp_path / "a.docx")
+    a, b = Document(str(out)).tables[0].rows[1].cells
+    assert a.width * 3 < b.width

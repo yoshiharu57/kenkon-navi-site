@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from datetime import date
 from io import BytesIO
 from pathlib import Path
@@ -343,8 +344,6 @@ def _flow(doc: Document, rows: list[list[str]], font: str | None) -> None:
             f.line_spacing = Pt(10)
         if i % 2:      # 作業の間の矢印。次の枠と同じページに置く
             write(cells[2], ["↓"], 9)
-            for c in cells:
-                c.paragraphs[0].paragraph_format.keep_with_next = True
             continue
         row.height = Mm(6.5)      # これより低くしない（文字が多ければ広がる）
         left, name, parts, right = steps[i // 2]
@@ -361,7 +360,33 @@ def _flow(doc: Document, rows: list[list[str]], font: str | None) -> None:
             write(cells[3], ["―"])
         for c in cells:
             c.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+    for row in list(table.rows)[:-1]:      # 1ページに入るなら図を途中で分けない（入らなければ Word が枠の間で分ける）
+        for c in row.cells:
+            for p in c.paragraphs:
+                p.paragraph_format.keep_with_next = True
     doc.add_paragraph()
+
+
+def column_widths(rows: list[list[str]], total: float) -> list[float]:
+    """表の列幅（total は全角の文字数）。書いてある長さに合わせ、足りなければ長い列から譲る。余れば長い列に多く足す。"""
+    def size(text: str) -> float:
+        text = re.sub(r"\[要確認[^\]]*\]", "［要確認：○○○○○］", text.replace("**", ""))     # 埋まれば消えるので、長さに引きずられない
+        return sum(1 if unicodedata.east_asian_width(c) in "FWA" else 0.55 for c in text)
+    n = max(len(r) for r in rows)
+    want = []
+    for j in range(n):
+        cells = [size(r[j]) if j < len(r) else 0 for r in rows]
+        empty = not any(cells[1:])       # 書き込む欄（受領日・備考など）は少し広くとる
+        want.append(max(max(cells) + 2.5, 7 if empty else 3.5))
+    if sum(want) <= total:
+        long = [w if w > 6 else 0 for w in want]      # No.・数量・単位のような短い列は広げない
+        base = sum(long) or sum(want)
+        return [w + (total - sum(want)) * (x if sum(long) else w) / base for w, x in zip(want, long)]
+    low, high = 0.0, total               # 足りないとき：長さの平方根に比例させる（長い列ほど広く、短い列はつぶさない）
+    for _ in range(40):
+        mid = (low + high) / 2
+        low, high = (mid, high) if sum(min(w, mid * w ** 0.5) for w in want) < total else (low, mid)
+    return [min(w, high * w ** 0.5) for w in want]
 
 
 def _table(doc: Document, rows: list[list[str]], styled: bool = False) -> None:
@@ -373,14 +398,22 @@ def _table(doc: Document, rows: list[list[str]], styled: bool = False) -> None:
         _borders(table)
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
     size = 9.5 if ncols < 7 else 8   # 列の多い表（点検結果・確認種・協議事項など）は小さめの字
+    sec = doc.sections[-1]
+    room = Pt((sec.page_width - sec.left_margin - sec.right_margin) / Pt(1))
+    em = Pt(size)
+    widths = [int(w * em) for w in column_widths(rows, room / em)]
+    table.autofit = False
+    for col, w in zip(table.columns, widths):
+        col.width = w
     for i, row in enumerate(rows):
         trPr = table.rows[i]._tr.get_or_add_trPr()
         trPr.append(OxmlElement("w:cantSplit"))      # 行の途中でページを分けない
         if i == 0:
             trPr.append(OxmlElement("w:tblHeader"))  # 見出しの行を次のページにも繰り返す
+        cells = table.rows[i].cells
         for j in range(ncols):
-            cell = table.cell(i, j)
-            cell.paragraphs[0].text = ""
+            cell = cells[j]
+            cell.width = widths[j]
             text = row[j] if j < len(row) else ""
             if styled:  # 書式の見本のフォント・大きさを使う
                 if i == 0:
