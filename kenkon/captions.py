@@ -201,8 +201,9 @@ def _guess(token: str) -> str:
 
 def _is_table(token: str) -> bool:
     """題をつける表になる印か（〔業務概要：業務名〕 は値だけ、〔現地踏査：写真〕 は写真だけ）。"""
+    from . import siteinfo
     name, _, arg = token.strip("〔〕").replace(":", "：").partition("：")
-    return name not in _NO_TABLE and not (name == "業務概要" and arg and not re.search("[、,]", arg)) and not (name == "現地踏査" and arg)
+    return name not in _NO_TABLE and not (name == "業務概要" and arg and not re.search("[、,]", arg)) and not (name == "現地踏査" and arg) and (name != "現況" or siteinfo.is_table(arg))
 
 
 def _untitled(f: Path) -> list[Table]:

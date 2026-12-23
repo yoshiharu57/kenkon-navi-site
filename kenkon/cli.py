@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import emergency, survey, calcs, compare, construction, estimate, handover, improve, obstacles, recycling, flow, outline, tables, todo, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import emergency, survey, siteinfo, calcs, compare, construction, estimate, handover, improve, obstacles, recycling, flow, outline, tables, todo, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 
 
@@ -456,6 +456,18 @@ def cmd_recycling(a):
         print("建設資材の利用量と建設副産物の発生量の内訳を書いてください（使わない・発生しない種類は行を消すか、総量に 0）")
     else:
         print(f"リサイクル計画書を出力しました: {res.path}（[要確認] {res.pending}件）" + ("" if a.final else "（下書き表示つき）"))
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
+def cmd_siteinfo(a):
+    res = siteinfo.run(_project(a.project), draft=not a.final)
+    if res.added:
+        print(f"報告書の下書きで使う項目の行を足しました：{'、'.join(res.added)}")
+    if res.path is None:
+        print(f"drafts/{siteinfo.LIST_NAME} に、計画箇所の現況・法規制を、資料で確かめて1項目1行で書いてください")
+    else:
+        print(f"現況の整理を出力しました: {res.path}（{len(res.items)}項目）")
     for w in res.notes:
         print(f"  確認: {w}")
 
@@ -1113,6 +1125,10 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_recycling)
+    s = sub.add_parser("siteinfo", help="現況・法規制の整理を作る（出典・該当の有無・手続きの抜けを知らせる）")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_siteinfo)
     s = sub.add_parser("calcs", help="計算結果の一覧を作る（計算値と許容値の大小を比べ、書き漏れを知らせる）")
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")

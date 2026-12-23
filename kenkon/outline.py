@@ -23,7 +23,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import calcs, compare, construction, estimate, handover, improve, method, obstacles, recycling, references, survey
+from . import calcs, compare, construction, estimate, handover, improve, method, obstacles, recycling, references, siteinfo, survey
 from .report import OUTLINE
 
 RECORD = "参考にした報告書.md"
@@ -1357,6 +1357,9 @@ def _build(project_dir: str | Path, ref: str = "", file: str = "", force: bool =
                           f"書き方は参考報告書 {r.name}「{doc.pdf.name}」{ref_page} を参考にする（内容は写さない）。踏査の予定を書く節なら、上の印を消して本文を書く]", ""]
                 if pf is None and survey.PHOTO_TITLES.fullmatch(re.sub(r"[\s　]+", "", h.title)) and survey.TOKEN not in out:
                     pf = [survey.PHOTOS, "", "（Word にするとき、現地踏査の記録（drafts/現地踏査の記録.csv）の写真と題に置き換わる。踏査の写真でなければ、上の印を消して〔写真：ファイル名〕を書く）", ""]
+                if pf is None and led is not None and led.get("業務区分") == "設計" and (mark := siteinfo.token(h.title)):
+                    pf = [mark, "", f"（Word にするとき、現況の整理（drafts/{siteinfo.LIST_NAME}）の{'表' if siteinfo.is_table(mark[4:-1]) else '文・図・出典'}に置き換わる）", "",
+                          f"[要確認：ほかに書くことがあれば書く。書き方は参考報告書 {r.name}「{doc.pdf.name}」{ref_page} を参考にする（内容は写さない）。確かめたらこの行を消す]", ""]
                 if pf is None and handover.TITLES.fullmatch(re.sub(r"[\s　]+", "", h.title)):
                     pf = [handover.TOKEN, "", "（Word にするとき、申し送り事項の一覧（drafts/申し送り事項.csv）の表に置き換わる。申し送り先で絞るときは〔申し送り事項：施工〕のように書く）", "",
                           f"[要確認：表のほかに書くこと（課題の背景など）があれば書く。書き方は参考報告書 {r.name}「{doc.pdf.name}」{ref_page} を参考にする（内容は写さない）。確かめたらこの行を消す]", ""]

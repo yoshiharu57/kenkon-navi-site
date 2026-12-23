@@ -18,7 +18,7 @@ from datetime import date
 from pathlib import Path
 
 from .. import (basis, bridge, calcs, changes, compare, conditions, construction, ecodesign, emergency, env, envplan, estimate, flow, handover, improve, incidents, infosec, inquiries, liaison, loans, meeting_items, monthly, obstacles,
-                photobook, planchange, privacy, recycling, repairs, sitework, subcontract, submittals, survey, thirdparty)
+                photobook, planchange, privacy, recycling, repairs, sitework, subcontract, submittals, survey, thirdparty, siteinfo)
 
 MAX_ROWS = 2000
 ALL, D, B, E = ("設計", "橋梁点検", "環境調査"), ("設計",), ("橋梁点検",), ("環境調査",)
@@ -69,6 +69,12 @@ TABLES = {t.name: t for t in (
           note="作業を1行ずつ書く。施工日数は「数量 ÷（日当り施工量 × 班数）」、工程の日数はそれに割増係数（雨天・休日など）を掛けて計算する。"
                "数量を空欄にすると数量計算データの数量を使う。日数を直接書くときは「施工日数」に書く。"
                "「前の作業」が空欄なら上の行の作業の後に始まる。ほかの作業の後なら作業の名前（「、」で区切る）、工事の始めからなら「着手」と書く。"),
+    Table(siteinfo.LIST_NAME, "現況・法規制の整理", siteinfo.COLUMNS, "siteinfo", D, {"区分": siteinfo.KINDS, "該当": siteinfo.STATES},
+          reuse=("窓口", "出典", "確認日"), move=True,
+          note="計画箇所の現況を、資料で確かめて1項目1行で書く（地形・地質、自然・気象、土地利用、公共施設、遺跡・文化財など）。"
+               "法規制は、砂防指定地・保安林・鳥獣保護区などを1つ1行にして、該当するか・必要な手続き・窓口を技術者が確かめて書く。"
+               "図は「報告書に入れる図」に入れた画像のファイル名。出典は資料名・年月・ページまで書く。"
+               "報告書の 〔現況：土地利用〕 は文と図と出典に、〔現況：法規制〕 は表になる。"),
     Table(calcs.LIST_NAME, "計算結果", calcs.COLUMNS, "calcs", D, {"区分": calcs.KINDS, "比較": calcs.SIGNS},
           reuse=("構造物", "部位", "状態", "単位", "適用基準"), move=True,
           note="設計計算の照査を1つ1行で、計算書から写す（例：A1橋台・竪壁・地震時・コンクリートの圧縮応力度・5.2・≦・12.0・N/mm2）。"
