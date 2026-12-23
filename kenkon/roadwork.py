@@ -594,14 +594,14 @@ def articles_markdown(project: Path, led=None) -> str:
         return f"[要確認：業務内容の条を読めない（{e}）]"
     matched, rest = match(_works(led), pick(kinds, led))
     if not matched:
-        return f"（業務台帳の業務内容に当たる{mode.what}はない。業務内容は特記仕様書による）"
+        return f"[要確認：業務台帳の業務内容に当たる{mode.what}がない。業務内容・実施方針を特記仕様書から書く]"
     lines = [f"| 業務内容（業務台帳） | {mode.what} | 条 | 業務内容の項目 |", "|---|---|---|---|"]
     for work, k, _ in matched:
         items = "、".join(f"{it}（条件つき：{k.conditional[it]}）" if it in k.conditional else it for it in k.works)
         lines.append(f"| {work} | {k.name} | {k.part} {k.article} 第2項 | {items} |")
     lines += ["", f"（設計業務等共通仕様書の各条の業務内容の写し。業務内容は特記仕様書による。条件つきの項目を行うかは技術者が決める）"]
     if rest:
-        lines += ["", f"（{mode.what}に当たらない業務内容：{'、'.join(rest)}。特記仕様書による）"]
+        lines += ["", f"（上の表のほかの業務内容：{'、'.join(rest)}。特記仕様書による）"]
     return "\n".join(lines) + "\n"
 
 

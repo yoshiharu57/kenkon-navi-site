@@ -461,8 +461,8 @@ def summary_markdown(project: Path) -> str:
                  *[_num(r["区間"][s], r["桁"]) if s in r["区間"] else "" for s in show], _num(r["合計"], r["桁"])]
         prev = r["工種"]
         lines.append("| " + " | ".join(c.replace("|", "／") for c in cells) + " |")
-    lines += ["", f"（数量計算データ（quantities/ の {len(files)}ファイル）の数量（丸め後）をプログラムで合計した。"
-                  "計算式・根拠図面は数量計算書による）"]
+    lines += ["", f"（数量計算データ（quantities/ の {len(files)}ファイル）から、プログラムで合計した）", "",
+              "（数量は丸め後の値を合計した。計算式・根拠図面は数量計算書による）"]
     lines += [f"[要確認：{n}]" for n in notes]
     return "\n".join(lines) + "\n"
 

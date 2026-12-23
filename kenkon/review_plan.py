@@ -95,11 +95,40 @@ def expand_all(text: str, project: Path) -> str:
 PENDING = re.compile(r"\[要確認[^\]]*\]")
 
 
+# 下書き・表につく案内文（「（Word にするとき、…に置き換わる）」「（会社情報（standards/…）から写した）」など）。
+# 1行が丸ごとかっこの中にあり、建コンナビの中の言葉（業務フォルダのパス・業務台帳・画面のボタン）が出てくるものだけを見る。
+_NOTE_WORDS = re.compile(r"Word にするとき|(?:drafts|standards|schedule|bridge|quantities|env|delivery|photos)/|業務台帳|点検データ|"
+                         r"技術者名簿|「[^「」]*を作る」|技術者が(?:決める|写す|書いたもの)")
+_NOTE_HEAD = re.compile(r"^【下書き】参考(?:の業務計画書|報告書)（.*ひな形")
+_INNER = re.compile(r"〔((?!(?:表|図|写真)番号)[^〔〕\n]*)〕")
+
+
+def is_note(line: str) -> bool:
+    """Word に入れない案内文の行か。[要確認] を含む行は案内文とみない。"""
+    s = line.strip()
+    if _NOTE_HEAD.match(s):
+        return True
+    if not (s.startswith("（") and s.endswith("）")) or "[要確認" in s or not _NOTE_WORDS.search(s):
+        return False
+    depth = 0
+    for n, c in enumerate(s):      # 「（A）本文（B）」は案内文ではない
+        depth += (c == "（") - (c == "）")
+        if depth == 0:
+            return n == len(s) - 1
+    return False
+
+
+def clean(text: str) -> str:
+    """案内文の行を外し、[要確認…] の説明の中に例として書いた印（〔設計条件：樋管〕など）を「」にして、表に置き換わらないようにする。"""
+    text = "\n".join(ln for ln in text.split("\n") if not is_note(ln))
+    return PENDING.sub(lambda m: _INNER.sub(r"「\1」", m.group(0)), text)
+
+
 def render(text: str, project: Path, led=None) -> str:
-    """Word にする本文：台帳の値（〔業務名〕など）と表の差し込み（〔業務工程表〕〔設計条件〕など）を入れた下書き。"""
+    """Word にする本文：台帳の値（〔業務名〕など）と表の差し込み（〔業務工程表〕〔設計条件〕など）を入れた下書き。案内文は入れない。"""
     from . import hikari, ledger
     led = led if led is not None else ledger.load(project)
-    return expand_all(hikari.fill_tokens(text, led), Path(project))
+    return clean(expand_all(hikari.fill_tokens(clean(text), led), Path(project)))
 
 
 def pending(text: str) -> int:

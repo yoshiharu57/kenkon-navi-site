@@ -87,13 +87,14 @@ def _meta(token: str) -> tuple[str, str]:
 
 def find(project: Path) -> dict[str, list[str]]:
     """下書きにある表の差し込みの印 → 使っている下書き（drafts/ からのパス）。"""
+    from . import review_plan
     d = Path(project) / "drafts"
     out: dict[str, list[str]] = {}
     for f in sorted(d.rglob("*.md")) if d.is_dir() else []:
         if f.name.startswith((".", "~$")) or "_前のひな形" in f.parts:
             continue
         try:
-            text = f.read_text(encoding="utf-8")
+            text = review_plan.clean(f.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError):
             continue
         for token in dict.fromkeys(_FOUND.findall(text)):

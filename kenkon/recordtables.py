@@ -93,7 +93,7 @@ def sitework_markdown(project: Path) -> str:
                                                          _need(w.place, "場所"), _need(w.content, "作業内容"),
                                                          f"{len(w.workers)}名" if w.workers else "", entry,
                                                          special)) + " |")
-    lines += ["", f"（drafts/{sitework.WORK_NAME} から。休日等・夜間の作業は事前に理由を提出する（共通仕様書 第1135条第2項）。"
+    lines += ["", f"（drafts/{sitework.WORK_NAME} から）", "", "（休日等・夜間の作業は事前に理由を提出する（共通仕様書 第1135条第2項）。"
                   "第三者の土地に立ち入るときは身分証明書を携帯する（第1116条））"]
     return "\n".join(lines) + "\n"
 

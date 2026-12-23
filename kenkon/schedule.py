@@ -411,8 +411,9 @@ def meetings_markdown(project: Path, led=None) -> str:
     lines.append("")
     if isinstance(count, int) and count != len(rows):
         lines += [f"[要確認：打合せが{len(rows)}回の表ですが、業務台帳の打合せ回数は{count}回です]", ""]
-    lines.append(f"打合せ協議は計{count if isinstance(count, int) else len(rows)}回とし、協議・指示事項は打合せ記録簿に記録する"
-                 f"（{src}から。予定日は工程に合わせて監督職員と調整する）。")
+    lines.append(f"打合せ協議は計{count if isinstance(count, int) else len(rows)}回とし、協議・指示事項は打合せ記録簿に記録する。"
+                 "予定日は工程に合わせて監督職員と調整する。")
+    lines += ["", f"（{src}から。業務台帳・工程データを直せば表も変わる）"]
     return "\n".join(lines) + "\n"
 
 

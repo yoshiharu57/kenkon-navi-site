@@ -62,8 +62,8 @@ def species_markdown(project: Path) -> str:
         lines.append(f"| {n} | {_cell(group) or '[要確認：分類群]'} | {_cell(name)} | {_cell(s['学名'])} | "
                      f"{_seasons(seasons, s['時期']) or '[要確認：調査時期]'} | "
                      f"{'○' if (group, name) in imp else ''} |")
-    lines += ["", "（確認記録（env/observations.csv）から。和名の表記は種名の表記ゆれ表でそろえた。"
-                  "重要種は重要種リストと照合した結果で、確認位置は示さない）"]
+    lines += ["", "（確認記録（env/observations.csv）から。和名の表記は種名の表記ゆれ表でそろえ、重要種は重要種リストと照合した）", "",
+              "（重要種の確認位置は取扱注意のため示さない）"]
     return "\n".join(lines) + "\n"
 
 
@@ -103,8 +103,8 @@ def important_markdown(project: Path) -> str:
     for n, (group, name, s, rl) in enumerate(sorted(important, key=lambda x: (go.get(x[0], 99), x[1])), 1):
         lines.append(f"| {n} | {_cell(group)} | {_cell(name)} | {_cell(s['学名'] or rl.get('学名'))} | {_seasons(seasons, s['時期'])} | "
                      f"{_cell(rl.get('環境省RL'))} | {_cell(rl.get('栃木県RDB'))} | {_cell(rl.get('その他'))} |")
-    lines += ["", "（確認記録と重要種リスト（standards/environment/redlist.csv）を照合した結果。重要種の確認位置は取扱注意のため示さない。"
-                  "選定基準の版は重要種リストで確かめる）"]
+    lines += ["", "（確認記録と重要種リスト（standards/environment/redlist.csv）を照合した結果。選定基準の版は重要種リストで確かめる）", "",
+              "（重要種の確認位置は取扱注意のため示さない）"]
     return "\n".join(lines) + "\n"
 
 
@@ -124,7 +124,7 @@ def plan_markdown(project: Path) -> str:
         lines.append("| " + " | ".join(_cell(v) for v in (
             x.group or "[要確認：分類群]", x.season or "[要確認：調査時期]", span or "[要確認：期間]", x.sites or "[要確認：地点]",
             x.method or "[要確認：手法]", x.effort, done)) + " |")
-    lines += ["", f"（調査計画（drafts/{envplan.LIST_NAME}）から。調査時期・手法・地点は特記仕様書による）"]
+    lines += ["", f"（調査計画（drafts/{envplan.LIST_NAME}）から）", "", "（調査時期・手法・地点は特記仕様書による）"]
     return "\n".join(lines) + "\n"
 
 

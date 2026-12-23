@@ -5972,3 +5972,41 @@ def test_flow(tmp_path):
     assert "[要確認：業務のフローチャート" in flow.markdown(p)
     with pytest.raises(flow.FlowError):
         flow.run(p)
+
+
+def test_notes_not_in_word(tmp_path):
+    """ひな形・表の案内文は Word に入らない。読み手に要る注記と本文のかっこ書きは残る。"""
+    from kenkon import delivery, hikari, ledger, outline, review_plan, tables, todo
+    from kenkon.docx_writer import docx_text, markdown_to_docx
+    assert review_plan.is_note("（会社情報（standards/company/company.json）から写した）")
+    assert not review_plan.is_note("（重要種の確認位置は取扱注意のため示さない）")
+    assert not review_plan.is_note("（1）業務台帳の整理（2回）") and not review_plan.is_note("（業務台帳の[要確認：発注者]）")
+    assert not review_plan.is_note("【下書き】技術者の確認前")
+    p = tmp_path / "design"
+    shutil.copytree(ROOT / "samples" / "design", p)
+    led = ledger.load(p)
+    titles = ["業務概要", "業務項目", "貸与資料", "成果品の内容、部数", "使用する主な機器", "使用する主な図書及び基準", "業務工程", "照査計画", "業務組織計画",
+              "業務のフローチャート", "連絡体制", "安全管理", "その他", "設計条件", "打合せ計画", "位置図", "実施方針"]
+    body = ["# 業務計画書", "", "【下書き】参考の業務計画書（設計/仮名/報告書.pdf）の章・節の見出しを基にしたひな形。本文は写さない。", ""]
+    for n, t in enumerate(titles, 1):
+        body += [f"## {n}. {t}", "", *(outline.prefill(t, p, led) or [])]
+    f = p / "drafts" / "業務計画書.md"
+    f.parent.mkdir(exist_ok=True)
+    f.write_text("\n".join(body) + "\n本文（甲）である。\n", encoding="utf-8")
+    assert f.read_text(encoding="utf-8").count("Word にするとき") >= 10
+    text = review_plan.render(f.read_text(encoding="utf-8"), p, led)
+    rest = review_plan.PENDING.sub("", text)
+    for word in ("Word にするとき", "参考の業務計画書", "standards/", "drafts/", "schedule/", "写した", "から）"):
+        assert word not in rest, word
+    assert "本文（甲）である。" in rest and "監督職員の承諾を得る" in rest and "予定日は工程に合わせて" in rest
+    # [要確認] の説明に例として書いた印は表にせず、使っている印にも数えない
+    assert "「設計条件：樋管」 のように言葉をつける" in text and "〔設計条件：樋管〕" not in tables.find(p)
+    assert hikari.lost_tokens("[要確認：〔設計条件：樋管〕 のように書く]\n\n〔成果品〕", "済んだ") == ["〔成果品〕"]
+    # 一覧表の件数は Word に出る件数と同じ
+    assert len(todo.collect(p, f, led)) == review_plan.pending(text)
+    # 前の版で作った Word に残っていれば、成果品の確認で知らせる
+    (p / "output").mkdir(exist_ok=True)
+    markdown_to_docx("（Word にするとき、業務台帳の表に置き換わる）\n", p / "output" / "old.docx", draft=False)
+    markdown_to_docx(review_plan.render("（Word にするとき、業務台帳の表に置き換わる）\n\n本文\n", p, led), p / "output" / "new.docx", draft=False)
+    assert "案内文が 1か所" in delivery.check_file(p, "output/old.docx")[0] and delivery.check_file(p, "output/new.docx") == []
+    assert "本文" in docx_text(p / "output" / "new.docx")

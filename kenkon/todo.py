@@ -138,6 +138,8 @@ def collect(project: Path, path: Path, led) -> list[Item]:
     lines = _Lines()
     pos = 0
     for line in path.read_text(encoding="utf-8-sig").splitlines():
+        if review_plan.is_note(line):      # Word に入らない案内文（印が例として書いてあることがある）
+            continue
         h = re.match(r"^(#{1,6})\s+(.*)$", line)
         if h:
             level = len(h.group(1))

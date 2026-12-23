@@ -282,8 +282,9 @@ def table_previews(project: Path, template_text: str, limit: int = 20000) -> str
 def lost_tokens(before: str, after: str) -> list[str]:
     """ひな形・前の下書きにあった表の差し込みの印のうち、光AIの回答で消えたもの。"""
     from .tables import _FOUND
+    from .review_plan import clean
     now = set(_FOUND.findall(after))
-    return [t for t in dict.fromkeys(_FOUND.findall(before)) if t not in now]
+    return [t for t in dict.fromkeys(_FOUND.findall(clean(before))) if t not in now]
 
 
 def strip_fence(text: str) -> str:
