@@ -5,7 +5,7 @@
 {% block body %}
 <p><a href="/p/{{ folder | urlencode }}">← 業務に戻る</a>{% if exists %}　<a href="/p/{{ folder | urlencode }}/edit?path={{ path | urlencode }}">文字のまま編集</a>{% endif %}</p>
 <h1>{{ label }}</h1>
-{% if suggested %}<p class="msg warn">まだ保存していない案です（{{ suggested }}から作った）。作業の順番、照査と打合せの時期を技術者が確かめて直し、「保存する」を押してください。</p>{% endif %}
+{% if suggested %}<p class="msg warn">まだ保存していない案です（{{ suggested }}から作った）。{% if action == "flow" %}作業の順番、照査と打合せの時期を{% else %}内容を{% endif %}技術者が確かめて直し、「保存する」を押してください。</p>{% endif %}
 <p class="note">{{ path }}　1行に1件。日付は 2026-10-05・2026/10/5・令和8年10月5日 のどれで書いてもよい（保存すると 2026-10-05 にそろう）。Excel からコピーして貼り付けると、ほかの欄にも分けて入る。空欄だけの行は保存しない。日付・承諾・判断は、技術者が確かめたものだけを書く。{{ hint }}</p>
 {% for col in cols %}{% if col.choices %}<datalist id="c{{ loop.index0 }}">{% for x in col.choices %}<option value="{{ x }}"></option>{% endfor %}</datalist>{% endif %}{% endfor %}
 <form method="post" action="/p/{{ folder | urlencode }}/table" data-unsaved data-table-form>

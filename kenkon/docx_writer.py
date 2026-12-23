@@ -26,7 +26,7 @@ from docx.shared import Mm, Pt, RGBColor
 
 from .ledger import Ledger
 from .captions import LINE as TABLE_TITLE
-from .flow import MARK as FLOW_MARK
+from .flow import start_of as flow_start
 from .photofig import IMAGE
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -287,10 +287,10 @@ def _borders(table) -> None:
     tblPr.append(b)
 
 
-def _flow(doc: Document, rows: list[list[str]], font: str | None) -> None:
+def _flow(doc: Document, rows: list[list[str]], font: str | None, start: str) -> None:
     """業務のフローチャート（flow.py）。罫線の表で描く：左に照査・資料、中央に作業、右に打合せ。Word の中で文字を直せる。"""
-    from .flow import START, numbered, split
-    steps = [["", START, "", ""]] + [(r + [""] * 4)[:4] for r in rows]
+    from .flow import numbered, split
+    steps = [["", start, "", ""]] + [(r + [""] * 4)[:4] for r in rows]
     sec = doc.sections[-1]
     k = min(1.0, (sec.page_width - sec.left_margin - sec.right_margin) / Mm(160))
     widths = [Mm(w * k) for w in (32, 9, 72, 9, 38)]
@@ -348,7 +348,8 @@ def _flow(doc: Document, rows: list[list[str]], font: str | None) -> None:
         row.height = Mm(6.5)      # これより低くしない（文字が多ければ広がる）
         left, name, parts, right = steps[i // 2]
         edge = i == 0 or i == len(table.rows) - 1
-        write(cells[2], [name, *numbered(split(parts))], bold=True, left=True)
+        items = numbered(split(parts))
+        write(cells[2], [name, *items], bold=True, left=len(items) > 1)
         box(cells[2], "D9E2F3" if edge else "F2F2F2")
         if left:
             write(cells[0], split(left))
@@ -496,7 +497,7 @@ def markdown_to_docx(markdown: str, out_path: str | Path, ledger: Ledger | None 
 
     lines = markdown.splitlines()
     i = 0
-    flow = False         # 次の表をフローチャートとして描く
+    flow = ""            # 次の表をフローチャートとして描くときの、初めの枠の言葉
     para: list[str] = []
 
     def flush():
@@ -515,9 +516,9 @@ def markdown_to_docx(markdown: str, out_path: str | Path, ledger: Ledger | None 
         elif stripped == "<!-- pagebreak -->":
             flush()
             doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
-        elif stripped == FLOW_MARK:
+        elif start := flow_start(stripped):
             flush()
-            flow = True
+            flow = start
         elif stripped.startswith("<!--"):
             flush()  # その他のコメントは出力しない
         elif stripped.startswith("#"):
@@ -568,10 +569,10 @@ def markdown_to_docx(markdown: str, out_path: str | Path, ledger: Ledger | None 
                     rows.append(_split_row(lines[i]))
                 i += 1
             if rows and flow:
-                _flow(doc, rows[1:], bfont)
+                _flow(doc, rows[1:], bfont, flow)
             elif rows:
                 _table(doc, rows, styled)
-            flow = False
+            flow = ""
             continue
         elif stripped.startswith(("- ", "* ", "・")):
             flush()

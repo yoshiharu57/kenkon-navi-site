@@ -283,6 +283,7 @@ class PlanCheckError(ValueError):
 def run(project_dir: str | Path) -> Result:
     from . import ledger, submittals
     from .hikari import fill_tokens
+    from .review_plan import clean      # ひな形の案内文（Word に入らない）の言葉は、書いたものに数えない
     project = Path(project_dir)
     led = ledger.load(project)
     plan = find_plan(project)
@@ -292,7 +293,7 @@ def run(project_dir: str | Path) -> Result:
     from . import schedule, staff
     # 〔業務組織計画〕〔打合せ計画〕 は業務台帳（体制・打合せ）から作る表になるので、表を入れて見る
     from . import roadwork
-    text = schedule.expand_meetings(staff.expand(fill_tokens(plan.read_text(encoding="utf-8-sig"), led), project, led), project, led)
+    text = schedule.expand_meetings(staff.expand(fill_tokens(clean(plan.read_text(encoding="utf-8-sig")), led), project, led), project, led)
     text = roadwork.expand(text, project, led)   # 〔業務内容の条〕 は業務台帳の業務内容に当たる条の項目の表になる
     from . import plantables
     text = plantables.expand(text, project, led)   # 〔業務概要〕〔連絡体制〕 なども業務台帳から作る表になる

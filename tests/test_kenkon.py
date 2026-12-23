@@ -4403,7 +4403,7 @@ def test_outline_prefill_safety_contact_other(sample):
     safety = "\n".join(outline.prefill("安全管理", p, led))
     assert "第1132条" in safety and "事故報告書" in safety and "[要確認：この業務の現地作業に応じた安全対策" in safety
     contact = "\n".join(outline.prefill("連絡体制（緊急時含む）", p, led))
-    assert contact.startswith("〔連絡体制〕") and "[要確認：緊急時" in contact
+    assert contact.startswith("〔連絡体制〕") and "〔緊急連絡体制〕" in contact
     from kenkon import plantables
     assert "| 受注者 | 株式会社ダイミック | 主任技術者 " in plantables.contact_markdown(p, led)
     assert outline.prefill("その他", p, led)[0] == "〔その他の事項〕"
@@ -6027,3 +6027,56 @@ def test_table_column_widths(tmp_path):
     out = markdown_to_docx("| No. | 資料名 |\n|---|---|\n| 1 | 仮名線測量業務委託 報告書 |\n", tmp_path / "a.docx")
     a, b = Document(str(out)).tables[0].rows[1].cells
     assert a.width * 3 < b.width
+
+
+def test_emergency_contacts(tmp_path):
+    """緊急時の連絡体制：連絡先の表と順番の図。発注者・受注者は業務台帳から、消防署などは技術者が書くまで [要確認]。"""
+    from docx import Document
+    from kenkon import emergency, ledger, outline, plancheck, review_plan
+    p = tmp_path / "design"
+    shutil.copytree(ROOT / "samples" / "design", p)
+    led = ledger.load(p)
+    led.data.update({"発注者": "架空県架空土木事務所", "監督職員": {"氏名": "架空 一郎", "電話": "000-111-2222"}})
+    led.data["体制"]["主任技術者"] = "仮名 二郎"
+    text = emergency.markdown(p, led)
+    assert "| 発注者（監督職員） | 架空県架空土木事務所 | 架空 一郎 | 000-111-2222 | [要確認：夜間・休日の連絡先] |" in text
+    assert "| 消防・救急 | [要確認：最寄りの消防署] |  | 119 |" in text and "[要確認：最寄りの救急病院]" in text
+    chart = text[text.index("<!--"):]
+    assert "[要確認" not in chart and "仮名 二郎" in chart and chart.index("主任技術者への連絡") < chart.index("監督職員への報告") < chart.index("事故報告書の提出")
+    res = emergency.run(p)
+    assert res.made and res.pending and (p / "drafts" / emergency.LIST_NAME).is_file()
+    with pytest.raises(emergency.EmergencyError):
+        emergency.run(p, draft=False)
+    emergency.write_list(p / "drafts" / emergency.LIST_NAME, [
+        emergency.Contact(emergency.OWNER, "甲事務所", "乙", "1", "2"), emergency.Contact(emergency.SELF, "丙社", "丁", "3", "4"),
+        emergency.Contact(emergency.FIRE, "仮名消防署", "", "119"), emergency.Contact(emergency.POLICE, "仮名警察署", "", "110")])
+    res = emergency.run(p, draft=False)
+    assert not res.made and res.pending == 0
+    table, chart = Document(str(res.path)).tables
+    assert table.rows[1].cells[1].text == "甲事務所" and chart.rows[0].cells[2].text == "事故・災害の発生"
+    assert "消防・救急 119" in chart.rows[2].cells[4].text and "丁" in chart.rows[4].cells[2].text and len(chart.rows) == 11
+    # ひな形・業務計画書
+    assert "〔緊急連絡体制〕" in outline.prefill("緊急時連絡体制", p, led) and "〔緊急連絡体制〕" in outline.prefill("連絡体制", p, led)
+    out = review_plan.render("〔表題：緊急時の連絡先〕\n\n〔緊急連絡体制〕\n\n〔業務フロー〕\n", p, led)
+    assert "表1" in out and "<!-- 業務フロー：事故・災害の発生 -->" in out and "<!-- 業務フロー -->" in out
+    (p / "drafts" / emergency.LIST_NAME).write_text("a\n1\n", encoding="utf-8")
+    assert emergency.markdown(p, led).startswith("[要確認：緊急時の連絡先")
+
+
+def test_bridge_targets(tmp_path):
+    """点検対象橋梁一覧：橋梁一覧の順。空欄は点検データの諸元、それもなければ [要確認]。業務台帳と橋数が違えば知らせる。"""
+    from kenkon import bridgetables, ledger, outline
+    p = tmp_path / "bridge"
+    shutil.copytree(ROOT / "samples" / "bridge", p)
+    assert "| 1 | サンプル橋 |" in bridgetables.targets_markdown(p)      # 一覧がなければ点検データの橋
+    (p / "bridge" / "橋梁一覧.csv").write_text("No.,橋梁名,路線名,橋長,架設年度\n1,仮名橋,町道1号線,12.5,\n2,サンプル橋,,,\n", encoding="utf-8-sig")
+    text = bridgetables.targets_markdown(p)
+    assert "| 1 | 仮名橋 | 町道1号線 | [要確認：所在地] | 12.5m |" in text and "| 2 | サンプル橋 | 町道サンプル線 |" in text
+    led = ledger.load(p)
+    assert "一覧は 2橋だが、業務台帳の業務内容は 1橋" in text
+    assert outline.prefill("点検対象橋梁一覧表", p, led)[0] == "〔点検対象橋梁一覧〕"
+    one = bridgetables.expand("〔点検対象橋梁一覧：仮名橋〕", p)
+    assert "仮名橋" in one and "サンプル橋" not in one and "一覧は" not in one
+    for f in (p / "bridge").iterdir():
+        f.unlink()
+    assert "別紙一覧表から写す" in bridgetables.targets_markdown(p)

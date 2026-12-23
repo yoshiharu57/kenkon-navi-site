@@ -1505,6 +1505,10 @@ def test_flow_table(web):
     page = taro.get(f"/p/{folder}/table", params=q).text
     assert "まだ保存していない案" in page and "data-row-up" in page and "道路詳細設計" in page and not (p / "drafts" / "業務フロー.csv").exists()
     assert "data-row-up" not in taro.get(f"/p/{folder}/table", params={"path": "drafts/使用する技術基準.csv"}).text
+    page = taro.get(f"/p/{folder}/table", params={"path": "drafts/緊急連絡先.csv"}).text
+    assert "標準の区分から作った" in page and "救急病院" in page and not (p / "drafts" / "緊急連絡先.csv").exists()
+    r = taro.post(f"/p/{folder}/run/emergency", data={"csrf": csrf}, follow_redirects=True)
+    assert "緊急連絡体制.docx を作成しました" in r.text and (p / "drafts" / "緊急連絡先.csv").is_file()
     r = taro.post(f"/p/{folder}/run/flow", data={"csrf": csrf}, follow_redirects=True)
     assert "業務フロー.docx を作成しました" in r.text and (p / "output" / "業務フロー.docx").is_file()
     assert "まだ保存していない案" not in taro.get(f"/p/{folder}/table", params=q).text

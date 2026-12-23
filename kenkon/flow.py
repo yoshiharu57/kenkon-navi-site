@@ -23,6 +23,7 @@ COLUMNS = ("作業", "内訳", "照査・資料", "打合せ・協議")
 TOKEN = "〔業務フロー〕"
 MARK = "<!-- 業務フロー -->"          # 次の表をフローチャートとして描く（docx_writer）
 START, END = "ＳＴＡＲＴ", "納品"
+_MARK = re.compile(r"^<!-- 業務フロー(?:：(.+?))? -->$")
 _CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
 
 
@@ -48,6 +49,17 @@ class Result:
     made: bool                       # 今回、案から一覧を作った
     source: str = ""
     notes: list[str] = field(default_factory=list)
+
+
+def mark(start: str) -> str:
+    """初めの枠の言葉を START から変えた印（緊急時の連絡の「事故・災害の発生」など）。"""
+    return f"<!-- 業務フロー：{start} -->"
+
+
+def start_of(line: str) -> str:
+    """フローチャートの印なら、初めの枠の言葉。印でなければ空。"""
+    m = _MARK.match(line)
+    return (m.group(1) or START) if m else ""
 
 
 def split(text: str) -> list[str]:

@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import flow, outline, tables, todo, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
+from . import emergency, flow, outline, tables, todo, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule
 from .docx_writer import markdown_to_docx
 
 
@@ -375,6 +375,14 @@ def cmd_flow(a):
     res = flow.run(_project(a.project), draft_mark=not a.final)
     print(f"業務のフローチャートを出力しました: {res.path}（作業 {len(res.steps)}件、{res.source}{'から案を作った' if res.made else ''}）" + ("" if a.final else "（下書き表示つき）"))
     print(f"  作業の順番、照査と打合せの時期は drafts/{flow.LIST_NAME} で技術者が直してください。業務計画書・報告書には 〔業務フロー〕 の印で入ります")
+    for w in res.notes:
+        print(f"  確認: {w}")
+
+
+def cmd_emergency(a):
+    res = emergency.run(_project(a.project), draft=not a.final)
+    print(f"緊急時の連絡体制を出力しました: {res.path}（連絡先 {len(res.contacts)}件、[要確認] {res.pending}件）" + ("" if a.final else "（下書き表示つき）"))
+    print(f"  連絡先は drafts/{emergency.LIST_NAME} に技術者が書いてください。業務計画書には 〔緊急連絡体制〕 の印で入ります")
     for w in res.notes:
         print(f"  確認: {w}")
 
@@ -973,6 +981,11 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
     s.set_defaults(func=cmd_flow)
+
+    s = sub.add_parser("emergency", help="緊急時の連絡体制（連絡先の表と、事故発生からの連絡の順番の図）を作る（共通仕様書 第1132条第8項）")
+    s.add_argument("project")
+    s.add_argument("--final", action="store_true", help="下書き表示を外す（技術者の確認後のみ）")
+    s.set_defaults(func=cmd_emergency)
 
     s = sub.add_parser("planchange", help="提出した業務計画書から業務台帳が変わった項目を一覧にする（変更業務計画書。共通仕様書 第1112条第3項）")
     s.add_argument("project")

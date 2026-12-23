@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-from .. import (basis, bridge, changes, conditions, ecodesign, env, envplan, flow, incidents, infosec, inquiries, liaison, loans, meeting_items, monthly,
+from .. import (basis, bridge, changes, conditions, ecodesign, emergency, env, envplan, flow, incidents, infosec, inquiries, liaison, loans, meeting_items, monthly,
                 photobook, planchange, privacy, repairs, sitework, subcontract, submittals, thirdparty)
 
 MAX_ROWS = 2000
@@ -53,6 +53,10 @@ TABLES = {t.name: t for t in (
     Table(flow.LIST_NAME, "業務のフローチャート", flow.COLUMNS, "flow", ALL, move=True,
           note="上から順に、START から納品までの作業になる。内訳・照査・打合せは「、」で区切ると分かれて並ぶ（内訳には①②がつく）。"
                "業務計画書・報告書の 〔業務フロー〕 が、Word にするときこの図になる。まだ一覧がなければ、特記仕様書などから作った案を出す。"),
+    Table(emergency.LIST_NAME, "緊急時の連絡先", emergency.COLUMNS, "emergency", ALL, {"区分": emergency.KINDS}, move=True,
+          note="事故・災害のときの連絡先。発注者・受注者の行は、空欄なら業務台帳（発注者・監督職員・主任技術者）と会社情報から入る。"
+               "最寄りの消防署・警察署・救急病院、管轄の労働基準監督署の名称と電話は、技術者が確かめて書く。"
+               "業務計画書の 〔緊急連絡体制〕 が、Word にするとき表と連絡の順番の図になる。"),
     Table(basis.LIST_NAME, "使用する技術基準と承諾", basis.COLUMNS, "basis"),
     Table(envplan.LIST_NAME, "調査計画と実施日", envplan.COLUMNS, "envplan", E),
     Table(meeting_items.LIST_NAME, "打合せの協議・指示事項", meeting_items.COLUMNS, "meetings", ALL,
