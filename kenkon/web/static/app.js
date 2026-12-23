@@ -51,8 +51,9 @@ document.querySelectorAll("[data-reload]").forEach(function (el) {
   }
   function show(hash) {
     var el = hash.length > 1 && document.getElementById(decodeURIComponent(hash.slice(1)));
-    var group = el && el.closest("details");
-    if (!group) { return; }
+    if (!el) { return; }
+    var group = el.closest("details");
+    if (!group) { el.scrollIntoView({ block: "center" }); return; }
     if (box && box.value) { box.value = ""; find(); }
     group.open = true;
     el.scrollIntoView({ block: "center" });

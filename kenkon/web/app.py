@@ -406,7 +406,7 @@ def project_page(request: Request, folder: str):
         bridges=[(f.relative_to(p).as_posix(), bridge._bridge_name_of(f) or f.name) for f in bridge.data_files(p)]
         if led.data.get("業務区分") == "橋梁点検" else [],
         quantity_files=[f.name for f in sorted((p / "quantities").glob("*.yaml"))] if led.data.get("業務区分") == "設計" else [],
-        progress=progress.steps(p, led), deadlines=progress.deadlines(p, led), history=store.read_audit(30, folder),
+        progress=(steps := progress.steps(p, led)), now=progress.now(steps), phases=progress.PHASES, deadlines=progress.deadlines(p, led), history=store.read_audit(30, folder),
         refs=_ranking(p)))
 
 

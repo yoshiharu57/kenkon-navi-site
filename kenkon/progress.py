@@ -35,6 +35,19 @@ class Step:
     def button(self) -> str:
         return BUTTONS.get(self.action, "")
 
+    @property
+    def phase(self) -> str:
+        """行う時期の目安（着手のとき／業務の途中／まとめ・提出）。"""
+        if self.label.startswith("設計図書の点検") or self.action in _FIRST or self.action == "docx" and "計画書" in self.label:
+            return FIRST
+        return LAST if self.action in _LAST or self.action == "docx" else MIDDLE
+
+
+FIRST, MIDDLE, LAST = PHASES = ("着手のとき", "業務の途中", "まとめ・提出")
+_FIRST = frozenset("ledger extract plancheck schedule flow emergency submittals basis conditions loans infosec roadwork".split())
+_LAST = frozenset("report check review delivery edelivery completion repairs deliverables results sensitive".split())
+NOW_MAX = 8        # 「いま行うこと」に出す数
+
 
 # 業務の画面のボタン名（web/actions.py と合わせる）。CLI では python -m kenkon <キー> に当たる
 BUTTONS = {
@@ -674,6 +687,13 @@ def steps(project: Path, led) -> list[Step]:
         s.append(Step("成果品のまとめ（ZIP）", CHECK if listed else TODO,
                       "成果品一覧.xlsx の指摘を直す（下書き表示・[要確認] の残りなど）" if listed else "まだ作っていません", "delivery"))
     return s
+
+
+def now(items: list[Step]) -> list[Step]:
+    """いま行うこと：要確認のものと、まだのものが残っているいちばん早い時期の「未」（時期は目安。順番は手順の並びのまま）。"""
+    todo = [s for s in items if s.status == TODO]
+    early = next((ph for ph in PHASES if any(s.phase == ph for s in todo)), "")
+    return ([s for s in items if s.status == CHECK] + [s for s in todo if s.phase == early])[:NOW_MAX]
 
 
 def summary(items: list[Step]) -> dict[str, int]:

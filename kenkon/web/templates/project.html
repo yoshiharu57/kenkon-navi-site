@@ -12,13 +12,21 @@
   {% endfor %}</table>{% endif %}
   {% set active = progress | rejectattr('status', 'equalto', '対象外') | list %}
   {% set na = progress | selectattr('status', 'equalto', '対象外') | list %}
-  <p class="summary">{% for k, cls in [('済', 'ok'), ('要確認', 'warn'), ('未', 'todo')] %}<span class="tag {{ cls }}">{{ k }} {{ active | selectattr('status', 'equalto', k) | list | length }}</span> {% endfor %}</p>
-  <table class="list small progress">
-  {% for s in active %}<tr><td class="nowrap"><span class="tag {{ {'済': 'ok', '要確認': 'warn', '未': 'todo'}[s.status] }}">{{ s.status }}</span></td><td class="nowrap">{{ s.label }}</td><td>{{ s.detail }}{% if s.status in ('要確認', '未') and s.button %}<br><span class="next">→ <a href="#act-{{ s.action }}">「{{ s.button }}」</a></span>{% endif %}</td></tr>
+  {% macro row(s) %}<tr><td><span class="tag {{ {'済': 'ok', '要確認': 'warn', '未': 'todo'}[s.status] }}">{{ s.status }}</span></td><td>{{ s.label }}</td><td>{{ s.detail }}{% if s.status in ('要確認', '未') and s.button %}<br><span class="next">→ <a href="{{ '/p/' ~ (folder | urlencode) ~ '/ledger' if s.action == 'ledger' else '#act-' ~ s.action }}">「{{ s.button }}」</a></span>{% endif %}</td></tr>{% endmacro %}
+  <h3>いま行うこと</h3>
+  {% if now %}<table class="list small progress">
+  {% for s in now %}{{ row(s) }}
   {% endfor %}</table>
+  <p class="note">要確認のものと、まだのもののうち時期の早いものを{{ now | length }}件まで出している。順番と時期は目安で、実際の進め方は主任技術者が決める。</p>
+  {% else %}<p>要確認・未の手順はありません。</p>{% endif %}
+  <details class="na" data-keep="すべての手順"><summary>すべての手順（{% for k in ['済', '要確認', '未'] %}{{ k }} {{ active | selectattr('status', 'equalto', k) | list | length }}{% if not loop.last %}・{% endif %}{% endfor %}）</summary>
+  {% for ph in phases %}{% set mine = active | selectattr('phase', 'equalto', ph) | list %}{% if mine %}<h3>{{ ph }}</h3>
+  <table class="list small progress">
+  {% for s in mine %}{{ row(s) }}
+  {% endfor %}</table>{% endif %}{% endfor %}</details>
   {% if na %}<details class="na"><summary>この業務では今は対象外の手順（{{ na | length }}件）。起きたときや必要になったときに使う</summary>
   <table class="list small progress">
-  {% for s in na %}<tr><td class="nowrap"><span class="tag na">対象外</span></td><td class="nowrap">{{ s.label }}</td><td>{{ s.detail }}{% if s.button %}<br><span class="next">→ <a href="#act-{{ s.action }}">「{{ s.button }}」</a></span>{% endif %}</td></tr>
+  {% for s in na %}<tr><td><span class="tag na">対象外</span></td><td>{{ s.label }}</td><td>{{ s.detail }}{% if s.button %}<br><span class="next">→ <a href="#act-{{ s.action }}">「{{ s.button }}」</a></span>{% endif %}</td></tr>
   {% endfor %}</table></details>{% endif %}
   <p><a class="button" href="/p/{{ folder | urlencode }}/todo">下書きの [要確認] を1件ずつ埋める</a></p>
   {% if locmap_missing %}<p class="msg warn">位置図がまだ入っていない下書きがあります：{{ locmap_missing | join('、') }}。<a href="/p/{{ folder | urlencode }}/locmap">位置図を入れる</a></p>{% endif %}
@@ -75,7 +83,7 @@
   <p class="note">写真台帳は「写真」の画像を写真一覧（photos/写真台帳.csv）の順に並べる。一覧がなければ作り、新しい写真は末尾に足す。撮影日は写真の撮影情報から読む。説明・撮影場所は一覧の「編集」で書いてから、もう一度作る。</p>
   <p class="note">数量計算データ（quantities/*.yaml）では、式の代わりに<a href="/parts">数量計算の部品</a>（平均断面法・台形柱・長方形面積など）が使える。</p>
   </details>
-  <h3>下書き（Markdown）をWordにする</h3>
+  <h3 id="act-docx">下書き（Markdown）をWordにする</h3>
   {% if drafts %}
   <form method="post" action="/p/{{ folder | urlencode }}/run/docx" class="grid">
     <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -85,7 +93,7 @@
     <button class="span">Wordを作る</button>
   </form>
   {% else %}<p class="note">drafts/ に Markdown（.md）の下書きをアップロードすると選べます。下書きは「光AIで下書きを作る」か各自の Claude Code で作成します。</p>{% endif %}
-  <h3>発注者の様式（Excel）に差し込む</h3>
+  <h3 id="act-form">発注者の様式（Excel）に差し込む</h3>
   {% if form_defs %}
   <form method="post" action="/p/{{ folder | urlencode }}/run/form" class="grid">
     <input type="hidden" name="csrf" value="{{ csrf }}">

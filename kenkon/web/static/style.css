@@ -57,14 +57,14 @@ table.list { width: 100%; border-collapse: collapse; background: #fff; margin-bo
 table.list th { background: var(--navy); color: #fff; font-weight: normal; text-align: left; }
 table.list th, table.list td { border: 1px solid var(--line); padding: 6px 8px; vertical-align: top; }
 table.small { font-size: 13px; margin: 6px 0; }
-.tag { padding: 1px 8px; border-radius: 10px; font-size: 12px; }
+.tag { white-space: nowrap; padding: 1px 8px; border-radius: 10px; font-size: 12px; }
 .tag.ok { background: #e7f5ec; color: var(--ok); }
 .tag.err { background: #fdecea; color: var(--err); }
 .tag.warn { background: #fff4e0; color: var(--warn); }
 .tag.todo { background: var(--pale); color: var(--navy); }
 .tag.na { background: #f2f2f2; color: #777; }
-table.progress td:first-child { width: 4.5em; }
-table.progress td:nth-child(2) { width: 16em; }
+table.progress td:first-child { width: 5.5em; }
+table.progress td:nth-child(2) { width: 24em; }
 table.progress .next { color: var(--navy); font-size: 12px; }
 ul.issues { margin: 6px 0; padding-left: 20px; font-size: 13px; }
 ul.issues .err { color: var(--err); }
@@ -153,3 +153,19 @@ main:has(.with-paper){max-width:1760px}
 .top nav a,.top nav button,.brand{white-space:nowrap}
 @media (max-width:1200px){.top,.top nav{flex-wrap:wrap}}
 @media (max-width:760px){.grid{grid-template-columns:minmax(0,1fr)}}.grid>*{min-width:0}
+h3:target { background: var(--pale); }
+/* 狭い画面（スマートフォンなど）：表は枠の中で横に動かし、手順の表は1件ずつ縦に並べる */
+@media (max-width: 700px) {
+  header.top { flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px 14px; }
+  nav { flex-wrap: wrap; gap: 4px 14px; }
+  main { padding: 12px 10px 30px; }
+  .card { padding: 12px; }
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .actions { grid-template-columns: minmax(0, 1fr); }
+  table.list { display: block; overflow-x: auto; }
+  table.progress tbody, table.progress tr, table.progress td { display: block; }
+  table.progress tr { border: 1px solid var(--line); margin-bottom: 6px; padding: 4px 6px; }
+  table.progress td, table.progress td:nth-child(2) { border: 0; padding: 2px; width: auto; }
+  table.progress td:nth-child(2) { font-weight: bold; }
+  table.deadlines td:first-child, table.deadlines td:last-child { min-width: 10em; }
+}

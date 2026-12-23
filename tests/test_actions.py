@@ -42,8 +42,23 @@ def test_buttons_are_run_by_the_app():
     keys = {a[0] for _, acts in actions.GROUPS for a in acts}
     assert keys <= known, keys - known
     assert actions.FINAL <= keys and set(actions.PAGES) <= keys
-    # 進み具合の「次に使うボタン」のリンク先がある（docx・form は別の欄）
-    assert {k for k in progress.BUTTONS if k not in ("docx", "form", "ledger")} <= keys | {"upload"}, set(progress.BUTTONS) - keys
+    # 進み具合の「次に使うボタン」のリンク先がある（台帳は業務台帳の画面へ移る）
+    page = (BASE / "templates" / "project.html").read_text(encoding="utf-8")
+    there = keys | set(re.findall(r'id="act-(\w+)"', page))
+    assert set(progress.BUTTONS) - {"ledger"} <= there, set(progress.BUTTONS) - there
+
+
+def test_now():
+    S, T, C, D = progress.Step, progress.TODO, progress.CHECK, progress.DONE
+    items = [S("業務計画書（Word）", T, action="docx"), S("報告書（Word）", T, action="report"), S("現地作業の管理", T, action="sitework"),
+             S("整合チェック", C, action="check"), S("業務工程表", D, action="schedule"), S("設計図書の点検（疑義）", T, action="inquiries"),
+             S("修補", progress.NA, action="repairs"), S("設計業務成果概要書", T, action="docx")]
+    assert [s.phase for s in items[:3]] == [progress.FIRST, progress.LAST, progress.MIDDLE] and items[-1].phase == progress.LAST
+    assert [s.label for s in progress.now(items)] == ["整合チェック", "業務計画書（Word）", "設計図書の点検（疑義）"]
+    for s in items[:1] + items[5:6]:
+        s.status = D
+    assert [s.label for s in progress.now(items)] == ["整合チェック", "現地作業の管理"]
+    assert progress.now([S("a", D)]) == [] and len(progress.now([S(str(n), C) for n in range(20)])) == progress.NOW_MAX
 
 
 def test_rows_in(tmp_path):
