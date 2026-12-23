@@ -91,7 +91,7 @@ def test_unread_units_are_left_blank():
     rows = f"===== a.pdf p.1 =====\n{HEAD}\n道路詳細設計\t\t迷称\t\t1\n橋台詳細設計\t\t基\t\t1l\n護岸詳細設計\t\tkm\t\t\n樋管設計\t\t1式\t\t\n築堤詳細設計\t\t< m\t\t2\n"
     t = qtytable.from_text(rows, {1})
     assert [(r.unit, r.qty) for r in t.rows] == [("", 1), ("基", None), ("km", None), ("", 2)] and "護岸詳細設計（数量が読めない）" in qtytable.note(t) and "単位「迷称」" in qtytable.note(t) and "数量「1l」" in qtytable.note(t)
-    assert [r.item for r in qtytable.from_text(rows).rows] == ["道路詳細設計"]        # Excel の表なら、数量の読めない行は表の行ではないとみる
+    assert [r.item for r in qtytable.from_text(rows).rows] == ["道路詳細設計", "築堤詳細設計"]        # Excel の表なら、数量の読めない行は表の行ではないとみる
 
 
 def test_plain_excel_headings():
