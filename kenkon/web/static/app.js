@@ -124,5 +124,9 @@ document.querySelectorAll("form[data-crop]").forEach(function (form) {
   });
   ["pointerup", "pointercancel"].forEach(function (n) { area.addEventListener(n, function () { from = null; }); });
   form.addEventListener("input", draw);
+  form.querySelector("[data-crop-all]").addEventListener("click", function () {
+    ["x1", "y1", "x2", "y2"].forEach(function (n, i) { form.elements[n].value = i < 2 ? 0 : 100; });
+    draw();
+  });
   draw();
 });

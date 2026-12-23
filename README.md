@@ -66,7 +66,7 @@ python -m kenkon bridgestatus projects/<業務フォルダ>                 # �
 python -m kenkon env     projects/<業務フォルダ>                      # 確認種リストと重要種の照合（栃木県版レッドリスト2023）
 python -m kenkon redlist <レッドリストのExcelのフォルダ>               # 重要種リスト（redlist.csv）を作り直す
 python -m kenkon form    projects/<業務フォルダ> [差し込み定義] [--draft drafts/打合せ記録簿.md]  # 発注者の様式（Excel）に差し込む
-python -m kenkon locmap  projects/<業務フォルダ> input/設計書.pdf --page 3  # 設計書の PDF から位置図を切り出し、業務計画書・報告書の下書きに入れる
+python -m kenkon locmap  projects/<業務フォルダ> input/設計書.pdf --page 3  # 設計書の PDF から位置図を切り出し（見出し・ページ番号は除く）、業務計画書・報告書の下書きに入れる
 python -m kenkon captions projects/<業務フォルダ> [--style 図3.1] [--apply]  # 図・表の番号の形を選び、題のない表に題をつける
 python -m kenkon photos  projects/<業務フォルダ> [--final]            # 写真台帳（photos/写真台帳.csv の順、A4縦に3枚）
 python -m kenkon check   projects/<業務フォルダ>                      # 整合チェックと照査チェックリスト（Excel）。review/ の記入済みのものから記入を引き継ぐ

@@ -5687,7 +5687,7 @@ def test_locmap(sample):
     p = sample("design")
     pdf = p / "input" / "設計書.pdf"
     _map_pdf(pdf)
-    assert "input/設計書.pdf" in locmap.pdfs(p) and [x.no for x in locmap.pages(pdf)] == [1, 2, 3]
+    assert "input/設計書.pdf" in locmap.pdfs(p) and [x.no for x in locmap.pages(pdf)] == [2, 1, 3]
     whole = Image.open(BytesIO(locmap.cut(pdf, 2, trim=False)))
     assert whole.size == (1600, 2400)
     data = locmap.cut(pdf, 2)            # まわりの白いところを除く
@@ -5738,6 +5738,36 @@ def test_locmap(sample):
     assert locmap.place(p)[1][0].startswith("業務計画書：位置図を入れる節")
     assert "書き換えられている" in locmap.place(p, {"業務計画書": "業務計画書.md|9|なし"})[1][0]
     assert locmap.place(p, {"業務計画書": "業務計画書.md|2|1. 方針"})[0] and "本文\n\n〔位置図〕\n\n## 2. 体制" in plan.read_text(encoding="utf-8")
+
+
+def test_locmap_area(tmp_path):
+    """スキャンした設計書（文字なし）から色のついた図のページを先に出し、見出しとページ番号を除いた範囲を案にする。"""
+    from PIL import Image, ImageDraw
+    from kenkon import locmap
+    def sheet(kind):
+        im = Image.new("RGB", (800, 1130), "white")
+        d = ImageDraw.Draw(im)
+        if kind == "表":
+            for y in range(80, 1000, 40):
+                d.text((80, y), "text text text text text", fill="black")
+        if kind == "地図":
+            d.rectangle((60, 40, 200, 56), fill="black")           # 見出し
+            d.rectangle((100, 200, 700, 900), outline="black", width=3)
+            for x in range(120, 700, 30):
+                d.line((x, 210, x - 15, 890), fill="green", width=2)
+            d.ellipse((300, 400, 380, 480), outline="red", width=4)
+            d.rectangle((390, 1080, 410, 1092), fill="black")      # ページ番号
+        return im
+    pdf = tmp_path / "設計書.pdf"
+    first, *rest = [sheet(k) for k in ("表", "表", "地図", "白")]
+    first.save(pdf, save_all=True, append_images=rest)
+    ps = locmap.pages(pdf)
+    assert [(x.no, x.likely) for x in ps] == [(3, True), (1, False), (2, False), (4, False)]
+    x1, y1, x2, y2 = locmap.figure_area(pdf, 3)
+    assert 11 < x1 <= 12.5 and 16.5 < y1 <= 17.7 and 87.5 <= x2 < 89 and 79.6 <= y2 < 81
+    side = locmap.figure_area(pdf, 3, 90)
+    assert side[2] - side[0] < 65 and side[3] - side[1] > 70       # 回した向きでの範囲
+    assert locmap.figure_area(pdf, 1) is None and locmap.figure_area(pdf, 4) is None       # 文章だけ・白紙は案を出さない
 
 
 def test_captions(tmp_path, capsys):

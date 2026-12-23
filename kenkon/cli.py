@@ -612,17 +612,19 @@ def cmd_locmap(a):
                 sys.exit(f"エラー: ファイルがありません: {a.source}")
             if src.suffix.lower() == ".pdf" and not a.page:
                 for pg in locmap.pages(src)[:20]:
-                    print(f"  p.{pg.no}  {pg.word or ('文字なし' if not pg.chars else '')}")
-                print("--page でページを選んでください（「位置図」などの言葉があるページが先）")
+                    print(f"  p.{pg.no}  {pg.word or ('色のついた図（文字なし）' if pg.likely else '文字なし' if not pg.chars else '')}")
+                print("--page でページを選んでください（「位置図」などの言葉・色のついた図があるページが先）")
                 return
             if src.suffix.lower() == ".pdf":
-                box = [float(v) for v in a.area.split(",")] if a.area else [0, 0, 100, 100]
+                box = [float(v) for v in a.area.split(",")] if a.area else locmap.figure_area(src, a.page, a.rotate) or [0, 0, 100, 100]
                 if len(box) != 4:
                     raise ValueError("--area は 左,上,右,下（％）で書いてください")
                 name = locmap.store(p, locmap.NAME, locmap.cut(src, a.page, box, a.rotate), ".png", f"{src.name} p.{a.page}")
             else:
                 name = locmap.store(p, locmap.NAME, src.read_bytes(), src.suffix.lower(), src.name)
             print(f"位置図を入れました: figures/{name}")
+            if src.suffix.lower() == ".pdf" and not a.area:
+                print(f"  切り出した範囲（目安）: {','.join(f'{v:g}' for v in box)}。違うときは --area で指定してください（ページ全体は 0,0,100,100）")
         if not locmap.current(p):
             sys.exit("エラー: 位置図がありません（設計書の PDF か画像を指定してください）")
         done, notes = locmap.place(p)
@@ -841,7 +843,7 @@ def main(argv=None):
     s.add_argument("project")
     s.add_argument("source", nargs="?", help="input/設計書.pdf など（省略時は、いまの位置図を下書きに入れるだけ）")
     s.add_argument("--page", type=int, default=0, help="PDF のページ（省略時はページの候補を出す）")
-    s.add_argument("--area", help="切り出す範囲（左,上,右,下。％。例：5,10,95,80）")
+    s.add_argument("--area", help="切り出す範囲（左,上,右,下。％。例：5,10,95,80。省略時は見出し・ページ番号を除いた図の範囲を探す）")
     s.add_argument("--rotate", type=int, default=0, choices=(0, 90, 180, 270))
     s.set_defaults(func=cmd_locmap)
 

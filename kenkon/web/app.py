@@ -1052,13 +1052,13 @@ def locmap_pdf(request: Request, folder: str, file: str, page: int = 0, rotate: 
     target = _pdf(p, file)
     try:
         found = [] if page else locmap.pages(target)
-        if page:
-            locmap.render(target, page, 50)
+        area = locmap.figure_area(target, page, rotate) if page else None
     except locmap.LocmapError as e:
         return _redirect(f"/p/{quote(folder)}/locmap", str(e), "err")
     start = max(0, start)
     return templates.TemplateResponse(request, "locmap_pdf.html", _ctx(
-        request, folder=folder, file=file, page=page, rotate=rotate % 360 // 90 * 90, pages=found[start:start + 24], start=start, total=len(found), name=locmap.NAME))
+        request, folder=folder, file=file, page=page, rotate=rotate % 360 // 90 * 90, pages=found[start:start + 24], start=start, total=len(found), name=locmap.NAME,
+        area=area or (0, 0, 100, 100), found_area=area is not None))
 
 
 @app.get("/p/{folder}/locmap/image")
