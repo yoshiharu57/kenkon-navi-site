@@ -38,8 +38,21 @@ button.link { background: none; color: inherit; padding: 0; text-decoration: und
 button.link.danger { color: var(--err); }
 form.inline { display: inline; }
 form.inline label { align-items: flex-start; }
-.actions { display: flex; flex-direction: column; gap: 8px; }
-.actions button { width: 100%; text-align: left; }
+.actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.actions form { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; font-size: 13px; }
+.actions form:target { border-color: var(--blue); background: var(--pale); }
+.actions button { text-align: left; font-size: 14px; }
+.actions .note { display: block; margin: 4px 0; }
+.actions .write { display: block; margin: 4px 0; }
+.actions .write a { margin-right: 4px; }
+.actions form label.check { margin-top: 2px; }
+.actions select { max-width: 100%; }
+.actions [hidden], details.group[hidden] { display: none; }
+details.group { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: 8px 0; }
+details.group h3 { display: inline; margin: 0; }
+details.group .actions { margin-top: 10px; }
+.find input { max-width: 420px; }
+@media (max-width: 900px) { .actions { grid-template-columns: 1fr; } }
 table.list { width: 100%; border-collapse: collapse; background: #fff; margin-bottom: 16px; }
 table.list th { background: var(--navy); color: #fff; font-weight: normal; text-align: left; }
 table.list th, table.list td { border: 1px solid var(--line); padding: 6px 8px; vertical-align: top; }

@@ -10,6 +10,59 @@ document.addEventListener("change", function (e) {
 document.querySelectorAll("[data-reload]").forEach(function (el) {
   window.setTimeout(function () { window.location.reload(); }, Number(el.getAttribute("data-reload")) * 1000);
 });
+// 業務の画面：まとまりの開け閉めを覚える（このブラウザの中だけ）、リンク先のボタンがあるまとまりを開く、言葉でボタンをさがす
+(function () {
+  function read(key) { try { return window.localStorage.getItem(key); } catch (e) { return null; } }
+  function save(key, value) { try { window.localStorage.setItem(key, value); } catch (e) { /* 覚えられなくても使える */ } }
+  var kept = Array.from(document.querySelectorAll("details[data-keep]"));
+  var finding = false;
+  function restore(d) { d.open = read("open:" + d.getAttribute("data-keep")) === "1"; }
+  kept.forEach(function (d) {
+    restore(d);
+    d.querySelector("summary").addEventListener("click", function () {      // 人が開け閉めしたときだけ覚える（この時点では開け閉めの前）
+      if (!finding) { save("open:" + d.getAttribute("data-keep"), d.open ? "0" : "1"); }
+    });
+  });
+  var box = document.querySelector("[data-find]");
+  var said = document.querySelector("[data-find-said]");
+  function plain(text) { return text.normalize("NFKC").toLowerCase(); }
+  function find() {
+    var words = plain(box.value).split(/\s+/).filter(Boolean);
+    var count = 0;
+    finding = words.length > 0;
+    document.querySelectorAll("details.group").forEach(function (g) {
+      var hits = 0;
+      g.querySelectorAll(".actions > form").forEach(function (f) {
+        var text = plain(f.textContent);
+        var hit = words.every(function (w) { return text.indexOf(w) >= 0; });
+        f.hidden = !hit;
+        if (hit) { hits += 1; }
+      });
+      g.hidden = hits === 0;
+      if (finding) { g.open = hits > 0; } else { restore(g); }
+      count += hits;
+    });
+    said.textContent = finding ? (count ? count + "件" : "見つかりません。ほかの言葉でさがしてください") : "";
+  }
+  if (box) {
+    box.addEventListener("input", find);
+    box.addEventListener("keydown", function (e) { if (e.key === "Escape") { box.value = ""; find(); } });
+    if (box.value) { find(); }
+  }
+  function show(hash) {
+    var el = hash.length > 1 && document.getElementById(decodeURIComponent(hash.slice(1)));
+    var group = el && el.closest("details");
+    if (!group) { return; }
+    if (box && box.value) { box.value = ""; find(); }
+    group.open = true;
+    el.scrollIntoView({ block: "center" });
+  }
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest && e.target.closest('a[href^="#act-"]');
+    if (a) { window.setTimeout(function () { show(a.getAttribute("href")); }, 0); }
+  });
+  show(window.location.hash);
+})();
 // 書きかけのまま離れるときに知らせる（[要確認] を埋める画面）
 document.querySelectorAll("form[data-unsaved]").forEach(function (form) {
   var dirty = false;

@@ -218,7 +218,7 @@ def test_photobook_from_browser(web):
     assert ws["D5"].value == "起点部の現況" and ws["D2"].value == "令和8年11月2日"
     # 業務の画面に進み具合が出る
     page = taro.get(f"/p/{folder}").text
-    assert "進み具合" in page and "写真台帳.xlsx" in page and "→ <a href=\"#act-schedule\">「業務工程表を作る」</a>" in page and page.count("<h3>書類をつくる</h3>") == 1 and 'id="act-submittals"' in page
+    assert "進み具合" in page and "写真台帳.xlsx" in page and "→ <a href=\"#act-schedule\">「業務工程表を作る」</a>" in page and page.count("<h3>はじめに（資料・業務計画書・工程）</h3>") == 1 and 'id="act-submittals"' in page
     assert "<h3>起きたときに記録する（変更・協議・再委託・事故）</h3>" in page and 'id="act-incidents"' in page
     assert "今は対象外の手順" in page and page.index("今は対象外の手順") < page.index("修補（検査職員の指示）")
     # 契約日を入れると業務一覧に業務計画書の提出期限が出る

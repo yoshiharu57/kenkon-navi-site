@@ -22,14 +22,13 @@
   {% endfor %}</table></details>{% endif %}
   <p><a class="button" href="/p/{{ folder | urlencode }}/todo">下書きの [要確認] を1件ずつ埋める</a></p>
   {% if locmap_missing %}<p class="msg warn">位置図がまだ入っていない下書きがあります：{{ locmap_missing | join('、') }}。<a href="/p/{{ folder | urlencode }}/locmap">位置図を入れる</a></p>{% endif %}
-  <details class="na"><summary>記録の表に書く（{{ record_tables | length + record_forms | length + 4 }}種類。画面の表でそのまま書ける）</summary>
-  <p class="record-links"><a href="/p/{{ folder | urlencode }}/schedule">業務工程（作業・打合せ・照査の日）</a> <a href="/p/{{ folder | urlencode }}/delivery">成果品の構成（名称・部数・ファイル）</a> <a href="/p/{{ folder | urlencode }}/locmap">位置図（設計書の PDF から業務計画書・報告書へ）</a> <a href="/p/{{ folder | urlencode }}/captions">図・表の番号と題（図3.1・表3.1 など）</a> <a href="/p/{{ folder | urlencode }}/photos">写真の説明（写真を見ながら書く）</a> {% for f in record_forms %}<a href="/p/{{ folder | urlencode }}/form/{{ f.name }}">{{ f.title }}</a> {% endfor %}{% for t in record_tables %}<a href="/p/{{ folder | urlencode }}/table?path={{ t.path | urlencode }}">{{ t.label }}</a> {% endfor %}</p>
+  <details class="na" data-keep="記録の表に書く"><summary>記録の表に書く（{{ actions | map(attribute='links') | map('length') | sum - quantity_files | length }}種類。画面の表でそのまま書ける。数字は書いてある行の数）</summary>
+  {% for g in actions if g.links %}<p class="record-links"><strong>{{ g.title }}</strong><br>{% for x in g.links if not x.label.endswith('.yaml') %}<a href="{{ x.url }}">{{ x.label }}{% if x.rows %} <small class="tag ok">{{ x.rows }}行</small>{% endif %}</a> {% endfor %}</p>{% endfor %}
   {% if quantity_files %}<p class="record-links"><strong>数量計算データ：</strong> {% for n in quantity_files %}<a href="/p/{{ folder | urlencode }}/quantity?path={{ ('quantities/' ~ n) | urlencode }}">{{ n }}</a> {% endfor %}</p>{% endif %}
   {% if bridges %}<p class="record-links"><strong>橋梁点検の点検データ：</strong> {% for rel, name in bridges %}<a href="/p/{{ folder | urlencode }}/bridge?path={{ rel | urlencode }}">{{ name }}</a> {% endfor %}</p>{% endif %}</details>
   <p class="note">ファイルの有無と更新日時から機械的に調べた目安である。内容の良し悪しは判断しない（照査は照査技術者が行う）。「要確認」は、元のデータが成果より新しい・照査技術者の記入待ち・提出前の指摘が残っている、などの状態。</p>
 </section>
 
-<div class="cols">
 <section class="card">
   <h2>① 業務台帳</h2>
   {% set errs = issues | selectattr('level', 'equalto', 'エラー') | list %}
@@ -40,76 +39,19 @@
 
 <section class="card">
   <h2>② 計算・様式・チェック</h2>
-  {% set all3 = ['設計','橋梁点検','環境調査'] %}
-  {% set final_plain = ('schedule', 'flow', 'emergency', 'survey', 'compare', 'handover', 'estimate', 'construction', 'obstacles', 'recycling', 'improve', 'quantity', 'photos', 'meetings', 'loans', 'changes', 'extension', 'sitework', 'submittals', 'completion', 'repairs', 'subcontract', 'liaison', 'incidents', 'privacy', 'basis', 'planchange', 'envplan', 'inquiries', 'thirdparty', 'sensitive', 'bridgestatus', 'conditions', 'infosec', 'eco', 'results', 'deliverables', 'roadwork') %}
-  {% for group, acts in [
-      ('書類をつくる', [
-        ('extract', '発注者資料（PDF・Word・Excel）から文字を取り出す', all3),
-        ('schedule', '業務工程表を作る（Excel）', all3),
-        ('flow', '業務フローを作る（START から納品までの図。照査・打合せつき。Word）', all3),
-        ('survey', '現地踏査報告書を作る（現地踏査の記録と写真から。Word）', all3),
-        ('compare', '比較検討表を作る（比べる案を並べた表。工事費の比率を計算する。Word）', ['設計']),
-        ('improve', 'コスト縮減・新技術・生産性向上の検討の表を作る（縮減率を計算する。Word）', ['設計']),
-        ('recycling', 'リサイクル計画書を作る（建設資材利用計画・建設副産物搬出計画。Word）', ['設計']),
-        ('obstacles', '支障物件・埋設物の一覧を作る（支障の有無・対応・管理者との協議。Excel）', ['設計']),
-        ('handover', '申し送り事項を作る（今後の課題・留意事項。終わっていない協議事項などを候補に足す。Word）', all3),
-        ('emergency', '緊急時の連絡体制を作る（事故のときの連絡先と順番の図。現地に持って行く1枚。Word）', all3),
-        ('outline_plan', '参考の業務計画書の章立てから業務計画書のひな形を作る（第1112条の記載事項を補う）', all3),
-        ('plancheck', '業務計画書の記載事項を確かめる（第1112条）', all3),
-        ('quantity', '数量計算書を作る（Excel）', all3),
-        ('construction', '施工計画書を作る（計画工程表の日数を、数量と日当り施工量から計算する。Word）', ['設計']),
-        ('estimate', '概算工事費を作る（数量計算データの数量に協議した単価を掛ける。Word）', ['設計']),
-        ('bridge', '点検調書と国交省の点検記録様式1〜3を作る（Excel）', ['橋梁点検']),
-        ('bridgestatus', '橋ごとの点検の進み具合を作る（予定日・区分の確定・前回から5年）', ['橋梁点検']),
-        ('thirdparty', '第三者被害・応急措置の記録を作る（報告の要否を確かめる橋）', ['橋梁点検']),
-        ('envplan', '調査計画と実施状況を作る（Excel。確認記録と突き合わせ）', ['環境調査']),
-        ('env', '確認種リスト・重要種照合を作る（Excel）', ['環境調査']),
-        ('sensitive', '重要種の位置の確認（公開版に確認地点・座標が出ていないか）', ['環境調査']),
-        ('outline', '参考報告書の章立てから報告書の下書きのひな形を作る（見出しと [要確認] だけ。Word の参考報告書なら書式の見本も作る）', all3),
-        ('todo', '[要確認] の一覧表を作る（どの書類のどの節に何が残っているか。Excel）', all3),
-        ('tables', '表の差し込みを確かめる（〔設計条件〕〔業務工程表〕などが Word でどんな表になるか）', all3),
-        ('report', '報告書をまとめる（章の下書きを順に、目次つきWord）', all3),
-        ('photos', '写真台帳を作る（Excel、A4に3枚）', all3)]),
-      ('業務の管理（期限・打合せ・報告・現地作業・資料）', [
-        ('submittals', '提出書類の管理簿を作る（期限と提出日）', all3),
-        ('basis', '使用する技術基準の一覧を作る（監督職員の承諾。第1201条）', all3),
-        ('conditions', '設計条件の一覧を作る（監督職員の承諾。第1209条）', ['設計']),
-        ('eco', '環境配慮・維持管理の検討一覧を作る（第1212条・第1213条）', ['設計']),
-        ('conditions', '調査条件の一覧を作る（監督職員の承諾。第1207条）', ['環境調査', '橋梁点検']),
-        ('meetings', '打合せの協議・指示事項の処理一覧を作る（Excel）', all3),
-        ('inquiries', '質疑応答の記録を作る（質問・問合せと回答までの日数）', all3),
-        ('monthly', '履行状況報告書を作る（Excel、月ごと）', all3),
-        ('sitework', '現地作業の管理表を作る（休日・夜間の届出、身分証明書）', all3),
-        ('loans', '貸与資料の管理簿を作る（Excel）', all3),
-        ('privacy', '個人情報の管理台帳を作る（複製・返却等、従事者への周知）', all3),
-        ('infosec', '行政情報の流出防止対策の記録を作る（パソコン・媒体、移送、周知。第1136条）', all3)]),
-      ('起きたときに記録する（変更・協議・再委託・事故）', [
-        ('planchange', '業務計画書の変更を確かめる（変更業務計画書。第1112条第3項）', all3),
-        ('changes', '業務内容の変更対比表を作る（Excel、変更契約の協議用）', all3),
-        ('extension', '履行期間の変更を整理する（延長理由書・変更工程表）', all3),
-        ('liaison', '関係者との協議記録を作る（関係官公庁・地元関係者）', all3),
-        ('subcontract', '再委託の管理表を作る（区分・承諾・書面の契約）', all3),
-        ('incidents', '事故・一時中止等の記録を作る（安全確認表つき）', all3)]),
-      ('照査・成果品の提出・検査', [
-        ('roadwork', '業務内容を確かめる（設計：道路編・橋梁設計・河川構造物設計の設計種別と貸与資料、環境調査：環境影響評価・河川水辺環境調査の調査種別）', ['設計', '環境調査']),
-        ('deliverables', '設計種別の成果品一覧表と照らし合わせる（道路編 第6433条・第6517条・第6611条・第6716条・第6811条、河川編 第2323条）', ['設計']),
-        ('results', '調査業務の成果を確かめる（調査項目・写真・文献・成果品。第1210条）', ['環境調査', '橋梁点検']),
-        ('check', '整合チェック・照査チェックリストを作る', all3),
-        ('review', '照査報告書を作る（Word）', all3),
-        ('delivery', '成果品をまとめる（提出前の確認とZIP）', all3),
-        ('edelivery', '電子納品の事前確認（栃木県ガイドライン第11版。図面のレイヤ名・禁則文字も）', all3),
-        ('completion', '完了検査の準備表を作る（成果品と管理状況の記録）', all3),
-        ('repairs', '修補の管理表を作る（検査での修補の指示と完了の確認）', all3)])] %}
-  <h3>{{ group }}</h3>
+  <p class="find"><label>やりたいことの言葉でさがす<input type="search" data-find="actions" placeholder="例：工事費、打合せ、写真"></label> <span class="note" data-find-said></span></p>
+  {% for g in actions %}
+  <details class="group" data-keep="{{ g.title }}"><summary><h3>{{ g.title }}</h3> <small>{{ g.acts | length }}件</small></summary>
   <div class="actions">
-  {% for act, label, kinds in acts %}
-    {% if led.get('業務区分') in kinds %}
-    <form id="act-{{ act }}" method="post" action="/p/{{ folder | urlencode }}/run/{{ act }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ label }}</button>{% if act in final_plain %}<label class="check"><input type="checkbox" name="final" value="1"> 技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'report' %}<input name="title" placeholder="書名（空欄は台帳の成果品から）" size="22"><label class="check"><input type="checkbox" name="final" value="1"> 技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'monthly' %}<input name="stage" placeholder="報告月（例: 2026-11。空欄は今月）" size="26"><label class="check"><input type="checkbox" name="final" value="1"> 技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act == 'review' %}<input name="stage" placeholder="段階（例: 2。空欄は全段階）" size="22"><label class="check"><input type="checkbox" name="final" value="1"> 照査技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act in ('outline', 'outline_plan') and refs %}<label>参考報告書<select name="path"><option value="">（今回の業務に近いものを自動で選ぶ）</option>{% for rid, fname, pt, why in refs %}<option value="{{ rid }}" title="{{ why }}">{{ rid }}「{{ fname }}」（近さ {{ '%.1f' | format(pt) }}）</option>{% endfor %}</select></label>{% endif %}{% if act == 'bridge' %}<label class="check"><input type="checkbox" name="final" value="1"> 技術者が診断を確定した（国交省様式の「下書き」表示を外す）</label>{% endif %}</form>
-    {% endif %}
+  {% for act in g.acts %}
+    <form id="act-{{ act.key }}" method="post" action="/p/{{ folder | urlencode }}/run/{{ act.key }}"><input type="hidden" name="csrf" value="{{ csrf }}">
+      <button>{{ act.name }}</button>{% if act.note %}<span class="note">{{ act.note }}</span>{% endif %}
+      {% if act.links %}<span class="write">書くところ：{% for x in act.links %}<a href="{{ x.url }}">{{ x.label }}</a>{% if x.rows %}<small class="tag ok">{{ x.rows }}行</small>{% endif %} {% endfor %}</span>{% endif %}
+      {% if act.final %}<label class="check"><input type="checkbox" name="final" value="1"> 技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act.key == 'report' %}<input name="title" placeholder="書名（空欄は台帳の成果品から）" size="22"><label class="check"><input type="checkbox" name="final" value="1"> 技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act.key == 'monthly' %}<input name="stage" placeholder="報告月（例: 2026-11。空欄は今月）" size="26"><label class="check"><input type="checkbox" name="final" value="1"> 技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act.key == 'review' %}<input name="stage" placeholder="段階（例: 2。空欄は全段階）" size="22"><label class="check"><input type="checkbox" name="final" value="1"> 照査技術者が確認した（下書き表示を外す）</label>{% endif %}{% if act.key in ('outline', 'outline_plan') and refs %}<label>参考報告書<select name="path"><option value="">（今回の業務に近いものを自動で選ぶ）</option>{% for rid, fname, pt, why in refs %}<option value="{{ rid }}" title="{{ why }}">{{ rid }}「{{ fname }}」（近さ {{ '%.1f' | format(pt) }}）</option>{% endfor %}</select></label>{% endif %}{% if act.key == 'bridge' %}<label class="check"><input type="checkbox" name="final" value="1"> 技術者が診断を確定した（国交省様式の「下書き」表示を外す）</label>{% endif %}</form>
   {% endfor %}
-  </div>
+  </div></details>
   {% endfor %}
-  <p class="note">記録の表（drafts/*.csv・*.yaml）は、初めて押すと業務台帳からできる。「④ 資料・データ」の「編集」で技術者が記録を書いてから、もう一度押す。記入済みの行は書き換えない。</p>
+  <p class="note">記録の表（drafts/*.csv・*.yaml）は、初めて押すと業務台帳などからできる。ボタンの下の「書くところ」から技術者が記録を書いて、もう一度押す。記入済みの行は書き換えない。</p>
   <details><summary>ボタンごとの説明</summary>
   {% if led.get('業務区分') == '橋梁点検' %}<p class="note">国交省の点検記録様式（道路橋データベース登録用）には、健全性の診断の区分と技術的な評価（A/B/C）は「診断（技術者記入）」の値だけを差し込む。写真は「写真」に入れた画像を自動で貼る（全景写真は点検データの「全景写真」で指定）。貼れなかった写真は点検調書の「国交省様式への差し込み」シートに「未貼付」と出る。複数の橋は「橋梁点検データ」の橋梁一覧.csv（Excel で開ける）に橋を書いてボタンを押すと、1橋1つの点検データ（例 01_○○橋.yaml）ができる（記入済みのものは上書きしない）。1橋1ファイルにすると、橋ごとの調書・様式と、全橋の点検結果総括表（区分は確定したものだけ。未確定の橋は「未確定」。前回点検の区分と並べる）ができる。</p>{% endif %}
   <p class="note">成果品をまとめるときは、初めて押すと業務台帳の「成果品」から成果品の構成（delivery/成果品.yaml）ができる。ファイルを確かめて直し、もう一度押す。「下書き」の表示や [要確認] が残っているファイル、ファイルのない成果品があると ZIP は作らず、成果品一覧.xlsx に理由を出す。図面のPDF・CADなど建コンナビで作らないものは「成果品の構成」にアップロードして構成に書く。</p>
@@ -155,7 +97,6 @@
   {% endif %}
   <p class="note">業務台帳・会社情報・数量・点検データ・下書きの値を、発注者の様式のセルに書き込む（様式の罫線・書式はそのまま）。この業務だけの様式は、④ で「発注者の様式」に .xlsx をアップロードし、「差し込むセルを決める」で様式の見取り図を見ながら決める。</p>
 </section>
-</div>
 
 <section class="card">
   <h2>光AIで下書きを作る</h2>

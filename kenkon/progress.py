@@ -36,7 +36,7 @@ class Step:
         return BUTTONS.get(self.action, "")
 
 
-# 業務の画面のボタン名（project.html と合わせる）。CLI では python -m kenkon <キー> に当たる
+# 業務の画面のボタン名（web/actions.py と合わせる）。CLI では python -m kenkon <キー> に当たる
 BUTTONS = {
     "ledger": "台帳を開く",
     "extract": "発注者資料（PDF・Word・Excel）から文字を取り出す",
