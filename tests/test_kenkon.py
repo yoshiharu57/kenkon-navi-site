@@ -5827,6 +5827,13 @@ def test_captions(tmp_path, capsys):
     assert len(captions.fix(p, {r.key: r.guess for r in m.refs}, captions.digest(p))) == 2
     assert "比較は〔表番号：工法の比較〕、断面は〔図番号：b.png〕 のとおり。表9に" in f.read_text(encoding="utf-8")
     assert "比較は表2.1、断面は図2.1 のとおり。表9に" in docx_text(report.run(p).path)
+    # 続けて書いた番号の2つ目から・長音の「ー」・勾配・出典
+    f.write_text("# 第3章 まとめ\n\n表2.1、2と図ー2.1〜2.2、2次選定。すりつけ図 1/185。（設計公式集(ﾏﾆｭｱﾙ)表3-6より）\n", encoding="utf-8")
+    m = next(x for x in captions.mentions(p) if x.name == "報告書")
+    assert [(r.text, r.shown, r.outside) for r in m.refs] == [("表2.1", "表2.1", False), ("表2", "2", False), ("図ー2.1", "図ー2.1", False), ("図2.2", "2.2", False), ("表3-6", "表3-6", True)]
+    assert m.refs[2].guess == "〔図番号：b.png〕"
+    captions.fix(p, {m.refs[1].key: "〔表番号：工法の比較〕"})
+    assert "表2.1、〔表番号：工法の比較〕と図ー2.1" in f.read_text(encoding="utf-8")
     # 手で書いた題を印にすると、その番号を引いている本文も印になる（同じ番号の題が2つあれば直さない）
     f.write_text("# 第3章 まとめ\n\n条件は表3-1、結果は表3-2による。\n\n表3-1　条件\n\n| a |\n|---|\n\n表3-2 結果1\n\n| a |\n|---|\n\n表3-2 結果2\n\n| a |\n|---|\n", encoding="utf-8")
     assert not captions.problems(p)
@@ -5836,3 +5843,22 @@ def test_captions(tmp_path, capsys):
     ref.mkdir(parents=True)
     (ref / "a.txt").write_text("図 4.1 平面\n表－3．2　条件\n図4.2 縦断\n表に示す\n", encoding="utf-8")
     assert captions.ref_styles(tmp_path, "設計") == [("図3.1", ["架空_1"])]
+    # ひな形に引き継ぐ：参考報告書に十分な数があるときだけ。選んである形は変えない。いま作った下書きだけ
+    assert not captions.follow_ref(p, ref.parent, [plan])
+    (ref / "a.txt").write_text("".join(f"表ー{i}　条件{i}\n" for i in range(1, 6)), encoding="utf-8")
+    plan.write_text("# 業務計画書\n\n## 3. 業務概要\n\n〔業務概要〕\n", encoding="utf-8")
+    f.write_text("# 第3章 まとめ\n\n| a |\n|---|\n", encoding="utf-8")
+    said = captions.follow_ref(p, ref.parent, [plan])
+    assert len(said) == 1 and "1件に題の候補" in said[0] and captions.style(p) == "図3.1" and "〔表題" not in f.read_text(encoding="utf-8")
+    (p / captions.STYLE_FILE).unlink()
+    assert "「図-1」" in captions.follow_ref(p, ref.parent, [plan])[0] and captions.style(p) == "図-1"
+
+
+def test_reference_prepare_only(tmp_path):
+    """もう読み込んだ直後は、指定した参考報告書だけを読む（ひな形作りを速くする）。"""
+    from kenkon import references
+    for n in ("架空_1", "架空_2"):
+        d = tmp_path / "_参考報告書" / "設計" / n
+        d.mkdir(parents=True)
+    assert len(references.prepare(tmp_path).refs) == 2
+    assert [r.name for r in references.prepare(tmp_path, only="設計/架空_2").refs] == ["架空_2"]

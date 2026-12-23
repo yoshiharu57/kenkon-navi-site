@@ -185,7 +185,7 @@ def pages(text: str) -> list[tuple[int, list[str]]]:
     """pdftext の出力（===== 名前 p.N ===== の区切り）をページごとの行にする。"""
     out: list[tuple[int, list[str]]] = []
     for line in text.splitlines():
-        m = _MARK.match(line)
+        m = _MARK.match(line) if line.startswith("=====") else None
         if m:
             out.append((int(m.group("page")), []))
         elif out:
@@ -194,9 +194,11 @@ def pages(text: str) -> list[tuple[int, list[str]]]:
 
 
 def _is_toc(lines: list[str]) -> bool:
-    flat = [ln.replace(" ", "").replace("　", "") for ln in lines]
-    if any("目次" in ln for ln in flat[:5]):
+    if any("目次" in ln.replace(" ", "").replace("　", "") for ln in lines[:5]):
         return True
+    if not any("次" in ln for ln in lines):      # 先に軽く確かめる（本文のほとんどのページはここで終わる）
+        return False
+    flat = [ln.replace(" ", "").replace("　", "") for ln in lines]
     # 2段組みの目次で「目　次」がページの途中に出るとき：点線・ページ番号の行が多いページ
     return any(ln in ("目次", "＜目次＞", "<目次>") for ln in flat) and sum(1 for ln in lines if _TOC_LINE.search(ln)) >= 3
 
@@ -217,19 +219,19 @@ def _toc_pages(pg: list[tuple[int, list[str]]]) -> set[int]:
     return out
 
 
-def _hen(pg: list[tuple[int, list[str]]], pattern: re.Pattern | None = None) -> list[tuple[int, int, int, str]]:
+def _hen(pg: list[tuple[int, list[str]]], pattern: re.Pattern | None = None, tocs: set[int] | None = None) -> list[tuple[int, int, int, str]]:
     """「第n編」（pattern を渡せば「第n章」など）の見出し。本文に「第１編」の見出しがなく目次にだけあるとき
     （第１編が目次の次から始まる報告書）は補う。"""
     _HEN_ = pattern or _HEN
-    heads = _headings(pg, _HEN_, start=None)
+    tocs = _toc_pages(pg) if tocs is None else tocs
+    heads = _headings(pg, _HEN_, None, tocs)
     if not heads or heads[0][2] == 1:
-        chain = _headings(pg, _HEN_)
+        chain = _headings(pg, _HEN_, tocs=tocs)
         return chain if len(chain) >= 2 else []
     if heads[0][2] != 2 or len(heads) < 2:
         return []
     # 目次の「第１編 …」の題名と、目次の後の最初の本文の行
     title, k, first = "", 0, None
-    tocs = _toc_pages(pg)
     for page, lines in pg:
         toc = page in tocs
         for ln in lines:
@@ -260,19 +262,18 @@ def _tidy_title(title: str) -> str:
     return "".join(parts) if len(parts) > 1 and all(len(x) <= 2 for x in parts) else title
 
 
-def _headings(pg: list[tuple[int, list[str]]], pattern: re.Pattern, start: int | None = 1) -> list[tuple[int, int, int, str]]:
+def _headings(pg: list[tuple[int, list[str]]], pattern: re.Pattern, start: int | None = 1,
+              tocs: set[int] | None = None) -> list[tuple[int, int, int, str]]:
     """見出しの候補 (通し行番号, ページ, 番号, 題名)。目次のページと、ページ番号つきの目次の行は除く。
-    start：1, 2, 3 … と順に並ぶものを start から拾う（None なら最初に見つかった番号から）。"""
+    start：1, 2, 3 … と順に並ぶものを start から拾う（None なら最初に見つかった番号から）。tocs：目次のページ（もう調べてあれば渡す）。"""
     found, k = [], 0
-    tocs = _toc_pages(pg)
+    tocs = _toc_pages(pg) if tocs is None else tocs
     for page, lines in pg:
         toc = page in tocs
         for ln in lines:
             k += 1
-            if toc or _TOC_LINE.search(ln):
-                continue
-            m = pattern.match(ln)
-            if m:
+            m = None if toc else pattern.match(ln)
+            if m and not _TOC_LINE.search(ln):
                 n = _num(m.group("no"))
                 title = (m.group("title") or "").strip()
                 if "sub" in pattern.groupindex and m.group("sub"):
@@ -297,13 +298,14 @@ def _headings(pg: list[tuple[int, list[str]]], pattern: re.Pattern, start: int |
 def chapters(text: str) -> tuple[list[Chapter], list[list[str]]]:
     """章の一覧と、章ごとの本文（ページの区切りつき）。「第n章」がなければ「n. 題名」で分ける。"""
     pg = pages(text)
+    tocs = _toc_pages(pg)
     total = len(pg) or 1
     early = max(pg[0][0] if pg else 1, 1) + total * 0.3
     # 分け方の候補（上から順に優先）。報告書の終わりに綴じた概要書などにだけある「第n章」に引っぱられないよう、
     # 最初の見出しが報告書の前の3割にある分け方を先に使う
-    tries = [("編", False, lambda: _hen(pg)),                                   # 「第１編 …」
-             ("章", False, lambda: _hen(pg, _CHAPTER)),                         # 「第１章 …」（第１章が目次にだけあるときは補う）
-             ("章", False, lambda: _headings(pg, _SECTION_MARK)),                # 「§１．計画準備」
+    tries = [("編", False, lambda: _hen(pg, tocs=tocs)),                                   # 「第１編 …」
+             ("章", False, lambda: _hen(pg, _CHAPTER, tocs)),                         # 「第１章 …」（第１章が目次にだけあるときは補う）
+             ("章", False, lambda: _headings(pg, _SECTION_MARK, tocs=tocs)),                # 「§１．計画準備」
              ("章", True, lambda: _headings(_divider(pg), _NUMBERED))]           # 章の扉のページの「１．業務概要」
     found = []
     for unit_, div_, fn in tries:
@@ -312,12 +314,12 @@ def chapters(text: str) -> tuple[list[Chapter], list[list[str]]]:
             found.append((unit_, div_, h))
     pick = next((f for f in found if f[2][0][1] <= early), found[0] if found else None)
     if pick is None:
-        unit, divider, heads = "章", False, _headings(pg, _NUMBERED)
+        unit, divider, heads = "章", False, _headings(pg, _NUMBERED, tocs=tocs)
         # 「1.業務概要」が報告書の前の方から始まるなら、それで分ける
     else:
         unit, divider, heads = pick
         if heads[0][1] > early:
-            num = _headings(pg, _NUMBERED)
+            num = _headings(pg, _NUMBERED, tocs=tocs)
             if len(num) >= 2 and num[0][1] <= early:
                 unit, divider, heads = "章", False, num
     if len(heads) < 2:
@@ -671,11 +673,14 @@ def review_status(d: str | Path) -> dict:
     return {"reviewed": same, "changed": not same, "by": str(rec.get("見直した人") or ""), "date": str(rec.get("日付") or "")}
 
 
-def prepare(projects: str | Path, force: bool = False) -> Result:
+def prepare(projects: str | Path, force: bool = False, only: str = "") -> Result:
+    """参考報告書を読み込む（文字の取り出し・章分け・目次）。only：この「種類/参考業務」だけ。"""
     from . import pdftext
     r = ensure_root(projects)
     res = Result(r, [])
     for kind, d in ref_dirs(projects):
+        if only and only != f"{kind}/{d.name}":
+            continue
         res.notes += [f"{kind}/{d.name}：{n}" for n in merge_parts(d)]
         ref = Ref(kind, d.name, d)
         pdfs = pdftext.sources(d, TEXT_DIR)

@@ -893,10 +893,11 @@ def _project_stamp(project: Path) -> float:
 
 def choose(projects: Path, kind: str, ref: str = "", file: str = "", plan: bool = False,
            project: Path | None = None, why: list[str] | None = None,
-           ranked: list | None = None) -> tuple[references.Ref, references.Doc, list[str]]:
+           ranked: list | None = None, prepared: bool = False) -> tuple[references.Ref, references.Doc, list[str]]:
     """使う参考報告書と文書を選ぶ。ref は「種類/参考業務」か参考業務の名前、file はファイル名。
-    ref を指定しなければ、同じ業務区分の参考報告書のうち、今回の業務（project）に近いものを選ぶ（score）。"""
-    res = references.prepare(projects)
+    ref を指定しなければ、同じ業務区分の参考報告書のうち、今回の業務（project）に近いものを選ぶ（score）。
+    prepared：参考報告書をすべて読み込んだ直後なら、ref（種類/参考業務）だけを読む。"""
+    res = references.prepare(projects, only=ref if prepared else "")
     refs = res.refs
     if ref:
         k, _, n = ref.rpartition("/")
@@ -1100,7 +1101,7 @@ def sibling(project: Path, kind: str, used: str, heads: list[Heading]) -> tuple[
     if other is None:
         return "", []
     try:
-        r2, doc2, _ = choose(project.parent, kind, other[0], other[1], False, project=project)
+        r2, doc2, _ = choose(project.parent, kind, other[0], other[1], False, project=project, prepared=True)
     except Exception:
         return "", []
     from .docx_writer import company_info
@@ -1130,6 +1131,11 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
         done, _ = locmap.place(Path(project_dir), only=res.written)
         if done:
             res.notes.append(f"位置図を入れました：{'、'.join(done)}")
+    from . import captions
+    parts = res.ref.split("/")
+    d = references.root(Path(project_dir).parent) / parts[0] / parts[1] if len(parts) >= 3 else None
+    if d is not None and d.is_dir() and res.written:
+        res.notes += captions.follow_ref(Path(project_dir), d, res.written)
     return res
 
 

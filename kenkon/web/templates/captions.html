@@ -25,7 +25,7 @@
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="seen" value="{{ seen }}">
   {% for m in mentions %}<h3>{{ m.name }}</h3>
   <table class="list small"><thead><tr><th>本文</th><th>どの図・表のことか</th><th>ファイル</th></tr></thead><tbody>{% for r in m.refs %}<tr>
-    <td>{{ r.before }}<mark>{{ r.text }}</mark>{{ r.after }}</td>
+    <td>{{ r.before }}<mark>{{ r.shown }}</mark>{{ r.after }}</td>
     <td class="cap-title"><select name="r:{{ r.key }}" aria-label="{{ r.text }}"><option value="">（そのまま）</option>{% for no, title, token in m.choices %}<option value="{{ token }}"{% if token == r.guess %} selected{% endif %}>{{ no }}　{{ title }}</option>{% endfor %}</select>{% if r.outside %}<br><span class="note">基準・資料の図表らしい</span>{% elif not r.guess %}<br><span class="note">同じ番号の図・表が決まらない</span>{% endif %}</td>
     <td>{{ r.file }} {{ r.line + 1 }}行目</td></tr>{% endfor %}</tbody></table>{% endfor %}
   <p><button>選んだ番号を印に直す</button></p>

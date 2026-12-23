@@ -41,7 +41,7 @@ _HEAD = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*$", re.M)
 _CHAPTER = re.compile(r"第\s*(\d+(?:-\d+)?)\s*[章編]|§\s*(\d+)|(\d+)\s*[.)、]?\s+(?=\S)|(\d+)[.、](?=\D)")
 _SECTION = re.compile(r"(\d+(?:-\d+)?)\s*[.\-]\s*(\d+)(?![\d]|\s*[.\-]\s*\d)")
 # 手で書いた表の題（「表3.1 設計条件」）
-_BY_HAND = re.compile(r"^\s*\**\s*表\s*[-－‐]?\s*[0-9０-９]+(?:\s*[.．\-－‐]\s*[0-9０-９]+)*[\s　:：]+(\S.*?)\**\s*$")
+_BY_HAND = re.compile(r"^\s*\**\s*表\s*[-－‐ーｰ]?\s*[0-9０-９]+(?:\s*[.．\-－‐ーｰ]\s*[0-9０-９]+)*[\s　:：]+(\S.*?)\**\s*$")
 
 
 class CaptionError(ValueError):
@@ -67,7 +67,8 @@ def set_style(project: Path, name: str) -> None:
 
 
 def _norm(t: str) -> str:
-    return re.sub(r"[‐－―]", "-", unicodedata.normalize("NFKC", t)).strip()
+    t = re.sub(r"[‐－―]", "-", unicodedata.normalize("NFKC", t)).strip()
+    return re.sub(r"(?<=[図表真\d])(\s*)ー(?=\s*\d)", r"\1-", t)      # 「表ー１」（長音でつないだ番号）
 
 
 class Numberer:
@@ -319,11 +320,14 @@ def _write(f: Path, raw: bytes, lines: list[str]) -> None:
 
 # ---- 本文に直接書いた番号 ----
 
-_REFNO = re.compile(r"(?<![一-龥々〔])(図|表|写真)\s*[-－‐]?\s*[0-9０-９]+(?:\s*[.．\-－‐]\s*[0-9０-９]+)*"
-                    r"(?!\s*[.．\-－‐]?\s*[0-9０-９]|\s*(?:枚|つ|面|点|箇所|か所|カ所|件|種|葉|部|案|回|倍|%|％|[a-zA-Z]))")
+_REFNO = re.compile(r"(?<![一-龥々〔])(図|表|写真)\s*[-－‐ーｰ]?\s*[0-9０-９]+(?:\s*[.．\-－‐ーｰ]\s*[0-9０-９]+)*"
+                    r"(?!\s*[.．\-－‐ーｰ]?\s*[0-9０-９]|\s*[/／]\s*[0-9０-９]|\s*(?:枚|つ|面|点|箇所|か所|カ所|件|種|葉|部|案|回|倍|%|％|[a-zA-Z]))")
+# 「写真7,8」「図1〜3」の2つ目から
+_MORE = re.compile(r"\s*(?:[、,，〜～~・]|及び|と)\s*([0-9０-９]+(?:[.．\-－‐][0-9０-９]+)*)"
+                   r"(?!\s*[.．\-－‐/／]?\s*[0-9０-９]|\s*(?:枚|つ|面|点|箇所|か所|カ所|件|種|葉|部|案|回|倍|次|年|月|日|章|節|号|段|人|橋|径間|%|％|[a-zA-Zａ-ｚ]))")
 _SKIP = re.compile(r"〔[^〔〕\n]*〕|\[要確認[^\]]*\]|<!--.*?-->|`[^`]*`|!?\[[^\]]*\]\([^)]*\)")
 # 「道路構造令の表3」のような、基準・資料の図表らしい言葉（すぐ前の30文字）
-_OUTSIDE = re.compile(r"(?:仕様書|要領|基準|指針|示方書|便覧|マニュアル|ガイドライン|手引き?|構造令|文献|解説|告示|省令|通達|カタログ|計算書|貸与資料)[^。]{0,30}$")
+_OUTSIDE = re.compile(r"(?:仕様書|要領|基準|指針|示方書|便覧|マニュアル|ﾏﾆｭｱﾙ|公式集|出典|引用|ガイドライン|手引き?|構造令|文献|解説|告示|省令|通達|カタログ|計算書|貸与資料)[^。]{0,30}$")
 
 
 @dataclass
@@ -332,7 +336,8 @@ class Direct:
     line: int
     start: int
     end: int
-    text: str            # 「表2-7」
+    text: str            # 「表2-7」（「写真7,8」の8は「写真8」）
+    shown: str           # 下書きの文字のまま（「8」）
     before: str
     after: str
     outside: bool        # 基準・資料の図表らしい
@@ -349,7 +354,7 @@ class Direct:
 
 def _key(text: str) -> str:
     """「表－２．７　題」「表 2-7」→「表2.7」（書き方の違いをそろえて比べる）。"""
-    m = re.match(r"(図|表|写真)-?(\d+(?:[.\-]\d+)*)", re.sub(r"[\s*]", "", _norm(re.sub(r"(?<=[0-9０-９])[\s　:：]+(?=[^\s.．\-－‐])", "|", text, count=1))))
+    m = re.match(r"(図|表|写真)-?(\d+(?:[.\-]\d+)*)", re.sub(r"[\s*]", "", _norm(re.sub(r"(?<=[0-9０-９])[\s　:：]+(?=[^\s.．\-－‐ーｰ])", "|", text, count=1))))
     return m.group(1) + m.group(2).replace("-", ".") if m else ""
 
 
@@ -358,7 +363,7 @@ def _hand_titles(f: Path) -> list[str]:
     return [ln.strip() for ln in _read(f).splitlines() if len(ln.strip()) <= 60 and _HAND_LINE.match(ln)]
 
 
-_HAND_LINE = re.compile(r"^\s*\**\s*(?:図|表|写真)\s*[-－‐]?\s*[0-9０-９]+(?:\s*[.．\-－‐]\s*[0-9０-９]+)*[\s　:：]+[^\s。]+[^。]*$")
+_HAND_LINE = re.compile(r"^\s*\**\s*(?:図|表|写真)\s*[-－‐ーｰ]?\s*[0-9０-９]+(?:\s*[.．\-－‐ーｰ]\s*[0-9０-９]+)*[\s　:：]+[^\s。]+[^。]*$")
 
 
 def _direct(b: Book) -> list[Direct]:
@@ -369,8 +374,14 @@ def _direct(b: Book) -> list[Direct]:
                 continue
             shown = _SKIP.sub(lambda m: "〓" * len(m.group(0)), ln)
             for m in _REFNO.finditer(shown):
-                out.append(Direct(f.name, i, m.start(), m.end(), m.group(0), ln[max(0, m.start() - 24):m.start()], ln[m.end():m.end() + 24],
-                                  bool(_OUTSIDE.search(shown[max(0, m.start() - 45):m.start()]))))
+                outside = bool(_OUTSIDE.search(shown[max(0, m.start() - 45):m.start()]))
+                a, z, text = m.start(), m.end(), m.group(0)
+                while True:
+                    out.append(Direct(f.name, i, a, z, text, shown[a:z], ln[max(0, a - 24):a], ln[z:z + 24], outside))
+                    if not (more := _MORE.match(shown, z)):
+                        break
+                    a, z = more.span(1)
+                    text = m.group(1) + more.group(1)
     return out
 
 
@@ -473,16 +484,42 @@ def ref_styles(projects: Path, kind: str) -> list[tuple[str, list[str]]]:
     for k, d in references.ref_dirs(projects):
         if k != kind:
             continue
-        c: Counter = Counter()
-        for f in sorted((d / references.TEXT_DIR).glob("*.txt")):
-            for ln in _read(f).splitlines():
-                if ln.lstrip()[:1] in ("図", "表") and (m := _REF.match(_norm(ln))):
-                    parts = re.sub(r"\s", "", m.group(2))
-                    sep = "-" if "-" in parts else "."
-                    n = len(re.split(r"[.\-]", parts))
-                    name = "図" + m.group(1) + sep.join(("1",) if n == 1 else ("3", "1") if n == 2 else ("3", "2", "1"))
-                    if name in STYLES:
-                        c[name] += 1
-        if c:
-            out.setdefault(c.most_common(1)[0][0], []).append(d.name)
+        name, _, _ = ref_style(d)
+        if name:
+            out.setdefault(name, []).append(d.name)
     return sorted(out.items(), key=lambda x: -len(x[1]))
+
+
+def ref_style(d: Path) -> tuple[str, int, int]:
+    """1つの参考報告書の（いちばん多い番号の形, その箇所の数, 表の題の数）。"""
+    from . import references
+    c: Counter = Counter()
+    tables = 0
+    for f in sorted((d / references.TEXT_DIR).glob("*.txt")):
+        for ln in _read(f).splitlines():
+            if ln.lstrip()[:1] in ("図", "表") and (m := _REF.match(_norm(ln))):
+                parts = re.sub(r"\s", "", m.group(2))
+                sep = "-" if "-" in parts else "."
+                n = len(re.split(r"[.\-]", parts))
+                name = "図" + m.group(1) + sep.join(("1",) if n == 1 else ("3", "1") if n == 2 else ("3", "2", "1"))
+                if name in STYLES:
+                    c[name] += 1
+                    tables += ln.lstrip()[0] == "表"
+    return (*c.most_common(1)[0], tables) if c else ("", 0, 0)
+
+
+REF_MIN = 4      # 参考報告書にこの数以上あれば、番号の形・表の題を引き継ぐ
+
+
+def follow_ref(project: Path, d: Path, written: list[Path]) -> list[str]:
+    """参考報告書から作ったひな形に、番号の形と表の題を引き継ぐ。形をもう選んでいれば変えない。いま作った下書きだけに題を入れる。"""
+    name, n, tables = ref_style(d)
+    notes = []
+    if n >= REF_MIN and not (Path(project) / STYLE_FILE).exists():
+        set_style(project, name)
+        notes.append(f"図・表の番号の形を、参考報告書と同じ「{name}」にしました（画面の「図・表の番号と題」で変えられる）")
+    if tables >= REF_MIN:
+        picks = {t.key: t.title for b in books(project, numbers=False) for t in b.tables if t.file in {f.name for f in written}}
+        if picks and (done := apply(project, picks)):
+            notes.append(f"参考報告書の表に題があるので、ひな形の表 {len(done)}件に題の候補を入れました（題は技術者が確かめる）")
+    return notes
