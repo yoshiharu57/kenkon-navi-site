@@ -23,7 +23,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import method, references
+from . import method, references, survey
 from .report import OUTLINE
 
 RECORD = "参考にした報告書.md"
@@ -1297,6 +1297,11 @@ def _build(project_dir: str | Path, ref: str = "", file: str = "", force: bool =
                 if h.level == 1 and pf is None:   # 節のない章でも、表の差し込み（〔設計条件〕など）になる題名なら使う
                     pf2 = prefill(h.title, project, led)
                     pf = pf2 if pf2 and pf2[0].startswith("〔") and pf2[0] != "〔その他の事項〕" else None   # 報告書の「その他」の章は計画書の事項にしない
+                if pf is None and survey.TITLES.fullmatch(re.sub(r"[\s　]+", "", h.title)):
+                    g = method.guide("現地踏査", project, led) if led is not None else ""
+                    pf = [survey.TOKEN, "", "（Word にするとき、現地踏査の記録（drafts/現地踏査の記録.csv）の表と写真に置き換わる）", "",
+                          f"[要確認：表のほかに書くこと（地形・周辺の状況のまとめ、設計上の課題など）を書く{'。目安（' + g + '）' if g else ''}。"
+                          f"書き方は参考報告書 {r.name}「{doc.pdf.name}」{ref_page} を参考にする（内容は写さない）。踏査の予定を書く節なら、上の印を消して本文を書く]", ""]
                 if pf:
                     out += pf
                     if pf[0].startswith("〔設計条件：") or pf[0] == "〔設計条件〕" and "値の決め方" in "".join(pf):

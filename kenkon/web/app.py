@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, captions, outline, tables, todo, agenda, articles, kinds, deliverables, emergency, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, captions, outline, tables, todo, agenda, articles, kinds, deliverables, emergency, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import bridgeedit, deliveryedit, formedit, mappingedit, paper, photoedit, quantityedit, scheduleedit, store, tableedit
 
@@ -1612,6 +1612,12 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         res = emergency.run(p, draft=not final)
         return (f"{res.path.name} を作成しました（連絡先 {len(res.contacts)}件、[要確認] {res.pending}件）。現地に持って行く1枚です。連絡先は「記録の表に書く」の「緊急時の連絡先」で技術者が書いてください。"
                 "業務計画書には 〔緊急連絡体制〕 の印で入ります" + (f"。確認事項：{'／'.join(res.notes)}" if res.notes else ""))
+    if action == "survey":
+        res = survey.run(p, draft=not final)
+        if res.path is None:
+            return "「記録の表に書く」の「現地踏査の記録」に、現地で確かめたことを1件1行で書いてから、もう一度押してください"
+        return (f"{res.path.name} を作成しました（記録 {len(res.items)}件、[要確認] {res.pending}件）。報告書の章には 〔現地踏査〕 の印で同じ表と写真が入ります"
+                + (f"。確認事項：{'／'.join(res.notes)}" if res.notes else ""))
     if action == "basis":
         res = basis.run(p, draft=not final)
         added = f"一覧（drafts/{basis.LIST_NAME}）に業務台帳の適用基準 {res.added}件を追加しました。" if res.added else ""

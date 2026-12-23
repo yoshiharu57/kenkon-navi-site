@@ -41,12 +41,13 @@
 <section class="card">
   <h2>② 計算・様式・チェック</h2>
   {% set all3 = ['設計','橋梁点検','環境調査'] %}
-  {% set final_plain = ('schedule', 'flow', 'emergency', 'quantity', 'photos', 'meetings', 'loans', 'changes', 'extension', 'sitework', 'submittals', 'completion', 'repairs', 'subcontract', 'liaison', 'incidents', 'privacy', 'basis', 'planchange', 'envplan', 'inquiries', 'thirdparty', 'sensitive', 'bridgestatus', 'conditions', 'infosec', 'eco', 'results', 'deliverables', 'roadwork') %}
+  {% set final_plain = ('schedule', 'flow', 'emergency', 'survey', 'quantity', 'photos', 'meetings', 'loans', 'changes', 'extension', 'sitework', 'submittals', 'completion', 'repairs', 'subcontract', 'liaison', 'incidents', 'privacy', 'basis', 'planchange', 'envplan', 'inquiries', 'thirdparty', 'sensitive', 'bridgestatus', 'conditions', 'infosec', 'eco', 'results', 'deliverables', 'roadwork') %}
   {% for group, acts in [
       ('書類をつくる', [
         ('extract', '発注者資料（PDF・Word・Excel）から文字を取り出す', all3),
         ('schedule', '業務工程表を作る（Excel）', all3),
         ('flow', '業務フローを作る（START から納品までの図。照査・打合せつき。Word）', all3),
+        ('survey', '現地踏査報告書を作る（現地踏査の記録と写真から。Word）', all3),
         ('emergency', '緊急時の連絡体制を作る（事故のときの連絡先と順番の図。現地に持って行く1枚。Word）', all3),
         ('outline_plan', '参考の業務計画書の章立てから業務計画書のひな形を作る（第1112条の記載事項を補う）', all3),
         ('plancheck', '業務計画書の記載事項を確かめる（第1112条）', all3),

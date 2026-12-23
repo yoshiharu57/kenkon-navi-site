@@ -1509,6 +1509,13 @@ def test_flow_table(web):
     assert "標準の区分から作った" in page and "救急病院" in page and not (p / "drafts" / "緊急連絡先.csv").exists()
     r = taro.post(f"/p/{folder}/run/emergency", data={"csrf": csrf}, follow_redirects=True)
     assert "緊急連絡体制.docx を作成しました" in r.text and (p / "drafts" / "緊急連絡先.csv").is_file()
+    r = taro.post(f"/p/{folder}/run/survey", data={"csrf": csrf}, follow_redirects=True)
+    assert "1件1行で書いてから" in r.text
+    page = taro.get(f"/p/{folder}/table", params={"path": "drafts/現地踏査の記録.csv"}).text
+    assert "貸与資料との相違" in page and "支障物件・埋設物" in page
+    (p / "drafts" / "現地踏査の記録.csv").write_text("踏査日,地点,項目,確認したこと\n2026-07-01,No.1,交通,歩道が狭い\n", encoding="utf-8")
+    r = taro.post(f"/p/{folder}/run/survey", data={"csrf": csrf}, follow_redirects=True)
+    assert "現地踏査報告書.docx を作成しました" in r.text
     r = taro.post(f"/p/{folder}/run/flow", data={"csrf": csrf}, follow_redirects=True)
     assert "業務フロー.docx を作成しました" in r.text and (p / "output" / "業務フロー.docx").is_file()
     assert "まだ保存していない案" not in taro.get(f"/p/{folder}/table", params=q).text

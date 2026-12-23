@@ -18,7 +18,7 @@ from datetime import date
 from pathlib import Path
 
 from .. import (basis, bridge, changes, conditions, ecodesign, emergency, env, envplan, flow, incidents, infosec, inquiries, liaison, loans, meeting_items, monthly,
-                photobook, planchange, privacy, repairs, sitework, subcontract, submittals, thirdparty)
+                photobook, planchange, privacy, repairs, sitework, subcontract, submittals, survey, thirdparty)
 
 MAX_ROWS = 2000
 ALL, D, B, E = ("設計", "橋梁点検", "環境調査"), ("設計",), ("橋梁点検",), ("環境調査",)
@@ -53,6 +53,10 @@ TABLES = {t.name: t for t in (
     Table(flow.LIST_NAME, "業務のフローチャート", flow.COLUMNS, "flow", ALL, move=True,
           note="上から順に、START から納品までの作業になる。内訳・照査・打合せは「、」で区切ると分かれて並ぶ（内訳には①②がつく）。"
                "業務計画書・報告書の 〔業務フロー〕 が、Word にするときこの図になる。まだ一覧がなければ、特記仕様書などから作った案を出す。"),
+    Table(survey.LIST_NAME, "現地踏査の記録", survey.COLUMNS, "survey", ALL, {"項目": survey.KINDS}, reuse=("地点",), move=True,
+          note="現地で確かめたことを1件1行で書く。「設計への反映」「貸与資料との相違」は、なければ「なし」と書く。"
+               "写真は、アップロードした写真のファイル名（P001.jpg など。いくつもあるときは「、」で区切る）。"
+               "報告書の 〔現地踏査〕 が、Word にするときこの表と写真になる。"),
     Table(emergency.LIST_NAME, "緊急時の連絡先", emergency.COLUMNS, "emergency", ALL, {"区分": emergency.KINDS}, move=True,
           note="事故・災害のときの連絡先。発注者・受注者の行は、空欄なら業務台帳（発注者・監督職員・主任技術者）と会社情報から入る。"
                "最寄りの消防署・警察署・救急病院、管轄の労働基準監督署の名称と電話は、技術者が確かめて書く。"

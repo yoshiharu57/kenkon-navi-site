@@ -281,6 +281,9 @@ def _surveyed(project: Path) -> list[str]:
                 text = ""
             if "踏査" in text or "資料収集" in text:
                 found.append(f"drafts/{name}")
+    from . import survey
+    if not survey.recorded(project):        # 見出しだけの記録の表は、踏査をした手がかりにしない
+        found = [n for n in found if n != f"drafts/{survey.LIST_NAME}"]
     return sorted(set(found))
 
 
