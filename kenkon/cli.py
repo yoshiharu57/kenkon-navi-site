@@ -933,9 +933,31 @@ def cmd_serve(a):
     print(f"建コンナビ サーバー: http://{a.host}:{a.port}/  データ: {store.data_dir()}")
     if not store.load_users():
         print("利用者が未登録です。先に python -m kenkon adduser <ログイン名> --admin を実行してください。")
+    import threading
+    threading.Thread(target=_warm, args=(store.projects_dir(),), daemon=True).start()
     uvicorn.run("kenkon.web.app:app", host=a.host, port=a.port, log_level="info",
                 ssl_certfile=a.cert, ssl_keyfile=a.key, proxy_headers=False,
                 log_config=_log_config(a.log_file) if a.log_file else uvicorn.config.LOGGING_CONFIG)
+
+
+def _warm(projects: Path) -> None:
+    """起動した後、業務一覧で使うまとめを裏で1つずつ作っておく（最初に開いた人を待たせない）。"""
+    import time
+    from . import agenda, progress, search
+    dirs = agenda.project_dirs(projects)
+    for p in dirs:
+        try:
+            progress.overview(p)
+        except Exception:  # noqa: BLE001 - 読めない業務は、一覧の画面で知らせる
+            pass
+        time.sleep(0.05)               # 使っている人の画面を先にする
+    for p in dirs:                     # 「言葉でさがす」で読む、作った Word・Excel・PDF
+        for f in search.made_files(p):
+            try:
+                search.office(f)
+            except Exception:  # noqa: BLE001 - こわれたファイルは、さがしたときに知らせる
+                pass
+            time.sleep(0.05)
 
 
 def _log_config(path: str) -> dict:

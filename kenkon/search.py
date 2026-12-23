@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
-from . import ocr, pdftext, references
+from . import keep, ocr, pdftext, references
 
 ROOT = Path(__file__).resolve().parent.parent
 STANDARDS = ROOT / "standards"
@@ -250,12 +250,13 @@ def _read(path: Path) -> str:
 def office(path: Path) -> list[tuple[str, int, str]]:
     """作った Word・Excel・PDF を、さがす単位（ページの目安・シートの行・ページ）に分ける。"""
     st = path.stat()
-    return _office(str(path), st.st_mtime_ns, st.st_size)
+    return _offices.get(str(path), (st.st_mtime_ns, st.st_size), lambda: _office(path))
 
 
-@lru_cache(maxsize=400)
-def _office(path: str, _mtime: int, _size: int) -> list[tuple[str, int, str]]:
-    f = Path(path)
+_offices = keep.Keep(128 * 1024 * 1024)
+
+
+def _office(f: Path) -> list[tuple[str, int, str]]:
     if f.suffix.lower() == ".pdf":
         from . import calcread
         return [(f"p.{i}", i, t) for i, t in enumerate(calcread.texts(f), 1) if t.strip()]
@@ -271,6 +272,12 @@ def _office(path: str, _mtime: int, _size: int) -> list[tuple[str, int, str]]:
 
 _AREAS = (("drafts", DRAFT), ("schedule", DATA), ("quantities", DATA), ("bridge", DATA), ("env", RECORD), ("photos", RECORD),
           ("figures", RECORD), ("delivery", DATA), ("forms", DATA), ("review", DATA), ("output", OFFICE))
+
+
+def made_files(p: Path) -> list[Path]:
+    """作った Word・Excel・PDF（さがすもの）。"""
+    return [f for area, _ in _AREAS if (p / area).is_dir() for f in sorted((p / area).rglob("*"))
+            if f.is_file() and f.suffix.lower() in (".docx", ".xlsx", ".pdf") and not any(x.startswith((".", "~$", "_")) for x in f.relative_to(p).parts)]
 
 
 def _project_docs(p: Path, pats, res: Result) -> list[Doc]:

@@ -600,7 +600,7 @@ def articles_markdown(project: Path, led=None) -> str:
     for work, k, _ in matched:
         items = "、".join(f"{it}（条件つき：{k.conditional[it]}）" if it in k.conditional else it for it in k.works)
         lines.append(f"| {work} | {k.name} | {k.part} {k.article} 第2項 | {items} |")
-    lines += ["", f"（設計業務等共通仕様書の各条の業務内容の写し。業務内容は特記仕様書による。条件つきの項目を行うかは技術者が決める）"]
+    lines += ["", "（設計業務等共通仕様書の各条の業務内容の写し。業務内容は特記仕様書による。条件つきの項目を行うかは技術者が決める）"]
     if rest:
         lines += ["", f"（上の表のほかの業務内容：{'、'.join(rest)}。特記仕様書による）"]
     return "\n".join(lines) + "\n"

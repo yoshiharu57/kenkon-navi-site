@@ -8,6 +8,7 @@ drafts/ にアップロードする。
 
 from __future__ import annotations
 
+import csv
 import io
 import json
 import logging
@@ -18,12 +19,15 @@ import threading
 import shutil
 import tempfile
 import zipfile
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
 from markupsafe import Markup, escape
+import yaml
 
 from fastapi import HTTPException, FastAPI, File, Form, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
@@ -86,7 +90,9 @@ templates.env.filters["refpages"] = _ref_page_links
 
 
 class NotAllowed(Exception):
-    pass
+    def __init__(self, text: str, folder: str = ""):
+        super().__init__(text)
+        self.folder = folder            # 「変更の履歴」へのリンクを出す業務
 
 
 # ---- 共通 ----
@@ -121,7 +127,7 @@ def _redirect(url: str, msg: str = "", level: str = "ok") -> RedirectResponse:
 
 def _check_csrf(request: Request, token: str) -> None:
     import hmac
-    if not hmac.compare_digest(token or "", store.csrf_token(request.cookies.get(COOKIE) or "")):
+    if not hmac.compare_digest((token or "").encode("utf-8", "replace"), store.csrf_token(request.cookies.get(COOKIE) or "").encode()):
         raise NotAllowed("画面の有効期限が切れました。もう一度操作してください")
 
 
@@ -129,7 +135,7 @@ def _project(request: Request, folder: str) -> Path:
     username = _user(request)
     if not username:
         raise NotAllowed("ログインしてください")
-    if not folder or "/" in folder or "\\" in folder or folder.startswith(".") or ".." in folder:
+    if not folder or len(folder.encode()) > 250 or "\0" in folder or "/" in folder or "\\" in folder or folder.startswith(".") or ".." in folder:
         raise NotAllowed("業務フォルダの指定が正しくありません")
     p = store.projects_dir() / folder
     if not (p / ledger.LEDGER_FILE).exists():
@@ -141,6 +147,8 @@ def _project(request: Request, folder: str) -> Path:
 
 
 def _safe_path(project_dir: Path, rel: str) -> Path:
+    if "\0" in rel or len(rel) > 1000:
+        raise NotAllowed("このファイルは扱えません")
     target = (project_dir / rel).resolve()
     base = project_dir.resolve()
     if not target.is_relative_to(base) or any(part.startswith(".") for part in target.relative_to(base).parts):
@@ -172,9 +180,50 @@ def _files(project_dir: Path, area: str) -> list[dict]:
 async def _not_allowed(request: Request, exc: NotAllowed):
     if not _user(request):
         return _redirect("/login", str(exc), "err")
-    return templates.TemplateResponse(request, "error.html", _ctx(request, error=str(exc)), status_code=403)
+    return templates.TemplateResponse(request, "error.html", _ctx(request, error=str(exc), folder=exc.folder), status_code=403)
 
 
+@app.exception_handler(ledger.LedgerError)
+async def _broken_ledger(request: Request, exc: ledger.LedgerError):
+    if not _user(request):
+        return _redirect("/login")
+    parts = [x for x in request.url.path.split("/") if x]
+    return templates.TemplateResponse(request, "error.html", _ctx(
+        request, title="業務台帳が読めません", folder=parts[1] if len(parts) > 1 and parts[0] == "p" else "",
+        error=f"{exc}。「変更の履歴」で ledger.json を前の内容に戻すか、管理者に知らせてください。ほかの業務には影響しません"), status_code=500)
+
+
+@app.exception_handler(RequestValidationError)
+async def _bad_request(request: Request, exc: RequestValidationError):
+    if not _user(request):
+        return _redirect("/login")
+    return templates.TemplateResponse(request, "error.html", _ctx(
+        request, error="アドレスか送った内容が足りないか、形が違います。前の画面に戻って、もう一度操作してください"), status_code=400)
+
+
+@app.exception_handler(404)
+async def _not_found(request: Request, exc):
+    if not _user(request):
+        return _redirect("/login")
+    return templates.TemplateResponse(request, "error.html", _ctx(request, title="ページがありません", error="アドレスが違うか、なくなった画面です"), status_code=404)
+
+
+@app.exception_handler(Exception)
+async def _unexpected(request: Request, exc: Exception):
+    """思わぬ誤り。くわしい内容はサーバーの記録（標準エラー出力）に残る。画面にはファイルの場所などを出さない。"""
+    if not _user(request):
+        return _redirect("/login")
+    parts = [x for x in request.url.path.split("/") if x]
+    broken = isinstance(exc, (UnicodeError, yaml.YAMLError, json.JSONDecodeError))
+    return templates.TemplateResponse(request, "error.html", _ctx(
+        request, title="うまく動きませんでした", folder=parts[1] if len(parts) > 1 and parts[0] == "p" else "",
+        error=("ファイルの文字コードか書き方がこわれていて、読めないものがあります。最近変えた・入れたファイルを確かめてください。" if broken else
+               f"プログラムの誤りです（{type(exc).__name__}、{datetime.now():%Y-%m-%d %H:%M}）。どの画面で何をしたかを、管理者に知らせてください。")
+        + "書いたものは「変更の履歴」から前の内容に戻せます"), status_code=500, headers=_HEADERS)
+
+
+_HEADERS = {"X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin",
+            "Content-Security-Policy": "default-src 'self'; style-src 'self'; img-src 'self' data:; form-action 'self'"}
 MAX_REQUEST = 1024 * 1024 * 1024  # 1回の送信は1GBまで（一時フォルダがいっぱいになるのを防ぐ）
 
 
@@ -223,10 +272,7 @@ async def _security_headers(request: Request, call_next):
         resp = await call_next(request)
         if what:
             await run_in_threadpool(_keep_history, *what)
-    resp.headers["X-Frame-Options"] = "DENY"
-    resp.headers["X-Content-Type-Options"] = "nosniff"
-    resp.headers["Referrer-Policy"] = "same-origin"
-    resp.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self'; img-src 'self' data:; form-action 'self'"
+    resp.headers.update(_HEADERS)
     return resp
 
 
@@ -307,11 +353,10 @@ def index(request: Request):
         if not p.name.startswith(".") and (p / ledger.LEDGER_FILE).exists() and store.can_access(username, p) and not practice.is_practice(p):
             mine += [(p.name, a) for a in asks.waiting(p, username)]
             try:
-                led = ledger.load(p)
-                data, errors = led.data, sum(1 for i in led.issues if i.level == "エラー")
-                steps = progress.steps(p, led)
-                nxt = progress.next_deadline(progress.deadlines(p, led))
-            except (ValueError, json.JSONDecodeError, OSError):
+                o = progress.overview(p)
+                data, errors, steps, nxt = o.data, o.errors, o.steps, progress.next_deadline(o.deadlines)
+            except Exception:  # noqa: BLE001 - 1つの業務のファイルがこわれていても、一覧は開ける
+                logging.getLogger("uvicorn.error").exception("業務一覧で読めない業務: %s", p.name)
                 data, errors, steps, nxt = {}, 1, [], None
             rows.append({"folder": p.name, "number": data.get("業務番号", ""), "name": data.get("業務名", p.name),
                          "kind": data.get("業務区分", ""), "end": (data.get("履行期間") or {}).get("完了", ""),
@@ -682,6 +727,10 @@ def project_page(request: Request, folder: str):
     led = ledger.load(p)
     areas = [{"key": k, "label": v, "files": _files(p, k)} for k, v in UPLOAD_AREAS.items()]
     users = store.load_users()
+    try:
+        due, due_ng = progress.deadlines(p, led), False
+    except (ValueError, csv.Error, OSError):
+        due, due_ng = [], True
     return templates.TemplateResponse(request, "project.html", _ctx(
         request, folder=folder, led=led.data, issues=led.issues, areas=areas, outputs=_files(p, "output"),
         drafts=[f for f in _files(p, "drafts") if f["rel"].endswith(".md")],
@@ -693,7 +742,7 @@ def project_page(request: Request, folder: str):
         bridges=[(f.relative_to(p).as_posix(), bridge._bridge_name_of(f) or f.name) for f in bridge.data_files(p)]
         if led.data.get("業務区分") == "橋梁点検" else [],
         quantity_files=[f.name for f in sorted((p / "quantities").glob("*.yaml"))] if led.data.get("業務区分") == "設計" else [],
-        progress=(steps := progress.steps(p, led)), now=progress.now(steps), phases=progress.PHASES, deadlines=progress.deadlines(p, led), history=store.read_audit(30, folder),
+        progress=(steps := progress.steps(p, led)), now=progress.now(steps), phases=progress.PHASES, deadlines=due, due_ng=due_ng, history=store.read_audit(30, folder),
         refs=_ranking(p), practice=practice.is_practice(p), lessons=[(x, done, progress.BUTTONS.get(x.action, "")) for x, done in practice.lessons(p)]))
 
 
@@ -735,6 +784,15 @@ async def upload(request: Request, folder: str, csrf: str = Form(""), area: str 
                     if size > MAX_UPLOAD:
                         raise NotAllowed(f"{name}: 1ファイル200MBまでです")
                     f.write(chunk)
+            if dest.suffix.lower() in EDITABLE_SUFFIX:             # 下書き・記録・データは UTF-8 で読むので、Shift_JIS のものは直して入れる
+                raw = tmp.read_bytes()
+                text = _utf8(raw)
+                if text is None:
+                    raise NotAllowed(f"{name}: 文字のファイルとして読めません（こわれているか、別の種類のファイル）。入れていません", folder)
+                try:
+                    raw.decode("utf-8")
+                except UnicodeDecodeError:
+                    tmp.write_bytes((b"\xef\xbb\xbf" if dest.suffix.lower() == ".csv" else b"") + text)
             os.replace(tmp, dest)
         finally:
             tmp.unlink(missing_ok=True)
@@ -892,14 +950,30 @@ def download_zip(request: Request, folder: str):
 def edit_page(request: Request, folder: str, path: str):
     p = _project(request, folder)
     target = _editable(p, path)
-    text = target.read_text(encoding="utf-8-sig") if target.exists() else ""
+    text = _utf8(target.read_bytes()) if target.exists() else b""
+    if text is None:
+        raise NotAllowed(f"{path} は文字のファイルとして読めません（こわれているか、別の種類のファイル）。"
+                         "「変更の履歴」で前の内容に戻すか、消して作り直してください", folder)
+    text = text.decode("utf-8")
     return templates.TemplateResponse(request, "edit.html", _ctx(request, folder=folder, path=path, text=text, seen=tableedit.digest(target)))
+
+
+def _utf8(raw: bytes) -> bytes | None:
+    """文字のファイルを UTF-8・改行 LF にそろえる。Windows の Shift_JIS も読む。文字でなければ None。"""
+    if b"\0" in raw:
+        return None
+    for code in ("utf-8-sig", "cp932"):
+        try:
+            return raw.decode(code).replace("\r\n", "\n").encode("utf-8")
+        except UnicodeDecodeError:
+            continue
+    return None
 
 
 def _editable(p: Path, path: str) -> Path:
     target = _safe_path(p, path)
     rel = target.relative_to(p.resolve())
-    if rel.parts[0] not in EDITABLE_AREAS or target.suffix.lower() not in EDITABLE_SUFFIX:
+    if len(rel.parts) < 2 or target.is_dir() or rel.parts[0] not in EDITABLE_AREAS or target.suffix.lower() not in EDITABLE_SUFFIX:
         raise NotAllowed("このファイルは画面で編集できません（発注者資料は書き換えません）")
     return target
 
@@ -910,7 +984,7 @@ def edit_save(request: Request, folder: str, csrf: str = Form(""), path: str = F
     p = _project(request, folder)
     target = _editable(p, path)
     now = tableedit.digest(target)
-    if seen is not None and seen != now and target.is_file() and target.read_text(encoding="utf-8-sig") != text.replace("\r\n", "\n"):
+    if seen is not None and seen != now and target.is_file() and (_utf8(target.read_bytes()) or b"").decode("utf-8") != text.replace("\r\n", "\n"):
         # 書いた文は画面に残したまま知らせる（ほかの人の書いたものを黙って消さない）
         return templates.TemplateResponse(request, "edit.html", _ctx(
             request, folder=folder, path=path, text=text, seen=now, msg="ほかの人が先に書き換えています（保存していません）。下の文は書いたまま残してあります。"

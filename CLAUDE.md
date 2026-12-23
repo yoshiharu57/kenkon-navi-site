@@ -152,4 +152,5 @@ AIは**下書きと整理**を担当し、**技術的な判断と最終責任は
 ## 開発者向け
 
 - ツール本体は `kenkon/`（Python 3.11以上、`pip install -r requirements.txt`）
+- 業務一覧・期限の一覧のまとめと、作った Word・Excel・PDF の文字は、もとのファイルが変わるまでメモリに覚えておく（`kenkon/keep.py`。`progress.overview`・`search.office`）。`progress.steps`・`deadlines` が業務フォルダの外のもの（日付・参考報告書・読み取りソフトの有無のほか）を新しく見るようにしたら、`overview` の印にも足す
 - テスト: `python -m pytest`。GitHub Actions（`.github/workflows/ci.yml`）で Linux・Windows のテストと、Windows への導入の通し確認（`tests/e2e/server_smoke.py`）を行う

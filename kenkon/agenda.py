@@ -58,9 +58,9 @@ def collect(dirs: list[Path], today: date | None = None, days: int = DAYS) -> Re
     rows, skipped = [], []
     for p in dirs:
         try:
-            led = ledger.load(p)
-            items = progress.deadlines(p, led, today)
-        except (ValueError, OSError):
+            got = progress.overview(p, today)
+            led, items = got.data, got.deadlines
+        except Exception:  # noqa: BLE001 - 1つの業務のファイルがこわれていても、ほかの業務の期限は出す
             skipped.append(p.name)
             continue
         for d in items:

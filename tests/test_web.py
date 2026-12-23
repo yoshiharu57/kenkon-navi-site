@@ -1879,3 +1879,81 @@ def test_reading_made_files(web):
     assert r.status_code == 200 and "読めません" in r.text
     for bad in ("output/../ledger.json", ".asks.json", "output/ない.docx", "output/../../x.docx"):
         assert taro.get(f"/p/{p.name}/paper", params={"file": bad}).status_code == 403
+
+
+def test_broken_files_do_not_stop_other_jobs(web):
+    """1つの業務の台帳・記録がこわれても、業務一覧・期限の一覧は開ける。その業務では直し方を出し、履歴から戻せる。"""
+    store, app = web
+    c = _login(app, "admin", "admin-password-1")
+    p, token = _new_job(store, c, "R8-K1")
+    q, _ = _new_job(store, c, "R8-K2")
+    good = (p / "ledger.json").read_bytes()
+    c.post(f"/p/{p.name}/newfile", data={"csrf": token, "area": "drafts", "name": "メモ.md"})      # 履歴に、いまの台帳が残る
+    for bad in (b"", good[:len(good) // 2], b'[1, "a"]', b"\x00\xff\xfe\x80", '{"業務内容": "x"}'.encode()):
+        (p / "ledger.json").write_bytes(bad)
+        for url in ("/", "/deadlines", "/staff"):
+            r = c.get(url)
+            assert r.status_code == 200, url
+        assert q.name in c.get("/").text or "R8-K2" in c.get("/").text
+        r = c.get(f"/p/{p.name}")
+        assert r.status_code == 500 and "業務台帳が読めません" in r.text and "/p/" in r.text and "/history" in r.text and "Traceback" not in r.text
+        assert "Content-Security-Policy" in r.headers and c.get(f"/p/{p.name}/history").status_code == 200
+    (p / "ledger.json").write_bytes(b"\xef\xbb\xbf" + good)               # メモ帳で保存したもの（BOM つき）は読める
+    assert c.get(f"/p/{p.name}").status_code == 200
+    (p / ".members.json").write_text("{", encoding="utf-8")
+    assert c.get("/").status_code == 200 and store.members(p) == []
+    with (store.data_dir() / "audit.log").open("a", encoding="utf-8") as f:
+        f.write('{"日時": "2026-\n')
+    assert c.get("/admin/audit").status_code == 200
+
+
+def test_broken_records_and_odd_requests(web):
+    import json
+    store, app = web
+    from fastapi.testclient import TestClient
+    c = _login(app, "admin", "admin-password-1")
+    p, token = _new_job(store, c, "R8-K3")
+    (p / "drafts" / "質疑応答.csv").write_bytes("区分,内容\n質問,確認".encode()[:-1] + b"\xff")
+    r = c.get(f"/p/{p.name}/table?path=drafts/質疑応答.csv")
+    assert r.status_code == 403 and "文字のファイルとして読めません" in r.text and "/history" in r.text
+    led = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+    (p / "ledger.json").write_text(json.dumps({**led, "業務区分": "環境調査"}, ensure_ascii=False), encoding="utf-8")
+    (p / "env").mkdir(exist_ok=True)
+    (p / "drafts" / "調査計画.csv").write_bytes(b"\x81")
+    r = c.get(f"/p/{p.name}")
+    assert r.status_code == 200 and "期限を計算できません" in r.text and "記録のファイルを読めません" in r.text
+    assert p.name in c.get("/deadlines").text                # 期限の一覧では、読めない業務として出す
+    up = lambda name, data: c.post(f"/p/{p.name}/upload", data={"csrf": token, "area": "drafts"}, files={"files": (name, data)})
+    assert "1件をアップロード" in up("章.md", "第1章\r\n橋梁".encode("cp932")).text
+    assert (p / "drafts" / "章.md").read_text(encoding="utf-8") == "第1章\n橋梁"
+    up("表.csv", "項目,値\n橋長,20".encode("cp932"))
+    assert (p / "drafts" / "表.csv").read_text(encoding="utf-8-sig").startswith("項目,値")
+    same = "# 章\r\n".encode()
+    up("そのまま.md", same)
+    assert (p / "drafts" / "そのまま.md").read_bytes() == same
+    assert up("絵.md", b"\x89PNG\x00\xff").status_code == 403 and not (p / "drafts" / "絵.md").exists()
+    for path in ("", "drafts", "drafts/", "drafts/\0.md", "x" * 2000):
+        for page in ("edit", "table", "view", "file", "bridge", "quantity", "mapping"):
+            assert c.get(f"/p/{p.name}/{page}", params={"path": path}).status_code < 500, (page, path[:20])
+    assert c.post(f"/p/{p.name}/edit", data={"csrf": "あ", "path": "drafts/a.md"}).status_code == 403
+    r = c.get(f"/p/{p.name}/paper?file=input/a.pdf&page=x")
+    assert r.status_code == 400 and "形が違います" in r.text
+    assert c.get("/ないページ").status_code == 404 and "ページがありません" in c.get("/ないページ").text
+    import base64
+    x = TestClient(app)
+    x.cookies.set("kenkon_session", base64.urlsafe_b64encode("admin|99999999999|a|あ".encode()).decode())
+    assert x.get("/", follow_redirects=False).status_code == 303
+
+
+def test_unexpected_error_page(web, monkeypatch):
+    """思わぬ誤りでも、日本語の案内を出し、中の場所などは出さない。"""
+    from fastapi.testclient import TestClient
+    from kenkon.web import app as web_app
+    store, app = web
+    c = TestClient(app, raise_server_exceptions=False)
+    c.post("/login", data={"username": "taro", "password": "taro-password-1"})
+    monkeypatch.setattr(web_app.kinds, "build", lambda *a, **k: 1 / 0, raising=False)
+    monkeypatch.setattr(web_app, "_names", lambda: 1 / 0)
+    r = c.get("/")
+    assert r.status_code == 500 and "ZeroDivisionError" in r.text and "管理者に知らせて" in r.text and "/home/" not in r.text and "app.py" not in r.text
+    assert r.headers["X-Frame-Options"] == "DENY"

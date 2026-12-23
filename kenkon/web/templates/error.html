@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 {% block body %}
 <section class="card narrow">
-  <h1>操作できません</h1>
+  <h1>{{ title or '操作できません' }}</h1>
   <p>{{ error }}</p>
+  {% if folder and username %}<p><a href="/p/{{ folder | urlencode }}/history">この業務の「変更の履歴」へ</a></p>{% endif %}
   <p><a href="/">業務一覧へ</a></p>
 </section>
 {% endblock %}

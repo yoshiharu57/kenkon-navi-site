@@ -6032,7 +6032,7 @@ def test_table_column_widths(tmp_path):
 def test_emergency_contacts(tmp_path):
     """緊急時の連絡体制：連絡先の表と順番の図。発注者・受注者は業務台帳から、消防署などは技術者が書くまで [要確認]。"""
     from docx import Document
-    from kenkon import emergency, ledger, outline, plancheck, review_plan
+    from kenkon import emergency, ledger, outline, review_plan
     p = tmp_path / "design"
     shutil.copytree(ROOT / "samples" / "design", p)
     led = ledger.load(p)

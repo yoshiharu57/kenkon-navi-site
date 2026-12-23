@@ -10,13 +10,14 @@
 
 from __future__ import annotations
 
+import csv
 import re
 
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 
-from . import calcs, compare, construction, estimate, handover, improve, obstacles, ocr, pdftext, recycling, siteinfo, specs, survey as _survey
+from . import calcs, compare, construction, estimate, handover, improve, keep, ledger, obstacles, ocr, pdftext, recycling, siteinfo, specs, survey as _survey
 from . import basis, bridgestatus, env, records, conditions, deliverables, roadwork, ecodesign, studyresults, envplan, infosec, incidents, inquiries, thirdparty, sensitive, planchange, liaison, loans, meeting_items, privacy, repairs, subcontract, report, sitework, submittals
 
 DONE, CHECK, TODO, NA = "済", "要確認", "未", "対象外"
@@ -51,6 +52,8 @@ NOW_MAX = 8        # 「いま行うこと」に出す数
 
 # 業務の画面のボタン名（web/actions.py と合わせる）。CLI では python -m kenkon <キー> に当たる
 BUTTONS = {
+    "todo": "[要確認] の一覧表を作る",
+    "tables": "表の差し込みを確かめる",
     "ledger": "台帳を開く",
     "extract": "発注者資料（PDF・Word・Excel）から文字を取り出す",
     "ocr": "スキャンのページの文字を読み取る",
@@ -277,6 +280,28 @@ def _scans(p: Path) -> int:
     return n
 
 
+def _envplan_step(p: Path, led) -> Step:
+    out = p / "output"
+    ep = envplan.load(p, led)
+    if ep is None:
+        return (Step("調査計画と実施状況", TODO, "調査計画（分類群・調査時期・予定期間・地点・手法）がまだありません", "envplan"))
+    else:
+        st = _made(_files(out, envplan.OUT_NAME), [ep.path] + _files(p / "env", "*"), "調査計画と実施状況", "envplan")
+        if ep.late:
+            st.status, st.detail = CHECK, (f"予定期間を過ぎて記録がない調査 {len(ep.late)}件（"
+                                           + "、".join(f"{x.group}・{x.season}" for x in ep.late[:3]) + "）")
+        undated = sum(1 for x in ep.plans if not x.start_day or not x.end_day)
+        return (_if_blank(st, bool(undated) or not ep.plans, CHECK, f"開始・終了が書いていない調査 {undated}件" if undated else "調査計画がまだ1件も書いてありません"))
+
+
+def _guard(make, p: Path, label: str, action: str) -> Step:
+    """記録のファイルがこわれていて読めなくても、業務の画面は開けるようにする。"""
+    try:
+        return make(p)
+    except (ValueError, csv.Error, OSError):
+        return Step(label, CHECK, "記録のファイルを読めません（文字コードか書き方がこわれています）。開いて直すか、「変更の履歴」で前の内容に戻してください", action)
+
+
 def steps(project: Path, led) -> list[Step]:
     p = Path(project)
     out, kind = p / "output", str(led.get("業務区分") or "")
@@ -455,19 +480,10 @@ def steps(project: Path, led) -> list[Step]:
             if not _files(out, SUMMARY_NAME) or made < len(data):
                 st.status, st.detail = CHECK, f"点検データ {len(data)}橋のうち国交省様式 {made}件。作り直してください"
         s.append(st)
-        s.append(_bridgestatus_step(p))
-        s.append(_thirdparty_step(p))
+        s.append(_guard(_bridgestatus_step, p, "橋ごとの点検の進み具合", "bridgestatus"))
+        s.append(_guard(_thirdparty_step, p, "第三者被害の記録", "thirdparty"))
     if kind == "環境調査":
-        ep = envplan.load(p, led)
-        if ep is None:
-            s.append(Step("調査計画と実施状況", TODO, "調査計画（分類群・調査時期・予定期間・地点・手法）がまだありません", "envplan"))
-        else:
-            st = _made(_files(out, envplan.OUT_NAME), [ep.path] + _files(p / "env", "*"), "調査計画と実施状況", "envplan")
-            if ep.late:
-                st.status, st.detail = CHECK, (f"予定期間を過ぎて記録がない調査 {len(ep.late)}件（"
-                                               + "、".join(f"{x.group}・{x.season}" for x in ep.late[:3]) + "）")
-            undated = sum(1 for x in ep.plans if not x.start_day or not x.end_day)
-            s.append(_if_blank(st, bool(undated) or not ep.plans, CHECK, f"開始・終了が書いていない調査 {undated}件" if undated else "調査計画がまだ1件も書いてありません"))
+        s.append(_guard(lambda p: _envplan_step(p, led), p, "調査計画と実施状況", "envplan"))
         st = _made(_files(out, "確認種リスト*.xlsx"), _files(p / "env", "*"), "確認種リスト・重要種の照合", "env")
         if (p / "env" / "observations.csv").exists() and env.is_empty(p / "env" / "observations.csv"):
             st.status, st.detail = TODO, "確認記録（env/observations.csv）にまだ記録がありません"
@@ -877,3 +893,27 @@ def _is_date(text: str) -> bool:
         return True
     except ValueError:
         return False
+
+
+# ---- 業務一覧・期限の一覧で使うまとめ（業務のファイルが変わるまで覚えておく） ----
+
+@dataclass
+class Overview:
+    data: dict                    # 業務台帳
+    errors: int                   # 業務台帳のエラーの数
+    steps: list[Step]
+    deadlines: list[Deadline]
+
+
+_overviews = keep.Keep(64 * 1024 * 1024)
+
+
+def overview(project: Path, today: date | None = None) -> Overview:
+    p, today = Path(project), today or date.today()
+
+    def make() -> Overview:
+        led = ledger.load(p)
+        return Overview(led.data, sum(1 for i in led.issues if i.level == "エラー"), steps(p, led), deadlines(p, led, today))
+    from . import references
+    refs = tuple(sorted({k for k, _ in references.ref_dirs(p.parent)}))
+    return _overviews.get(str(p), (today, bool(ocr.program()), refs, keep.state(p)), make)

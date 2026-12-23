@@ -232,7 +232,6 @@ def _manage(p: Path, led, today: date, notes: list[str]) -> list[Row]:
         rows.append(Row(MANAGE, "そのほかの提出書類", "提出書類管理簿", ACTION if left else READY,
                         f"未提出 {len(left)}件（{_few(left)}）" if left else f"{len(custom)}件すべて提出済み", "submittals"))
 
-    from . import meeting_items
     mins = meeting_items.minutes(p)
     planned = (led.get("打合せ") or {}).get("回数")
     if not mins:

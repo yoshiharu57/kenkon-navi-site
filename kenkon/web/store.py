@@ -206,10 +206,10 @@ def read_session(token: str | None) -> str | None:
     except (ValueError, UnicodeDecodeError):
         return None
     expect = hmac.new(secret_key(), f"{username}|{exp}|{tag}".encode(), hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(sig, expect) or int(exp) < time.time():
+    if not hmac.compare_digest(sig.encode("utf-8", "replace"), expect.encode()) or int(exp) < time.time():
         return None
     user = load_users().get(username)
-    if not user or not user.get("有効", True) or not hmac.compare_digest(tag, _pw_tag(user)):
+    if not user or not user.get("有効", True) or not hmac.compare_digest(tag.encode(), _pw_tag(user).encode()):
         return None
     return username
 
@@ -224,7 +224,10 @@ def members(project: Path) -> list[str]:
     p = project / MEMBERS_FILE
     if not p.exists():
         return []
-    return json.loads(p.read_text(encoding="utf-8")).get("members", [])
+    try:
+        return [str(x) for x in json.loads(p.read_text(encoding="utf-8")).get("members", [])]
+    except (ValueError, AttributeError, TypeError):      # こわれていたら、だれも担当者でないとみなす（管理者が登録し直す）
+        return []
 
 
 def set_members(project: Path, names: list[str]) -> None:
@@ -232,7 +235,10 @@ def set_members(project: Path, names: list[str]) -> None:
     unknown = [n for n in names if n not in users]
     if unknown:
         raise ValueError(f"登録されていないログイン名です: {', '.join(unknown)}")
-    (project / MEMBERS_FILE).write_text(json.dumps({"members": sorted(set(names))}, ensure_ascii=False), encoding="utf-8")
+    path = project / MEMBERS_FILE
+    tmp = path.with_name(f"{MEMBERS_FILE}.{secrets.token_hex(4)}.tmp")         # 書いている途中のものを、ほかの画面が読まないように
+    tmp.write_text(json.dumps({"members": sorted(set(names))}, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
 
 
 def can_access(username: str, project: Path) -> bool:
@@ -253,7 +259,12 @@ def read_audit(limit: int = 300, project: str | None = None) -> list[dict]:
     p = data_dir() / "audit.log"
     if not p.exists():
         return []
-    rows = [json.loads(line) for line in p.read_text(encoding="utf-8").splitlines() if line.strip()]
+    rows = []
+    for line in p.read_text(encoding="utf-8", errors="replace").split("\n"):
+        try:
+            rows.append(json.loads(line))
+        except ValueError:                    # 空の行・電源が落ちたときなどの書きかけの行
+            continue
     if project:
         rows = [r for r in rows if r.get("業務") == project]
     return rows[-limit:][::-1]
