@@ -842,6 +842,8 @@ def cmd_form(a):
 def cmd_check(a):
     out, issues, findings = check.run(_project(a.project))
     print(f"照査チェック結果を出力しました: {out}（台帳 {len(issues)}件、書類 {len(findings)}件）")
+    for f in [f for f in findings if f.kind == "値の食い違い"][:10]:
+        print(f"  確認: {f.file} {f.line}行目：{f.message}")
     print(f"照査チェックリストを出力しました: {out.parent / '照査チェックリスト.xlsx'}（照査結果の欄は照査技術者が記入）")
 
 

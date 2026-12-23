@@ -1732,7 +1732,9 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
                 + ("説明・撮影場所・撮影日は「写真の説明」の画面で書いてから、もう一度作ってください" if res.notes else ""))
     if action == "check":
         out, issues, findings = check.run(p)
-        return (f"{out.name} と 照査チェックリスト.xlsx を作成しました（台帳 {len(issues)}件、書類 {len(findings)}件）。"
+        clash = [f for f in findings if f.kind == "値の食い違い"]
+        tail = "記録と本文の値の食い違い " + f"{len(clash)}件（{clash[0].file} {clash[0].line}行目：{clash[0].message}" + ("）。" if len(clash) == 1 else "、ほか）。") if clash else ""
+        return (f"{out.name} と 照査チェックリスト.xlsx を作成しました（台帳 {len(issues)}件、書類 {len(findings)}件）。{tail}"
                 "チェックリストの照査結果の欄は照査技術者が記入します")
     if action == "docx":
         src = _safe_path(p, path)

@@ -525,6 +525,7 @@ AUTO_CHECKS = {
     "特定事象": _events, "区分": _soundness, "診断の確定": _final, "様式1": _form1,
     "調査時期": _seasons, "確認種": _species, "重要種リスト": _redlist, "写真台帳": _photobook, "照査報告書": _review_report,
     "書類と台帳": lambda c: c.by_kind("台帳との不一致"),
+    "記録と本文": lambda c: c.by_kind("値の食い違い"),
     "未確定": lambda c: c.by_kind("確認待ち"),
     "用語": lambda c: c.by_kind("用語", "表記ゆれ"),
     "下書き表示": _draft_mark,

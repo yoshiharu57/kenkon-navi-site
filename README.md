@@ -82,7 +82,7 @@ python -m kenkon emergency projects/<業務フォルダ>                    # �
 python -m kenkon locmap  projects/<業務フォルダ> input/設計書.pdf --page 3  # 設計書の PDF から位置図を切り出し（見出し・ページ番号は除く）、業務計画書・報告書の下書きに入れる
 python -m kenkon captions projects/<業務フォルダ> [--style 図3.1] [--apply]  # 図・表の番号の形を選び、題のない表に題をつける
 python -m kenkon photos  projects/<業務フォルダ> [--final]            # 写真台帳（photos/写真台帳.csv の順、A4縦に3枚）
-python -m kenkon check   projects/<業務フォルダ>                      # 整合チェックと照査チェックリスト（Excel）。review/ の記入済みのものから記入を引き継ぐ
+python -m kenkon check   projects/<業務フォルダ>                      # 整合チェックと照査チェックリスト（Excel）。review/ の記入済みのものから記入を引き継ぐ。設計業務は、記録と本文の値の食い違いも知らせる
 python -m kenkon delivery projects/<業務フォルダ>                     # 成果品の取りまとめ（下書き・[要確認]の残りを調べ、なければZIP）
 python -m kenkon edelivery projects/<業務フォルダ>                    # 電子納品の事前確認（栃木県 電子納品運用ガイドライン 第11版。図面の SFC のレイヤ名・禁則文字・表題欄も）
 python -m kenkon todo projects/<業務フォルダ>                         # 下書きに残っている [要確認] の一覧表（書類・章節・何をすれば消えるか・もとの記録。担当などの記入を引き継ぐ。output/要確認の一覧.xlsx）
