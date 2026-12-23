@@ -43,7 +43,7 @@ def test_limits(job, monkeypatch):
     monkeypatch.setattr(vs, "KEEP", 3)
     f = job / "drafts" / "a.md"
     for i in range(6):
-        f.write_text(f"{i}\n", encoding="utf-8")
+        f.write_bytes(f"{i}\n".encode())
         vs.capture(job)
     mine = [v for v in vs.log(job) if v.path == "drafts/a.md"]
     assert [vs.content(job, v) for v in mine] == [b"3\n", b"4\n", b"5\n"]
