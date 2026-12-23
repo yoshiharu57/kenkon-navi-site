@@ -286,3 +286,10 @@ document.querySelectorAll("[data-found]").forEach(function (box) {
     done(names.length ? names.join("、") + " の欄に入れました。資料と見比べてから保存してください（まだ保存していません）" : "空欄の欄に入れられる候補はありません");
   });
 });
+
+document.querySelectorAll("[data-carry-all]").forEach(function (b) {
+  b.hidden = false;
+  b.addEventListener("click", function () {
+    b.closest("[data-carry-group]").querySelectorAll("input[name=pick]").forEach(function (x) { x.checked = true; });
+  });
+});

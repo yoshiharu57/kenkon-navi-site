@@ -51,7 +51,7 @@
 <section class="card">
   <h2>① 業務台帳</h2>
   {% set errs = issues | selectattr('level', 'equalto', 'エラー') | list %}
-  <p>エラー {{ errs | length }}件 ／ 警告 {{ (issues | length) - (errs | length) }}件　<a class="button" href="/p/{{ folder | urlencode }}/ledger">台帳を開く</a></p>
+  <p>エラー {{ errs | length }}件 ／ 警告 {{ (issues | length) - (errs | length) }}件　<a class="button" href="/p/{{ folder | urlencode }}/ledger">台帳を開く</a>　<a class="button secondary" href="/p/{{ folder | urlencode }}/carry">前の業務から写す（体制・機器・技術基準・連絡先・様式）</a></p>
   {% if issues %}<ul class="issues">{% for i in issues[:8] %}<li class="{{ 'err' if i.level == 'エラー' else 'warn' }}">{{ i.item }}：{{ i.message }}</li>{% endfor %}{% if issues | length > 8 %}<li>ほか {{ (issues | length) - 8 }}件</li>{% endif %}</ul>{% endif %}
   <p class="note">業務名・業務番号・発注者・履行期間・数量は、書類にはこの台帳からそのまま引用する。</p>
 </section>

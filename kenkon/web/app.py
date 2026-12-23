@@ -29,7 +29,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, calcread, calcs, captions, siteinfo, specs, outline, tables, todo, agenda, articles, kinds, deliverables, compare, construction, emergency, estimate, handover, improve, obstacles, recycling, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, ledgerread, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, practice, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule, search, versions
+from .. import __version__, calcread, carry, calcs, captions, siteinfo, specs, outline, tables, todo, agenda, articles, kinds, deliverables, compare, construction, emergency, estimate, handover, improve, obstacles, recycling, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, ledgerread, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, practice, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule, search, versions
 from ..docx_writer import markdown_to_docx
 from . import actions, bridgeedit, deliveryedit, formedit, mappingedit, paper, photoedit, quantityedit, scheduleedit, store, tableedit
 
@@ -181,7 +181,7 @@ MAX_REQUEST = 1024 * 1024 * 1024  # 1回の送信は1GBまで（一時フォル�
 # 送った画面 → 変更の履歴に書く言葉
 _HISTORY_WORDS = {"edit": "文字で編集", "table": "表で編集", "delete": "削除", "upload": "アップロード", "newfile": "新規作成", "ledger": "業務台帳を保存", "todo": "[要確認] を埋めた",
                   "hikari": "光AIの回答を保存", "history": "前の内容に戻した", "bridge": "点検データを保存", "quantity": "数量計算データを保存", "schedule": "業務工程を保存",
-                  "delivery": "成果品の構成を保存", "photos": "写真の説明を保存", "captions": "図・表の番号と題", "locmap": "位置図", "calcread": "計算書から写した", "form": "画面で保存", "mapping": "差し込み定義を保存"}
+                  "delivery": "成果品の構成を保存", "photos": "写真の説明を保存", "captions": "図・表の番号と題", "locmap": "位置図", "calcread": "計算書から写した", "carry": "前の業務から写した", "form": "画面で保存", "mapping": "差し込み定義を保存"}
 
 
 def _keep_history(p: Path, user: str, action: str) -> None:
@@ -472,6 +472,60 @@ def standards_image(request: Request, path: str, page: int = 1):
     return Response(buf.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
 
 
+# ---- 前の業務から写す ----
+
+def _carry_works(me: str, folder: str, kind: str) -> list[tuple[str, str, str, str]]:
+    """写すもとにできる業務（フォルダ, 業務名, 区分, 完了）。同じ業務区分・新しいものから。"""
+    out = []
+    for p in store.projects_dir().iterdir():
+        if p.name == folder or p.name.startswith((".", "_")) or not (p / ledger.LEDGER_FILE).is_file() or not store.can_access(me, p) or practice.is_practice(p):
+            continue
+        try:
+            d = json.loads((p / ledger.LEDGER_FILE).read_text(encoding="utf-8-sig"))
+            out.append((p.name, str(d.get("業務名") or p.name), str(d.get("業務区分") or ""), str((d.get("履行期間") or {}).get("完了") or "")))
+        except (ValueError, AttributeError, OSError):
+            continue
+    out.sort(key=lambda x: (x[3], x[0]), reverse=True)
+    return sorted(out, key=lambda x: x[2] != kind)
+
+
+def _carry_view(request: Request, folder: str, src: str, picks: list[str], error: str = ""):
+    p = _project(request, folder)
+    led = ledger.load(p)
+    works = _carry_works(_user(request), folder, str(led.get("業務区分") or ""))
+    res = None
+    if src:
+        try:
+            res = carry.run(p, _project(request, src))
+        except (carry.CarryError, ValueError, OSError) as e:
+            error = error or f"写すもとの業務を読めません：{e}"
+        store.audit(_user(request), "前の業務から写す（候補の表示）", folder, src, _ip(request))
+    more = {"msg": error, "level": "err"} if error else {}
+    return templates.TemplateResponse(request, "carry.html", _ctx(
+        request, folder=folder, name=led.get("業務名") or folder, works=works, src=src, res=res, picks=set(picks), **more), status_code=409 if picks and error else 200)
+
+
+@app.get("/p/{folder}/carry", response_class=HTMLResponse)
+def carry_page(request: Request, folder: str, src: str = ""):
+    return _carry_view(request, folder, src, [])
+
+
+@app.post("/p/{folder}/carry", response_class=HTMLResponse)
+def carry_save(request: Request, folder: str, csrf: str = Form(""), src: str = Form(...), pick: list[str] = Form([])):
+    _check_csrf(request, csrf)
+    p, q = _project(request, folder), _project(request, src)
+    back = f"/p/{quote(folder)}/carry?src={quote(src)}"
+    if not pick:
+        return _redirect(back, "写すものを選んでください", "err")
+    try:
+        done = carry.apply(p, q, pick)
+    except (carry.CarryError, ValueError, OSError) as e:
+        return _carry_view(request, folder, src, pick, str(e))
+    store.audit(_user(request), "前の業務から写した", folder, f"{src}：{'、'.join(x.title for x in done)}"[:500], _ip(request))
+    marked = sum(bool(x.note) for x in done)
+    return _redirect(back, f"{len(done)}件を写しました。今回の業務に合うかを確かめてください" + (f"（前の業務の言葉が残っているものが{marked}件あります）" if marked else ""))
+
+
 # ---- 使い方・練習用の業務 ----
 
 @app.get("/guide", response_class=HTMLResponse)
@@ -614,7 +668,7 @@ def create_project(request: Request, csrf: str = Form(""), number: str = Form(..
     except (ValueError, FileExistsError) as e:
         return _redirect("/", str(e), "err")
     store.audit(username, "業務登録", p.name, f"担当者: {', '.join(store.members(p))}", _ip(request))
-    return _redirect(f"/p/{quote(p.name)}", "業務フォルダを作成しました。発注者資料をアップロードし、業務台帳を入力してください")
+    return _redirect(f"/p/{quote(p.name)}", "業務フォルダを作成しました。発注者資料をアップロードし、業務台帳を入力してください。体制・機器・様式などは「前の業務から写す」で入れられます")
 
 
 # ---- 業務フォルダ ----

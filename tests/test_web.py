@@ -1721,3 +1721,40 @@ def test_search_pages(web):
     assert "&lt;script&gt;" in taro.get("/search?q=<script>x</script>").text
     assert "さがすところを選んでください" in taro.get("/search?q=橋梁&go=1").text
     assert app and search.MAX_DOCS
+
+
+def test_carry_page(web):
+    """前の業務から写す：担当でない業務はもとにできない。選んだものだけが入り、履歴が残る。"""
+    import json
+    import re
+    from kenkon import versions
+    store, app = web
+    taro, admin = _login(app, "taro", "taro-password-1"), _login(app, "admin", "admin-password-1")
+
+    def make(c, number):
+        token = re.search(r'name="csrf" value="([^"]+)"', c.get("/").text)[1]
+        c.post("/projects", data={"csrf": token, "number": number, "name": f"架空{number}業務", "kind": "設計"})
+        p = next(x for x in store.projects_dir().iterdir() if x.name.startswith(number))
+        d = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
+        d["体制"] = {"主任技術者": f"主任 {number}", "照査技術者": f"照査 {number}", "担当技術者": []}
+        (p / "ledger.json").write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        return p, token
+    old, _ = make(taro, "R7-C1")
+    secret, _ = make(admin, "R7-C2")
+    new, token = make(taro, "R8-C3")
+    d = json.loads((new / "ledger.json").read_text(encoding="utf-8"))
+    d["体制"] = {}
+    (new / "ledger.json").write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    url = f"/p/{new.name}/carry"
+    page = taro.get(url).text
+    assert old.name in page and secret.name not in page
+    assert taro.get(url, params={"src": secret.name}).status_code == 403
+    assert taro.post(url, data={"csrf": token, "src": secret.name, "pick": "x"}).status_code == 403
+    page = taro.get(url, params={"src": old.name}).text
+    keys = re.findall(r'name="pick" value="(\w+)"', page)
+    assert len(keys) == 2 and "checked" not in page
+    assert taro.post(url, data={"csrf": "x", "src": old.name, "pick": keys[0]}).status_code == 403
+    assert taro.post(url, data={"csrf": token, "src": old.name, "pick": [keys[0], "0" * 16]}).status_code == 409
+    assert "1件を写しました" in taro.post(url, data={"csrf": token, "src": old.name, "pick": keys[0]}).text
+    assert json.loads((new / "ledger.json").read_text(encoding="utf-8"))["体制"] == {"主任技術者": "主任 R7-C1"}
+    assert "前の業務から写した" in taro.get(f"/p/{new.name}/history").text and (new / versions.DIR).is_dir()

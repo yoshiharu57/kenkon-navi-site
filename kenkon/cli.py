@@ -10,7 +10,7 @@ from datetime import date
 import sys
 from pathlib import Path
 
-from . import emergency, survey, siteinfo, specs, calcs, compare, construction, estimate, handover, improve, obstacles, recycling, flow, outline, tables, todo, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, ledgerread, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule, search
+from . import carry, emergency, survey, siteinfo, specs, calcs, compare, construction, estimate, handover, improve, obstacles, recycling, flow, outline, tables, todo, agenda, articles, kinds, basis, deliverables, roadwork, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, loans, meeting_items, monthly, delivery, edelivery, env, ledger, ledgerread, forms, pdftext, photobook, progress, project, report, quantity, quantity_parts, redlist, review_plan, review_report, schedule, search
 from .docx_writer import markdown_to_docx
 
 
@@ -229,6 +229,27 @@ def cmd_articles(a):
     items = articles.for_kind(articles.load(), a.kind)
     out = articles.write_excel(items, Path(a.out) if a.out else Path(articles.OUT_NAME), a.kind)
     print(f"条文の対応表を出力しました: {out}（{len(items)}条、建コンナビで扱う条文 {sum(1 for x in items if x.handled)}条）")
+
+
+def cmd_carry(a):
+    dst, src = _project(a.project), _project(a.source)
+    try:
+        res = carry.run(dst, src)
+        for n, x in enumerate(res.items, 1):
+            print(f"{n}. [{x.state}] {x.group}／{x.title}{'｜' + x.detail if x.detail else ''}{'　注意：' + x.note if x.note else ''}")
+        for n in res.notes:
+            print(f"[確認] {n}")
+        if not a.pick:
+            print("何も写していません。写すものの番号を --pick 1,3 のように指定してください（選ぶのは技術者）" if res.new else "新しく写せるものはありません")
+            return
+        nums = {int(t) for t in a.pick.split(",") if t.strip().isdigit()}
+        picked = [x for n, x in enumerate(res.items, 1) if n in nums]
+        if len(picked) != len([t for t in a.pick.split(",") if t.strip()]) or any(x.state != carry.NEW for x in picked):
+            raise carry.CarryError("--pick には「写せる」の番号だけを書いてください（何も写していません）")
+        done = carry.apply(dst, src, [x.key for x in picked])
+    except carry.CarryError as e:
+        raise SystemExit(str(e)) from None
+    print(f"{len(done)}件を写しました。承諾日などの日付は写していません。今回の業務に合うかを技術者が確かめてください")
 
 
 def cmd_search(a):
@@ -1281,6 +1302,12 @@ def main(argv=None):
     s.add_argument("--kind", choices=ledger.BUSINESS_TYPES, help="業務区分に当たる条文だけにする")
     s.add_argument("--out", help=f"出力先（省略時は {articles.OUT_NAME}）")
     s.set_defaults(func=cmd_articles)
+
+    s = sub.add_parser("carry", help="前の業務から、体制・使う機器・技術基準・緊急時の連絡先・発注者の様式を選んで写す（書いてあるものは書き換えない。日付は写さない）")
+    s.add_argument("project", help="写す先の業務フォルダ")
+    s.add_argument("source", help="前の業務の業務フォルダ")
+    s.add_argument("--pick", help="写すものの番号（例: 1,3,4。省略すると一覧だけ）")
+    s.set_defaults(func=cmd_carry)
 
     s = sub.add_parser("search", help="言葉でさがす（業務の発注者資料・台帳・下書き・記録と、基準の要点・原本、参考報告書のどこに書いてあるか）")
     s.add_argument("words", nargs="+", help="さがす言葉（2つ以上書くと、すべてあるページ・行だけ）")
