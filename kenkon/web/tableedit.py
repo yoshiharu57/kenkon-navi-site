@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-from .. import (basis, bridge, changes, compare, conditions, construction, ecodesign, emergency, env, envplan, estimate, flow, handover, improve, incidents, infosec, inquiries, liaison, loans, meeting_items, monthly, obstacles,
+from .. import (basis, bridge, calcs, changes, compare, conditions, construction, ecodesign, emergency, env, envplan, estimate, flow, handover, improve, incidents, infosec, inquiries, liaison, loans, meeting_items, monthly, obstacles,
                 photobook, planchange, privacy, recycling, repairs, sitework, subcontract, submittals, survey, thirdparty)
 
 MAX_ROWS = 2000
@@ -69,6 +69,12 @@ TABLES = {t.name: t for t in (
           note="作業を1行ずつ書く。施工日数は「数量 ÷（日当り施工量 × 班数）」、工程の日数はそれに割増係数（雨天・休日など）を掛けて計算する。"
                "数量を空欄にすると数量計算データの数量を使う。日数を直接書くときは「施工日数」に書く。"
                "「前の作業」が空欄なら上の行の作業の後に始まる。ほかの作業の後なら作業の名前（「、」で区切る）、工事の始めからなら「着手」と書く。"),
+    Table(calcs.LIST_NAME, "計算結果", calcs.COLUMNS, "calcs", D, {"区分": calcs.KINDS, "比較": calcs.SIGNS},
+          reuse=("構造物", "部位", "状態", "単位", "適用基準"), move=True,
+          note="設計計算の照査を1つ1行で、計算書から写す（例：A1橋台・竪壁・地震時・コンクリートの圧縮応力度・5.2・≦・12.0・N/mm2）。"
+               "範囲で決まる許容値は、比較を「範囲」にして -1.80〜16.00 のように書く。大小はプログラムが比べる。"
+               "計算の条件・方法と照査の合否は照査技術者が確かめる。満たさない照査は、見直しか扱いを「対応」に書く。"
+               "報告書の 〔計算結果：竪壁〕 が、Word にするときその言葉の行の表になる（〔計算結果：A1橋台＋竪壁〕は両方に当たる行）。"),
     Table(improve.LIST_NAME, "コスト縮減・新技術・生産性向上", improve.COLUMNS, "improve", D, {"区分": improve.KINDS, "採否": improve.CHOICES}, move=True,
           note="検討したことを1件1行で書く（共通仕様書 第1209条第11項・第12項）。登録番号は NETIS などの番号。費用は数字だけを書き、「費用の単位」に 円/m などを書くと、縮減率をプログラムが計算する。"
                "概略・予備設計の生産性向上の提案は、採否を「後の設計で検討」にする。検討して当たるものがなかったときは、項目に「なし」、理由にそのわけを書く。"),

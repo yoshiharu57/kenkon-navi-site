@@ -23,7 +23,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import compare, construction, estimate, handover, improve, method, obstacles, recycling, references, survey
+from . import calcs, compare, construction, estimate, handover, improve, method, obstacles, recycling, references, survey
 from .report import OUTLINE
 
 RECORD = "参考にした報告書.md"
@@ -542,15 +542,19 @@ _FIELDS = {"業務名": "業務名", "業務名称": "業務名", "委託業務�
            "受注者": "受注者", "受注者名": "受注者", "受託者": "受注者"}
 
 
-def _in_method(heads: list, i: int) -> bool:
-    """「実施方法」の見出しの下にある節か。"""
-    level = heads[i].level
+def _parents(heads: list, i: int) -> tuple[str, ...]:
+    """上の見出しの題名（近い順）。"""
+    level, out = heads[i].level, []
     for h in reversed(heads[:i]):
         if h.level < level:
-            if method.TITLES.fullmatch(re.sub(r"[\s　]+", "", h.title)):
-                return True
+            out.append(h.title)
             level = h.level
-    return False
+    return tuple(out)
+
+
+def _in_method(heads: list, i: int) -> bool:
+    """「実施方法」の見出しの下にある節か。"""
+    return any(method.TITLES.fullmatch(re.sub(r"[\s　]+", "", t)) for t in _parents(heads, i))
 
 
 def prefill(title: str, project: Path, led) -> list[str] | None:
@@ -1376,6 +1380,14 @@ def _build(project_dir: str | Path, ref: str = "", file: str = "", force: bool =
                     out += [recycling.TOKEN, "", "（Word にするとき、リサイクル計画の記録（drafts/リサイクル計画_資材.csv・リサイクル計画_副産物.csv）の表に置き換わる）", ""]
                 if led is not None and led.get("業務区分") == "設計" and (mark := improve.token(h.title)):
                     out += [mark, "", f"（Word にするとき、検討の記録（drafts/{improve.LIST_NAME}）の表に置き換わる）", ""]
+                mark, main = calcs.token(h.title, _parents(mine, i)) if led is not None and led.get("業務区分") == "設計" else ("", False)
+                if mark:
+                    out += [mark, "", f"（Word にするとき、計算結果の一覧（drafts/{calcs.LIST_NAME}）の表に置き換わる。構造物も絞るときは〔計算結果：A1橋台＋竪壁〕のように書く）", ""]
+                if main:
+                    out += [f"[要確認：表のほかに書くこと（結果のまとめなど）があれば書く。書き方は参考報告書 {r.name}「{doc.pdf.name}」{ref_page} を参考にする（数値は写さない）。"
+                            "この節に入れる行だけに絞られているか確かめたらこの行を消す]", ""]
+                    res.filled += 1
+                    continue
                 what = compare.subject(h.title) if led is not None and led.get("業務区分") == "設計" else ""
                 if what:
                     out += [f"〔比較検討：{what}〕", "", "（Word にするとき、比較検討の記録（drafts/比較検討.csv）の比較表と採用した案に置き換わる）", "",

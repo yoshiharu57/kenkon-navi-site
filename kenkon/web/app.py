@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, captions, outline, tables, todo, agenda, articles, kinds, deliverables, compare, construction, emergency, estimate, handover, improve, obstacles, recycling, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, calcs, captions, outline, tables, todo, agenda, articles, kinds, deliverables, compare, construction, emergency, estimate, handover, improve, obstacles, recycling, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import actions, bridgeedit, deliveryedit, formedit, mappingedit, paper, photoedit, quantityedit, scheduleedit, store, tableedit
 
@@ -1670,6 +1670,13 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
         if res.path is None:
             return f"「記録の表に書く」の「リサイクル計画（資材）」「リサイクル計画（副産物）」に量を書いてから、もう一度押してください（使わない・発生しない種類は行を消すか、総量に 0）{tail}"
         return f"{res.path.name} を作成しました（[要確認] {res.pending}件）。報告書には 〔リサイクル計画〕 の印で同じ表が入ります{tail}"
+    if action == "calcs":
+        res = calcs.run(p, draft=not final)
+        tail = f"。確認事項：{'／'.join(res.notes)}" if res.notes else ""
+        if res.path is None:
+            return f"「記録の表に書く」の「計算結果」に、設計計算の照査を1つ1行で書いてから、もう一度押してください{tail}"
+        return (f"{res.path.name} を作成しました（照査 {len(res.items)}件、許容値を満たさないもの {sum(x.result == calcs.NG for x in res.items)}件）。"
+                f"報告書には 〔計算結果：竪壁〕 のような印で表が入ります{tail}")
     if action == "improve":
         res = improve.run(p, draft=not final)
         tail = f"。確認事項：{'／'.join(res.notes)}" if res.notes else ""

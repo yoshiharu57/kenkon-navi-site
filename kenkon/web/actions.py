@@ -29,6 +29,7 @@ GROUPS = (
     ("現地踏査・検討・計算をまとめる", (
         ("survey", "現地踏査報告書を作る（現地踏査の記録と写真から。Word）", ALL),
         ("compare", "比較検討表を作る（比べる案を並べた表。工事費の比率を計算する。Word）", D),
+        ("calcs", "計算結果の一覧を作る（計算値と許容値を比べる。Excel）", D),
         ("improve", "コスト縮減・新技術・生産性向上の検討の表を作る（縮減率を計算する。Word）", D),
         ("recycling", "リサイクル計画書を作る（建設資材利用計画・建設副産物搬出計画。Word）", D),
         ("obstacles", "支障物件・埋設物の一覧を作る（支障の有無・対応・管理者との協議。Excel）", D),
@@ -85,7 +86,7 @@ GROUPS = (
     )),
 )
 # 「技術者が確認した（下書き表示を外す）」の欄だけがつくボタン
-FINAL = frozenset("schedule flow emergency survey compare handover estimate construction obstacles recycling improve quantity photos meetings loans changes extension sitework submittals completion repairs subcontract liaison incidents privacy basis planchange envplan inquiries thirdparty sensitive bridgestatus conditions infosec eco results deliverables roadwork".split())
+FINAL = frozenset("calcs schedule flow emergency survey compare handover estimate construction obstacles recycling improve quantity photos meetings loans changes extension sitework submittals completion repairs subcontract liaison incidents privacy basis planchange envplan inquiries thirdparty sensitive bridgestatus conditions infosec eco results deliverables roadwork".split())
 # 記録の表（CSV）でない、画面で書くところ：コマンド → （アドレス, 名前）
 PAGES = {
     "schedule": (("schedule", "業務工程（作業・打合せ・照査の日）"),),

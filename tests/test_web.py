@@ -1520,6 +1520,10 @@ def test_flow_table(web):
     assert "日当り施工量などを書いてから" in taro.post(f"/p/{folder}/run/construction", data={"csrf": csrf}, follow_redirects=True).text
     (p / "drafts" / "施工計画_工程.csv").write_text("作業,日当り施工量,施工日数\n準備工,,10\n", encoding="utf-8")
     assert "全体の工程 10日" in taro.post(f"/p/{folder}/run/construction", data={"csrf": csrf}, follow_redirects=True).text
+    assert "耐震性能" in taro.get(f"/p/{folder}/table", params={"path": "drafts/計算結果.csv"}).text
+    assert "1つ1行で書いてから" in taro.post(f"/p/{folder}/run/calcs", data={"csrf": csrf}, follow_redirects=True).text
+    (p / "drafts" / "計算結果.csv").write_text("構造物,項目,計算値,比較,許容値\n擁壁,滑動,1.4,≧,1.5\n", encoding="utf-8")
+    assert "満たさないもの 1件" in taro.post(f"/p/{folder}/run/calcs", data={"csrf": csrf}, follow_redirects=True).text
     assert "マンホール等の調査" in taro.get(f"/p/{folder}/table", params={"path": "drafts/支障物件一覧.csv"}).text
     assert "1件1行で書いてから" in taro.post(f"/p/{folder}/run/obstacles", data={"csrf": csrf}, follow_redirects=True).text
     (p / "drafts" / "支障物件一覧.csv").write_text("区分,種類,管理者,支障\n地下埋設物,水道管,○○市,支障あり\n", encoding="utf-8")
