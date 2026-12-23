@@ -292,7 +292,8 @@ def deliverables(project: Path, led) -> list[Deliverable]:
     rough = is_rough(led)
     texts = _texts(project)
     mention = lambda *words: [n for n, t in texts if any(w in t for w in words)]  # noqa: E731
-    out = [Deliverable("リサイクル計画書", "第9項", True, _named(project, "リサイクル"),
+    out = [Deliverable("リサイクル計画書", "第9項", True,
+                       [n for n in _named(project, "リサイクル") if not n.endswith(".csv")],      # 記録の表は計画書そのものではない
                        "建設副産物の発生抑制・再利用の促進の検討成果として作る")]
     out.append(Deliverable("生産性向上の提案", "第11項", rough, mention("生産性向上"),
                            "最適案の1ケースについて、後設計時に検討すべき事項を引き継ぐ" if rough else "概略設計・予備設計のときに行う"))

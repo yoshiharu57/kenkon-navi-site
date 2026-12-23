@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, captions, outline, tables, todo, agenda, articles, kinds, deliverables, compare, construction, emergency, estimate, handover, obstacles, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
+from .. import __version__, captions, outline, tables, todo, agenda, articles, kinds, deliverables, compare, construction, emergency, estimate, handover, obstacles, recycling, survey, flow, roadwork, references, basis, conditions, ecodesign, studyresults, infosec, envplan, inquiries, thirdparty, sensitive, bridgestatus, planchange, staff, bridge, changes, check, completion, incidents, liaison, plancheck, privacy, repairs, subcontract, extension, sitework, submittals, delivery, edelivery, env, forms, hikari, ledger, loans, locmap, meeting_items, monthly, pdftext, photobook, photofig, progress, project, report, quantity, quantity_parts, review_plan, review_report, schedule
 from ..docx_writer import markdown_to_docx
 from . import bridgeedit, deliveryedit, formedit, mappingedit, paper, photoedit, quantityedit, scheduleedit, store, tableedit
 
@@ -590,6 +590,10 @@ def table_page(request: Request, folder: str, path: str):
     if rel == f"drafts/{compare.LIST_NAME}" and not any(any(r) for r in rows):
         names = compare.missing(p, [])
         rows, suggested = [[r.get(c, "") for c in head] for r in compare.blank_rows(names)], "報告書の下書きの印" if names else ""
+    if rel == f"drafts/{recycling.MATERIAL_NAME}" and not any(any(r) for r in rows):
+        rows, suggested = [x.row() for x in recycling.first_materials()], "主な建設資材"
+    if rel == f"drafts/{recycling.WASTE_NAME}" and not any(any(r) for r in rows):
+        rows, suggested = [x.row() for x in recycling.first_wastes()], "主な建設副産物"
     if rel == f"drafts/{construction.LIST_NAME}" and not any(any(r) for r in rows):
         rows, suggested = [construction.Item(k).row() for k in construction.KINDS], "決まった区分"
     if rel == f"drafts/{construction.STEP_NAME}" and not any(any(r) for r in rows):
@@ -1658,6 +1662,12 @@ def _run(p: Path, action: str, path: str, title: str, final: bool, form: str = "
             return f"「記録の表に書く」の「支障物件・埋設物」に、地下埋設物と地上物件を1件1行で書いてから、もう一度押してください（ないときは、種類に「なし」）{tail}"
         return (f"{res.path.name} を作成しました（{sum(not x.none for x in res.items)}件、支障あり {sum(x.state == obstacles.HIT for x in res.items)}件）。"
                 f"報告書には 〔支障物件〕 の印で表が入ります{tail}")
+    if action == "recycling":
+        res = recycling.run(p, draft=not final)
+        tail = f"。確認事項：{'／'.join(res.notes)}" if res.notes else ""
+        if res.path is None:
+            return f"「記録の表に書く」の「リサイクル計画（資材）」「リサイクル計画（副産物）」に量を書いてから、もう一度押してください（使わない・発生しない種類は行を消すか、総量に 0）{tail}"
+        return f"{res.path.name} を作成しました（[要確認] {res.pending}件）。報告書には 〔リサイクル計画〕 の印で同じ表が入ります{tail}"
     if action == "survey":
         res = survey.run(p, draft=not final)
         if res.path is None:

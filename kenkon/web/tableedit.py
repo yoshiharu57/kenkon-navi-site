@@ -18,7 +18,7 @@ from datetime import date
 from pathlib import Path
 
 from .. import (basis, bridge, changes, compare, conditions, construction, ecodesign, emergency, env, envplan, estimate, flow, handover, incidents, infosec, inquiries, liaison, loans, meeting_items, monthly, obstacles,
-                photobook, planchange, privacy, repairs, sitework, subcontract, submittals, survey, thirdparty)
+                photobook, planchange, privacy, recycling, repairs, sitework, subcontract, submittals, survey, thirdparty)
 
 MAX_ROWS = 2000
 ALL, D, B, E = ("設計", "橋梁点検", "環境調査"), ("設計",), ("橋梁点検",), ("環境調査",)
@@ -69,6 +69,12 @@ TABLES = {t.name: t for t in (
           note="作業を1行ずつ書く。施工日数は「数量 ÷（日当り施工量 × 班数）」、工程の日数はそれに割増係数（雨天・休日など）を掛けて計算する。"
                "数量を空欄にすると数量計算データの数量を使う。日数を直接書くときは「施工日数」に書く。"
                "「前の作業」が空欄なら上の行の作業の後に始まる。ほかの作業の後なら作業の名前（「、」で区切る）、工事の始めからなら「着手」と書く。"),
+    Table(recycling.MATERIAL_NAME, "リサイクル計画（資材）", recycling.MATERIAL_COLUMNS, "recycling", D, {"単位": recycling.UNITS}, reuse=("工区", "根拠"), move=True,
+          note="工事で使う建設資材を1種類1行で、現場内利用・再生材・新材の内訳の量を書く（共通仕様書 第1209条第9項）。総利用量と再生資源利用率はプログラムが計算する。"
+               "再生材利用可能量には他工事からの流用材も含める。土砂の量は地山換算。使わない種類は行を消すか、総利用量に 0 と書く。"),
+    Table(recycling.WASTE_NAME, "リサイクル計画（副産物）", recycling.WASTE_COLUMNS, "recycling", D, {"単位": recycling.UNITS}, reuse=("工区", "根拠"), move=True,
+          note="工事で発生する建設副産物を1種類1行で、現場内利用・他工事への搬出・再資源化施設への搬出・最終処分の内訳の量を書く。発生量と現場内利用率、発生土の計はプログラムが計算する。"
+               "発生土の量は地山換算。発生しない種類は行を消すか、発生量に 0 と書く。最終処分するものは、再利用できない理由を備考に書く。"),
     Table(obstacles.LIST_NAME, "支障物件・埋設物", obstacles.COLUMNS, "obstacles", D,
           {"区分": obstacles.KINDS, "確認の方法": obstacles.WAYS, "支障": obstacles.STATES, "対応": obstacles.ACTIONS},
           reuse=("位置", "管理者", "確認した資料・日"), move=True,

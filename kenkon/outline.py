@@ -23,7 +23,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import compare, construction, estimate, handover, method, obstacles, references, survey
+from . import compare, construction, estimate, handover, method, obstacles, recycling, references, survey
 from .report import OUTLINE
 
 RECORD = "参考にした報告書.md"
@@ -1332,6 +1332,8 @@ def _build(project_dir: str | Path, ref: str = "", file: str = "", force: bool =
                     out += ["\n\n".join(marks), "", "（Word にするとき、施工計画の記録（drafts/施工計画.csv・施工計画_工程.csv）の表に置き換わる）", ""]
                 if led is not None and led.get("業務区分") == "設計" and (mark := obstacles.token(h.title)):
                     out += [mark, "", "（Word にするとき、支障物件・埋設物の一覧（drafts/支障物件一覧.csv）の表に置き換わる）", ""]
+                if led is not None and led.get("業務区分") == "設計" and recycling.TITLES.fullmatch(re.sub(r"[\s　]+", "", h.title)):
+                    out += [recycling.TOKEN, "", "（Word にするとき、リサイクル計画の記録（drafts/リサイクル計画_資材.csv・リサイクル計画_副産物.csv）の表に置き換わる）", ""]
                 what = compare.subject(h.title) if led is not None and led.get("業務区分") == "設計" else ""
                 if what:
                     out += [f"〔比較検討：{what}〕", "", "（Word にするとき、比較検討の記録（drafts/比較検討.csv）の比較表と採用した案に置き換わる）", "",
