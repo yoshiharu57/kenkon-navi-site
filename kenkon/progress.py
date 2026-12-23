@@ -308,9 +308,10 @@ def steps(project: Path, led) -> list[Step]:
             s.append(Step("設計条件の承諾（第1209条）", TODO, "設計条件の一覧がまだありません（着手にあたり設計条件を設定し、監督職員の承諾を得る）", "conditions"))
         else:
             st = _made(_files(out, conditions.OUT_NAME), _files(p / "drafts", conditions.LIST_NAME), "設計条件の承諾（第1209条）", "conditions")
-            if st.status == DONE and c_open:
+            blank = conditions.is_blank(p / "drafts" / conditions.LIST_NAME)
+            if st.status == DONE and c_open and not blank:
                 st.status, st.detail = CHECK, f"承諾・協議の記録がない {c_open}件"
-            s.append(_if_blank(st, records.is_blank(p / "drafts" / conditions.LIST_NAME), TODO, "一覧に設計条件がまだ1件も書いてありません"))
+            s.append(_if_blank(st, blank, TODO, "一覧に設計条件がまだ1件も書いてありません"))
         e_open = ecodesign.open_count(p)
         label = "環境配慮・維持管理への配慮の検討（第1212条・第1213条）"
         if e_open is None:

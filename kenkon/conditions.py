@@ -202,7 +202,7 @@ def is_rough(led) -> bool:
 
 
 def check(items: list[Condition], mode: Mode = DESIGN) -> list[str]:
-    notes = []
+    notes, bare = [], []
     kinds, basis = mode.kinds, SPEC + mode.article
     for x in items:
         where = f"{x.kind or '（区分なし）'}「{x.item or x.value[:16]}」"
@@ -211,6 +211,9 @@ def check(items: list[Condition], mode: Mode = DESIGN) -> list[str]:
             continue
         if not x.item:
             notes.append(f"{where}: 項目が空欄です")
+        if x.kind == mode.cond and x.item and _unset(x):      # 項目の名前だけの行は、列ごとに並べず1つにまとめる
+            bare.append(x.item)
+            continue
         applied, approved = _day(x.applied), _day(x.approved)
         for label, text, d in (("承諾の申請日", x.applied, applied), ("承諾日", x.approved, approved)):
             if text and d is None:
@@ -239,6 +242,8 @@ def check(items: list[Condition], mode: Mode = DESIGN) -> list[str]:
                 notes.append(f"{where}: {need[x.kind]}（{SPEC}{kinds[x.kind].split('：')[0]}）")
             elif x.kind != OTHER:
                 notes.append(f"{where}: 承諾日がありません（{SPEC}{kinds[x.kind]}）")
+    if bare:
+        notes.append(f"設定値・根拠がまだ書いてない{mode.cond}が {len(bare)}件 あります（技術者が決めて書く）：" + "、".join(bare))
     return notes
 
 
@@ -409,11 +414,18 @@ def run(project_dir: str | Path, draft: bool = True, today: date | None = None) 
     if created:
         write_list(path, [])
     items = read_list(path, mode)
+    added = missing_rows(project, items) if mode is DESIGN else []
+    if added:       # いまある行はそのまま残し、うしろに足す
+        items += added
+        write_list(path, items)
     res = Result(path, items, created, is_rough(led) if mode is DESIGN else False,
                  deliverables(project, led) if mode is DESIGN else [], check(items, mode), today or date.today(), mode)
     if not items:
         res.notes.insert(0, f"{mode.cond}がまだありません。業務の着手にあたり" + ("設計条件を設定し" if mode is DESIGN else "調査条件を確認し")
                          + f"、drafts/{mode.list_name} に書く（{basis}第1項）")
+    if added:
+        res.notes.insert(0, "報告書の下書きの節で使う設計条件のうち、一覧にない項目の行を足しました（設定値・根拠は空欄。技術者が書く。使わない項目は行を消し、下書きの印も消す）："
+                         + "、".join(x.item for x in added))
     surveyed = _surveyed(project)
     if surveyed and not any(x.kind == SURVEY for x in items):
         res.notes.append(f"現地踏査・資料収集の記録（{'、'.join(surveyed[:3])}）がありますが、区分「{SURVEY}」の行がありません。"
@@ -425,6 +437,86 @@ def run(project_dir: str | Path, draft: bool = True, today: date | None = None) 
                              + "」の言葉がない。特記仕様書の定めとあわせて技術者が確かめる")
     res.path = write_excel(res, led, project / "output" / mode.out_name, draft)
     return res
+
+
+# ---- 報告書の節の題名と、設計条件の項目 ----
+
+_HINT = "手がかり："      # 備考に入れる資料の手がかり（言葉で絞るときは見ない）
+# 節の題名 → 〔設計条件：…〕 の言葉（項目の名前）。題名のすべてが当たるときだけ使う（「幅員構成の検討」は検討の本文を書く節なので当てない）
+_SECTIONS = (
+    (r"(?:設計の?)?(?:基本|前提)条件|設計の?前提条件|設計条件(?:等|一覧表)", ()),
+    (r"道路条件|道路の?(?:区分|規格|級別)(?:(?:及び|および|・|と)設計速度)?", ("道路の区分", "設計速度")),
+    (r"設計速度", ("設計速度",)),
+    (r"(?:計画)?交通量(?:の設定)?|計画交通量", ("計画交通量",)),
+    (r"車線数", ("車線数",)),
+    (r"車線の?幅員", ("車線幅員",)),
+    (r"路肩の?幅員", ("路肩幅員",)),
+    (r"歩道(?:等の?|の)?幅員", ("歩道幅員",)),
+    (r"(?:道路の?|標準)?幅員(?:構成)?", ("幅員",)),
+    (r"(?:幾何構造|線形)(?:条件|基準)", ("曲線半径", "縦断勾配", "視距")),
+    (r"(?:最小)?曲線半径", ("曲線半径",)),
+    (r"(?:最急)?縦断勾配", ("縦断勾配",)),
+    (r"曲線部の?拡幅", ("曲線部の拡幅",)),
+    (r"交差条件", ("交差条件",)),
+    (r"(?:設計)?荷重(?:条件)?", ("設計荷重",)),
+    (r"(?:使用)?材料(?:条件)?", ("使用材料",)),
+    (r"(?:地形)?(?:地盤|地質|土質)(?:条件|定数)", ("土質定数",)),
+    (r"(?:計画|設計|設計対象)流量(?:[（(]取水量[）)])?", ("計画流量",)),
+    (r"水位条件|設計(?:対象)?水位|計画高水位", ("計画高水位",)),
+    (r"許容放流量", ("許容放流量",)),
+    (r"(?:河床材料及び)?粗度係数", ("粗度係数",)),
+)
+_NAMES = {"幅員": "幅員構成"}       # 一覧に足すときの項目の名前
+_KNOWN = tuple(dict.fromkeys(w for _, ws in _SECTIONS for w in ws))
+
+
+def section_words(title: str) -> tuple[str, ...] | None:
+    """報告書の節の題名が設計条件を示すものなら、一覧を絞る言葉（空なら絞らない）。当たらなければ None。"""
+    t = re.sub(r"[\s　]+", "", title)
+    return next((words for pat, words in _SECTIONS if re.fullmatch(pat, t)), None)
+
+
+def _words(word: str) -> list[str]:
+    return [w for w in re.split(r"[、,，]", word) if w.strip()]
+
+
+def _hits(x: Condition, words: list[str]) -> bool:
+    note = "" if x.note.startswith(_HINT) else x.note
+    return any(w.strip() in v for w in words for v in (x.kind, x.item, x.basis, note))
+
+
+def _unset(x: Condition) -> bool:
+    return not any((x.value, x.basis, x.shown, x.applied, x.approved, x.record))
+
+
+def is_blank(path: Path) -> bool:
+    """一覧に技術者がまだ何も書いていないか（報告書の節から足した、項目の名前だけの行は数えない）。"""
+    from . import records
+    if records.is_blank(path):
+        return True
+    try:
+        return all(_unset(x) for x in read_list(path))
+    except (OSError, UnicodeDecodeError, csv.Error):
+        return False
+
+
+def missing_rows(project: Path, items: list[Condition]) -> list[Condition]:
+    """報告書の下書きの 〔設計条件：設計速度〕 などで使っているのに一覧にない項目の行（値は空欄。資料に言葉があればその場所を備考に入れる）。"""
+    from . import outline
+    out: list[Condition] = []
+    for f in sorted((Path(project) / "drafts").glob("*.md")):
+        try:
+            text = f.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        for m in TOKEN_RE.finditer(re.sub(r"\[要確認[^\]]*\]", "", text)):
+            if m.group(1) != "設計条件":
+                continue
+            for w in _words(m.group(2) or ""):
+                if w in _KNOWN and not any(_hits(x, [w]) for x in [*items, *out] if x.kind == CONDITION or not x.kind):
+                    found = outline.hints(w, Path(project))
+                    out.append(Condition(CONDITION, _NAMES.get(w, w), note=_HINT + "／".join(found) if found else "", mode=DESIGN))
+    return out
 
 
 # ---- 報告書の 〔設計条件〕〔調査条件〕 ----
@@ -447,7 +539,7 @@ def markdown(project: Path, which: str = "設計条件", word: str = "") -> str:
         return f"[要確認：{which}の一覧（drafts/{mode.list_name}）がない。「{which}の一覧を作る」で作り、技術者が{which}を書く]"
     items = [x for x in read_list(path, mode) if x.kind == mode.cond or not x.kind]   # 区分が空欄の行を黙って落とさない
     if word:
-        items = [x for x in items if any(word in v for v in (x.kind, x.item, x.basis, x.note))]
+        items = [x for x in items if _hits(x, _words(word))]     # 「、」で区切ると、どれかの言葉がある行
     if not items:
         return f"[要確認：drafts/{mode.list_name} に{which}" + (f"（「{word}」を含むもの）" if word else "") + "の記録がない]"
     lines = [f"| No. | 項目 | 設定値 | 根拠 | 監督職員の{'承諾' if mode is DESIGN else '承諾・確認'} |", "|---|---|---|---|---|"]

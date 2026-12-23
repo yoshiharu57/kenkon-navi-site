@@ -649,6 +649,14 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
         return [f"〔{cond}〕", "", f"（Word にするとき、{cond}の一覧（drafts/{cond}.csv。「{cond}の一覧を作る」で作る）の表に置き換わる）", "",
                 f"[要確認：この章の構造物の条件だけにするときは 〔{cond}：樋管〕 のように言葉をつける（区分・項目・根拠・備考にその言葉がある行だけになる）。"
                 f"表のほかに書くこと（条件の考え方など）があれば書き、なければこの行を消す]", ""]
+    if cond == "設計条件" and led is not None:
+        from . import conditions
+        words = conditions.section_words(t)
+        if words is not None:
+            return [f"〔設計条件{'：' + '、'.join(words) if words else ''}〕", "",
+                    "（Word にするとき、設計条件の一覧（drafts/設計条件.csv）のうち" + (f"「{'」「'.join(words)}」の" if words else "") + "行の表に置き換わる。"
+                    "「設計条件の一覧を作る」を押すと、一覧にない項目の行が足される）", "",
+                    "[要確認：値の決め方（使った基準の表・計算、比べた案など）を書く。表だけでよければこの行を消す。この節の内容が設計条件でなければ、上の印も消して本文を書く]", ""]
     if bridge_job and re.search(r"緊急的な?対策|緊急対応", t):
         return ["[要確認：緊急的な対策が必要と判断される損傷があれば、橋梁名・部位・状態・監督職員への報告日を書く。"
                 "なければ「なし」と書く（区分（案）IV や技術的な評価（案）C の橋は「第三者被害・応急措置の記録を作る」の"
@@ -1291,6 +1299,8 @@ def _build(project_dir: str | Path, ref: str = "", file: str = "", force: bool =
                     pf = pf2 if pf2 and pf2[0].startswith("〔") and pf2[0] != "〔その他の事項〕" else None   # 報告書の「その他」の章は計画書の事項にしない
                 if pf:
                     out += pf
+                    if pf[0].startswith("〔設計条件：") or pf[0] == "〔設計条件〕" and "値の決め方" in "".join(pf):
+                        out += [f"[要確認：書き方は参考報告書 {r.name}「{doc.pdf.name}」{ref_page} を参考にする（数値・名称・結論は写さない）。書いたらこの行を消す]", ""]
                     if bound:
                         res.bound += 1
                     else:

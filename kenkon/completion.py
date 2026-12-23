@@ -313,7 +313,7 @@ def _manage(p: Path, led, today: date, notes: list[str]) -> list[Row]:
 
     if led.get("業務区分") == "設計":
         c_open = conditions.open_count(p)
-        if c_open is not None and records.is_blank(dr / conditions.LIST_NAME):
+        if c_open is not None and conditions.is_blank(dr / conditions.LIST_NAME):
             c_open = None
         rows.append(Row(MANAGE, "設計条件の承諾", "第1209条", ACTION if c_open is None else (ENGINEER if c_open else READY),
                         "設計条件の一覧がないか、1件も書いてありません" if c_open is None
