@@ -7,6 +7,7 @@
     2. データフォルダを作り、アクセス権を管理者と SYSTEM だけにする
     3. 最初の管理者を登録する（パスワードを聞かれる）
     4. Windows 起動時に自動で動くタスク「KenkonNavi」を登録する
+       （もう動いているときは、止めてから新しい版に入れ替える。業務・利用者のデータはそのまま残る）
     5. Windows ファイアウォールで社内LAN（ローカルサブネット）からの接続だけを許可する
 #>
 param(
@@ -26,6 +27,37 @@ function Invoke-Checked([string]$What, [scriptblock]$Command) {
 $Repo = (Resolve-Path "$PSScriptRoot\..\..").Path
 Set-Location $Repo
 
+# このタスクで動いているサーバーのプロセス（タスクに登録した起動の引数がそのまま入っているものだけ）
+function Get-KenkonProcess {
+  $t = Get-ScheduledTask -TaskName "KenkonNavi" -ErrorAction SilentlyContinue
+  if (-not $t) { return }
+  $line = [string]@($t.Actions)[0].Arguments
+  if (-not $line) { return }
+  Get-CimInstance Win32_Process -Filter "Name LIKE 'python%'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($line) }
+}
+function Get-PortOwner { Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique }
+
+# ポートをほかのソフトが使っていれば、何も変えずに止まる
+$running = @(Get-KenkonProcess)
+$other = @(Get-PortOwner | Where-Object { $running.ProcessId -notcontains $_ })
+if ($other) {
+  $names = ($other | ForEach-Object { (Get-Process -Id $_ -ErrorAction SilentlyContinue).ProcessName }) -join "、"
+  throw "ポート $Port は、ほかのソフト（$names）が使っています。-Port 8090 のように別の番号を指定してください（何も変更していません）"
+}
+
+# 動いている古い版を止める（止めないと、入れ替えた後も古い版が動き続ける）
+$updating = [bool](Get-ScheduledTask -TaskName "KenkonNavi" -ErrorAction SilentlyContinue)
+if ($updating) {
+  Write-Host "動いている建コンナビを止めます（終わるまで画面は使えません）"
+  Stop-ScheduledTask -TaskName "KenkonNavi" -ErrorAction SilentlyContinue
+  for ($i = 0; $i -lt 20 -and @(Get-KenkonProcess); $i++) {
+    if ($i -ge 5) { Get-KenkonProcess | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }
+    Start-Sleep -Seconds 1
+  }
+  if (@(Get-KenkonProcess)) { throw "動いている建コンナビを止められませんでした。サーバーを再起動してから、もう一度実行してください" }
+}
+
+try {
 Write-Host "1/5 Python 仮想環境を作成します（$Repo\.venv）"
 if (-not (Test-Path ".venv")) {
   if ($Python -eq "py") { Invoke-Checked "仮想環境の作成" { & py -3 -m venv .venv } }
@@ -57,6 +89,13 @@ $settings = New-ScheduledTaskSettingsSet -RestartCount 3 -RestartInterval (New-T
 $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
 Register-ScheduledTask -TaskName "KenkonNavi" -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
 Start-ScheduledTask -TaskName "KenkonNavi"
+} catch {
+  if ($updating) {
+    Write-Host "途中で失敗したため、建コンナビを起動し直します。下のエラーを直してから、もう一度実行してください" -ForegroundColor Yellow
+    Start-ScheduledTask -TaskName "KenkonNavi" -ErrorAction SilentlyContinue
+  }
+  throw
+}
 
 Write-Host "5/5 ファイアウォールで社内LANからの接続だけを許可します（TCP $Port）"
 Remove-NetFirewallRule -DisplayName "KenkonNavi" -ErrorAction SilentlyContinue

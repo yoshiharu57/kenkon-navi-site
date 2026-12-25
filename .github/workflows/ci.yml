@@ -83,6 +83,39 @@ jobs:
           PYTHONUTF8: "1"
         run: python tests/e2e/server_smoke.py --url http://127.0.0.1:8080
 
+      - name: 更新（install.ps1 をもう一度。古い版が止まって新しい版に替わり、データが残る）
+        shell: powershell
+        run: |
+          function Pids { @(Get-NetTCPConnection -State Listen -LocalPort 8080 -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique) }
+          function Alive { for ($i = 0; $i -lt 20; $i++) { try { if ((Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8080/healthz -TimeoutSec 5).StatusCode -eq 200) { return $true } } catch { }; Start-Sleep 2 }; return $false }
+          $py = (Get-Command python).Source
+          $users = (Get-FileHash "$env:KENKON_CI_DATA\users.json").Hash
+          $before = Pids
+          .\deploy\windows\install.ps1 -DataDir $env:KENKON_CI_DATA -Port 8080 -Python $py
+          $after = Pids
+          if (-not (Alive)) { throw "not running after update" }
+          if (-not $before -or -not $after -or ($before | Where-Object { $after -contains $_ })) { throw "old server is still running: $before -> $after" }
+          if ((Get-FileHash "$env:KENKON_CI_DATA\users.json").Hash -ne $users) { throw "users.json changed" }
+          Write-Host "update OK: $before -> $after"
+
+          # ほかのソフトが使っているポートなら、何も変えずに止まる
+          $l = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Any), 8099
+          $l.Start(); $stopped = $false
+          try { .\deploy\windows\install.ps1 -DataDir $env:KENKON_CI_DATA -Port 8099 -Python $py } catch { $stopped = "$_" -match "8099" }
+          $l.Stop()
+          if (-not $stopped) { throw "busy port was not reported" }
+          if (Compare-Object (Pids) $after) { throw "server was touched although the port was busy" }
+
+          # 途中で失敗しても、サーバーは動いた状態に戻る
+          Copy-Item requirements.txt req.bak; Add-Content requirements.txt "`nno-such-package-kenkon==0"
+          $failed = $false
+          try { .\deploy\windows\install.ps1 -DataDir $env:KENKON_CI_DATA -Port 8080 -Python $py } catch { $failed = $true }
+          Move-Item req.bak requirements.txt -Force
+          if (-not $failed) { throw "broken requirements did not fail" }
+          if (-not (Alive)) { throw "server did not come back after a failed update" }
+          Write-Host "recovery OK"
+          exit 0
+
       - name: サーバーのログ（失敗したとき）
         if: failure()
         shell: pwsh
