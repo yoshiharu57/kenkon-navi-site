@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}{{ label }} p.{{ page }} - 建コンナビ{% endblock %}
+{% block body %}
+<p><a href="{{ back }}">← さがした結果に戻る</a></p>
+<h1>{{ label }}　p.{{ page }}</h1>
+<p>{% if page > 1 %}<a href="{{ here }}&page={{ page - 1 }}">← p.{{ page - 1 }}</a>{% endif %}　p.{{ page }}／{{ total }}　{% if page < total %}<a href="{{ here }}&page={{ page + 1 }}">p.{{ page + 1 }} →</a>{% endif %}
+{% if file_url %}　<a href="{{ file_url }}">もとのファイルをダウンロード</a>{% endif %}</p>
+{% if note %}<p class="note">{{ note }}</p>{% endif %}
+<div class="paperview">
+{% if image %}<img src="{{ image }}" alt="{{ label }} p.{{ page }} の絵">{% endif %}
+<div><h2>取り出した文字</h2><pre class="code">{% for t, hit in parts %}{% if hit %}<mark>{{ t }}</mark>{% else %}{{ t }}{% endif %}{% endfor %}</pre></div>
+</div>
+{% endblock %}

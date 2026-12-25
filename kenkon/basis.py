@@ -259,7 +259,7 @@ def markdown(project: Path, led=None) -> str:
     for n, x in enumerate(items, 1):
         cells = (n, x.name, x.issuer, x.use)
         lines.append("| " + " | ".join(str(c).replace("|", "／").replace("\n", " ") for c in cells) + " |")
-    lines += ["", f"（{src}から。使用にあたっては事前に監督職員の承諾を得る（{BASIS}）。承諾は「使用する技術基準の一覧を作る」で記録する）"]
+    lines += ["", f"（使用にあたっては事前に監督職員の承諾を得る（{BASIS}））", "", f"（{src}から。承諾は「使用する技術基準の一覧を作る」で記録する）"]
     return "\n".join(lines) + "\n"
 
 

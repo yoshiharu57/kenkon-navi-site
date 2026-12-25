@@ -30,6 +30,8 @@ import yaml
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
+from . import stdyaml
+
 ROOT = Path(__file__).resolve().parent.parent
 FILES = (ROOT / "standards" / "design" / "道路設計_成果品一覧表.yaml", ROOT / "standards" / "design" / "河川構造物設計_成果品一覧表.yaml")
 FILE = FILES[0]
@@ -103,7 +105,7 @@ def load(path: Path | None = None) -> tuple[str, list[Kind]]:
         parts = [load(f) for f in FILES]
         return "；".join(s for s, _ in parts), [k for _, ks in parts for k in ks]
     try:
-        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        raw = stdyaml.read(path)
     except (OSError, yaml.YAMLError) as e:
         raise DeliverablesError(f"{Path(path).name} を読み込めません: {e}") from None
     kinds = []

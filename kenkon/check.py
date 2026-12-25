@@ -130,6 +130,16 @@ def run(project_dir: str | Path) -> tuple[Path, list[ledger_mod.Issue], list[Fin
                 findings.append(Finding(rel, line, "置き換わらない印",
                                         f"{t} は Word にしても置き換わりません（印の名前の書き違いか、業務台帳にない値。"
                                         "「表の差し込みを確かめる」で使える印を確かめてください）"))
+    from . import captions
+    try:
+        for name, line, message in captions.problems(project):      # 本文に直接書いた図・表・写真の番号
+            findings.append(Finding(f"drafts/{name}", line, "図・表の番号", message))
+    except ValueError:  # 読めない下書き・記録は各コマンドで知らせる
+        pass
+    if led.get("業務区分") == "設計":
+        from . import crosscheck
+        for w in crosscheck.find(project, documents):               # 設計条件・設計諸元・比較検討の記録と本文の値
+            findings.append(Finding(w.file, w.line, crosscheck.KIND, f"{w.message}。どちらが正しいか、図面・計算書で確かめてください"))
     for x in references.leftovers(project, led, documents):  # 参考報告書の業務名・地名・氏名などの写し残し
         findings.append(Finding(x.file, x.line, "参考報告書の言葉",
                                 f"参考報告書（{x.ref}）の「{x.word}」が残っています。今回の業務の台帳・資料から書いてください"))

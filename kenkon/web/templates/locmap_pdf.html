@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}位置図の切り出し - 建コンナビ{% endblock %}
+{% set base = '/p/' ~ (folder | urlencode) ~ '/locmap' %}
+{% block body %}
+<p><a href="{{ base }}{% if page %}/pdf?file={{ file | urlencode }}{% endif %}">← {{ 'ページの一覧に戻る' if page else '位置図に戻る' }}</a></p>
+<h1>{{ file.split('/')[-1] }}{% if page %} p.{{ page }}{% endif %}</h1>
+{% if not page %}
+<p class="note">位置図のページを押す。「位置図」「案内図」などの言葉があるページと、スキャンした PDF では色のついた図があるページを先に並べている（目安なので、絵を見て選ぶ）。</p>
+<div class="pdf-pages">{% for g in pages %}<a href="{{ base }}/pdf?file={{ file | urlencode }}&amp;page={{ g.no }}"><img src="{{ base }}/image?file={{ file | urlencode }}&amp;page={{ g.no }}" alt="p.{{ g.no }}" loading="lazy"><span>p.{{ g.no }}{% if g.word %} <span class="tag todo">{{ g.word }}</span>{% elif g.likely %} <span class="tag todo">色のついた図</span>{% endif %}</span></a>{% endfor %}</div>
+<p>{% if start %}<a href="{{ base }}/pdf?file={{ file | urlencode }}&amp;start={{ [start - 24, 0] | max }}">← 前のページ</a>　{% endif %}{% if start + 24 < total %}<a href="{{ base }}/pdf?file={{ file | urlencode }}&amp;start={{ start + 24 }}">次のページ →</a>{% endif %}</p>
+{% else %}
+<p class="note">{% if found_area %}赤い枠は、見出しやページ番号を除いた図の範囲の案。違うときは、図の上をドラッグして選び直す。{% else %}図の上をドラッグして、位置図の範囲を選ぶ（選ばなければページ全体）。{% endif %}向きが違うときは回す：{% for r in (90, 180, 270, 0) %}<a href="{{ base }}/pdf?file={{ file | urlencode }}&amp;page={{ page }}&amp;rotate={{ (rotate + r) % 360 if r else 0 }}">{{ {90: '右へ90度', 180: '180度', 270: '左へ90度', 0: 'もとの向き'}[r] }}</a>　{% endfor %}</p>
+<form method="post" action="{{ base }}/cut" data-crop>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="file" value="{{ file }}"><input type="hidden" name="page" value="{{ page }}"><input type="hidden" name="rotate" value="{{ rotate }}">
+  <div class="crop"><img src="{{ base }}/image?file={{ file | urlencode }}&amp;page={{ page }}&amp;rotate={{ rotate }}&amp;size=1400" alt="p.{{ page }}" draggable="false"><div class="crop-box" hidden></div></div>
+  <div class="fields">{% for n, l, v in (('x1', '左', area[0]), ('y1', '上', area[1]), ('x2', '右', area[2]), ('y2', '下', area[3])) %}<label>{{ l }}（%）<input type="number" name="{{ n }}" value="{{ v }}" min="0" max="100" step="0.1"></label>{% endfor %}
+    <label>図の名前<input type="text" name="name" value="{{ name }}"></label></div>
+  <p class="photo-tools"><label><input type="checkbox" name="trim" value="1" checked> まわりの白いところを除く</label> <label><input type="checkbox" name="place" value="1" checked> 業務計画書・報告書などの下書きにも入れる</label></p>
+  <p class="fill-save"><button>この範囲を位置図にする</button> <button type="button" class="sub" data-crop-all>ページ全体にする</button></p>
+  <p class="note">位置図のほかの図（平面図など）も、図の名前を変えると報告書に入れる図として切り出せる。</p>
+</form>{% endif %}
+{% endblock %}

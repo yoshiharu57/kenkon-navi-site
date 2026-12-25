@@ -37,6 +37,7 @@ KINDS = ledger_mod.BUSINESS_TYPES
 TEXT_DIR = "_text"
 INDEX_NAME = "目次.md"
 WORDS_NAME = "写さない言葉.txt"
+REVIEW_NAME = "写さない言葉_見直し.json"   # 写さない言葉を技術者が見直した記録（見直した人・日付・そのときの言葉）
 ALLOWED_NAME = "写してよい言葉.txt"   # _参考報告書/ の直下。社内の技術者の氏名など、どの参考報告書でも写さない言葉の候補にしない
 README_NAME = "はじめに.txt"
 
@@ -62,8 +63,8 @@ README = """参考報告書の置き場所
 
 _MARK = re.compile(r"^===== (?P<name>.+) p\.(?P<page>\d+) =====$")
 _CHAPTER = re.compile(r"^\s*第\s*(?P<no>[0-9０-９一二三四五六七八九十]{1,3})\s*章\s*(?P<title>\S.{0,40}?)?\s*$")
-_HEN = re.compile(r"^\s*第\s*(?P<no>[0-9０-９一二三四五六七八九十]{1,2})\s*編[\s　]*(?P<title>[^\s　0-9０-９第(（｢「].{0,30}?)?\s*$")
-_SECTION_MARK = re.compile(r"^\s*§\s*(?P<no>[0-9０-９]{1,2})\s*[.．、]?[\s　]*(?P<title>[^\s　0-9０-９].{0,30}?)\s*$")
+_HEN = re.compile(r"^\s*第\s*(?P<no>[0-9０-９一二三四五六七八九十]{1,2})(?:\s*[-－‐]\s*(?P<sub>[0-9０-９]{1,2}))?\s*編[\s　]*(?P<title>[^\s　0-9０-９第(（｢「].{0,30}?)?\s*$")
+_SECTION_MARK = re.compile(r"^\s*§\s*(?P<no>[0-9０-９]{1,2})\s*[.．、]?[\s　]*(?P<title>(?:[0-9０-９](?=次)|[^\s　0-9０-９.．、]).{0,30}?)\s*$")
 _NUMBERED = re.compile(r"^\s*(?P<no>[0-9０-９]{1,2})\s*[\.．]\s*(?P<title>[^\d\s.．、。].{0,24}?)\s*$")
 _TOC_LINE = re.compile(r"…|‥|\.{3,}|・{3,}|･{3,}|-{3,}|\s\d+\s*[-－]\s*\d+\s*$|\s\d{1,3}\s*$")
 _KANJI = {c: i for i, c in enumerate("〇一二三四五六七八九", 0)}
@@ -87,9 +88,13 @@ _GENERIC = re.compile(r"河川$|^(?:左岸|右岸|左右岸)?(?:上流|下流)?(
                       r"|(?:特別|施設|集中|計画|指定|保全|対象|周辺|上流|下流|流域|危険|警戒)地区$|区域|^[ノ]|^号沢$|^草地区$"
                       r"|(?:側|部|工区|^各|^当該|^前後|^主要|付近|対象)交差点$|^水管橋$|^市[一-龥々ヶ]{3,}$|^(?:発注|管理|担当|所管|関係)(?:土木)?事務所$|業務委託"
                       r"|^(?:平面|立体|起点|終点|計画|既設|新設|信号)交差点$|(?:桁|箱桁|範囲)橋$|農村$|^沿川$|風致地区$|完了地区$"
+                      r"|(?:工|床板|床版|方向|架設後|架設|最小|最大|特殊|角|架)橋$|^[直適案本一二三]橋$|市市$|町町$|^農道橋$|^方道|^[A-ZＡ-Ｚ一二三四五六七八九十]?字交差点$|^[一二三四五六七八九十]+丁目交差点$|現橋$|^(?:歩道)?単独橋$|^設橋$|^号線交差点$|^計画範囲$|^合成橋$|^事業.{1,4}町$|土地区$"
                       r"|^(?:年度|横断|縦断|各|全|当|同|本)市$"
                       r"|^管理橋$|(?:出力|積算|東部|西部|南部|北部|中部|市街|周辺|計画|受益)地区$|^本体川$|^(?:取水|頭首|可動|固定|既設|新設|本|子)堰$")
-_COVER_PLACE = re.compile(r"^[一-龥々ヶ]{1,4}[市町村][一-龥々ヶノ]{2,6}$")
+_COVER_PLACE = re.compile(r"^[一-龥々ヶ]{1,4}[市町村][一-龥々ヶノ]{2,6}(?:[ⅠⅡⅢⅣⅤ]期|[0-9０-９]+期)?$")
+_HONORIFIC = re.compile(r"(?<![一-龥々])([一-龥々]{2,3})[ 　]?氏(?![ 　\t]*\n?[ 　\t]*[一-龥々])")   # 「遠藤氏、野中氏」（協議の相手の氏名）
+_NOT_HONORIFIC = ("同", "両", "各", "上記", "摂", "前記", "後記", "当該")
+_CONTRACT_NO = re.compile(r"(?:契約番号|業務番号|工事番号)[ \t　：:]*([0-9０-９A-Za-zＡ-Ｚ][0-9０-９A-Za-zＡ-Ｚ\-－]{4,})")
 _CHISAKI = re.compile(r"[市町村]([一-龥々ヶ]{2,6}?)(?:地先|地内|外(?![一-龥々ヶ]))")
 _GENERIC_PREFIX = ("既設", "新設", "対象", "当該", "上部", "下部", "本", "各", "全", "同", "仮", "旧", "大", "小", "中小", "その他", "鋼", "単純", "連続", "中空", "箱桁", "合成", "鈑桁", "トラス")
 
@@ -180,7 +185,7 @@ def pages(text: str) -> list[tuple[int, list[str]]]:
     """pdftext の出力（===== 名前 p.N ===== の区切り）をページごとの行にする。"""
     out: list[tuple[int, list[str]]] = []
     for line in text.splitlines():
-        m = _MARK.match(line)
+        m = _MARK.match(line) if line.startswith("=====") else None
         if m:
             out.append((int(m.group("page")), []))
         elif out:
@@ -189,9 +194,11 @@ def pages(text: str) -> list[tuple[int, list[str]]]:
 
 
 def _is_toc(lines: list[str]) -> bool:
-    flat = [ln.replace(" ", "").replace("　", "") for ln in lines]
-    if any("目次" in ln for ln in flat[:5]):
+    if any("目次" in ln.replace(" ", "").replace("　", "") for ln in lines[:5]):
         return True
+    if not any("次" in ln for ln in lines):      # 先に軽く確かめる（本文のほとんどのページはここで終わる）
+        return False
+    flat = [ln.replace(" ", "").replace("　", "") for ln in lines]
     # 2段組みの目次で「目　次」がページの途中に出るとき：点線・ページ番号の行が多いページ
     return any(ln in ("目次", "＜目次＞", "<目次>") for ln in flat) and sum(1 for ln in lines if _TOC_LINE.search(ln)) >= 3
 
@@ -205,28 +212,32 @@ def _toc_pages(pg: list[tuple[int, list[str]]]) -> set[int]:
             prev = True
         elif prev and sum(1 for ln in lines if _HEN.match(ln) or _CHAPTER.match(ln)) >= 2 and len(lines) < 60:
             out.add(page)
+        elif prev and sum(1 for ln in lines if _TOC_LINE.search(ln)) >= max(5, len([x for x in lines if x.strip()]) // 4):
+            out.add(page)   # 題名が画像で点線だけが残った目次の続きのページ
         else:
             prev = False
     return out
 
 
-def _hen(pg: list[tuple[int, list[str]]]) -> list[tuple[int, int, int, str]]:
-    """「第n編」の見出し。本文に「第１編」の見出しがなく目次にだけあるとき（第１編が目次の次から始まる報告書）は補う。"""
-    heads = _headings(pg, _HEN, start=None)
+def _hen(pg: list[tuple[int, list[str]]], pattern: re.Pattern | None = None, tocs: set[int] | None = None) -> list[tuple[int, int, int, str]]:
+    """「第n編」（pattern を渡せば「第n章」など）の見出し。本文に「第１編」の見出しがなく目次にだけあるとき
+    （第１編が目次の次から始まる報告書）は補う。"""
+    _HEN_ = pattern or _HEN
+    tocs = _toc_pages(pg) if tocs is None else tocs
+    heads = _headings(pg, _HEN_, None, tocs)
     if not heads or heads[0][2] == 1:
-        chain = _headings(pg, _HEN)
+        chain = _headings(pg, _HEN_, tocs=tocs)
         return chain if len(chain) >= 2 else []
     if heads[0][2] != 2 or len(heads) < 2:
         return []
     # 目次の「第１編 …」の題名と、目次の後の最初の本文の行
     title, k, first = "", 0, None
-    tocs = _toc_pages(pg)
     for page, lines in pg:
         toc = page in tocs
         for ln in lines:
             k += 1
             if toc:
-                m = _HEN.match(_TOC_LINE.split(ln)[0].rstrip(" -－‐…・.")) if _TOC_LINE.search(ln) else _HEN.match(ln)
+                m = _HEN_.match(_TOC_LINE.split(ln)[0].rstrip(" -－‐…・.")) if _TOC_LINE.search(ln) else _HEN_.match(ln)
                 if m and _num(m.group("no")) == 1 and not title:
                     title = (m.group("title") or "").strip()
             elif first is None and ln.strip() and k < heads[0][0] and tocs and page > min(tocs):
@@ -251,24 +262,26 @@ def _tidy_title(title: str) -> str:
     return "".join(parts) if len(parts) > 1 and all(len(x) <= 2 for x in parts) else title
 
 
-def _headings(pg: list[tuple[int, list[str]]], pattern: re.Pattern, start: int | None = 1) -> list[tuple[int, int, int, str]]:
+def _headings(pg: list[tuple[int, list[str]]], pattern: re.Pattern, start: int | None = 1,
+              tocs: set[int] | None = None) -> list[tuple[int, int, int, str]]:
     """見出しの候補 (通し行番号, ページ, 番号, 題名)。目次のページと、ページ番号つきの目次の行は除く。
-    start：1, 2, 3 … と順に並ぶものを start から拾う（None なら最初に見つかった番号から）。"""
+    start：1, 2, 3 … と順に並ぶものを start から拾う（None なら最初に見つかった番号から）。tocs：目次のページ（もう調べてあれば渡す）。"""
     found, k = [], 0
-    tocs = _toc_pages(pg)
+    tocs = _toc_pages(pg) if tocs is None else tocs
     for page, lines in pg:
         toc = page in tocs
         for ln in lines:
             k += 1
-            if toc or _TOC_LINE.search(ln):
-                continue
-            m = pattern.match(ln)
-            if m:
+            m = None if toc else pattern.match(ln)
+            if m and not _TOC_LINE.search(ln):
                 n = _num(m.group("no"))
                 title = (m.group("title") or "").strip()
+                if "sub" in pattern.groupindex and m.group("sub"):
+                    # 「第2-1編 線形計算書（上部工）」「第2-2編 線形計算書（下部工）」は1つの編（第2編 線形計算書）にする
+                    title = re.sub(r"[\s　]*[（(][^）)]*[）)]?\s*$", "", title) or title
                 if title and re.match(r"[0-9０-９.．第]", title):
                     continue  # 「第 5 章 2.2.3」「第5章 第2節」のような本文中の引用は見出しではない
-                if n and "。" not in title and not ("、" in title and len(title) > 15):  # 「成果品の内容、部数」のような短い見出しはよい
+                if n and "。" not in title and not ("、" in title and len(title) > 20):  # 「成果品の内容、部数」「付替用、管理用及び工事用道路計画」のような見出しはよい
                     found.append((k, page, n, title))
     # 1, 2, 3 … と順に並ぶものを前から拾う
     chain, want = [], (start if start is not None else (found[0][2] if found else 1))
@@ -285,13 +298,14 @@ def _headings(pg: list[tuple[int, list[str]]], pattern: re.Pattern, start: int |
 def chapters(text: str) -> tuple[list[Chapter], list[list[str]]]:
     """章の一覧と、章ごとの本文（ページの区切りつき）。「第n章」がなければ「n. 題名」で分ける。"""
     pg = pages(text)
+    tocs = _toc_pages(pg)
     total = len(pg) or 1
     early = max(pg[0][0] if pg else 1, 1) + total * 0.3
     # 分け方の候補（上から順に優先）。報告書の終わりに綴じた概要書などにだけある「第n章」に引っぱられないよう、
     # 最初の見出しが報告書の前の3割にある分け方を先に使う
-    tries = [("編", False, lambda: _hen(pg)),                                   # 「第１編 …」
-             ("章", False, lambda: _headings(pg, _CHAPTER)),                     # 「第１章 …」
-             ("章", False, lambda: _headings(pg, _SECTION_MARK)),                # 「§１．計画準備」
+    tries = [("編", False, lambda: _hen(pg, tocs=tocs)),                                   # 「第１編 …」
+             ("章", False, lambda: _hen(pg, _CHAPTER, tocs)),                         # 「第１章 …」（第１章が目次にだけあるときは補う）
+             ("章", False, lambda: _headings(pg, _SECTION_MARK, tocs=tocs)),                # 「§１．計画準備」
              ("章", True, lambda: _headings(_divider(pg), _NUMBERED))]           # 章の扉のページの「１．業務概要」
     found = []
     for unit_, div_, fn in tries:
@@ -300,12 +314,12 @@ def chapters(text: str) -> tuple[list[Chapter], list[list[str]]]:
             found.append((unit_, div_, h))
     pick = next((f for f in found if f[2][0][1] <= early), found[0] if found else None)
     if pick is None:
-        unit, divider, heads = "章", False, _headings(pg, _NUMBERED)
+        unit, divider, heads = "章", False, _headings(pg, _NUMBERED, tocs=tocs)
         # 「1.業務概要」が報告書の前の方から始まるなら、それで分ける
     else:
         unit, divider, heads = pick
         if heads[0][1] > early:
-            num = _headings(pg, _NUMBERED)
+            num = _headings(pg, _NUMBERED, tocs=tocs)
             if len(num) >= 2 and num[0][1] <= early:
                 unit, divider, heads = "章", False, num
     if len(heads) < 2:
@@ -338,6 +352,52 @@ def chapters(text: str) -> tuple[list[Chapter], list[list[str]]]:
         out.append(Chapter(n, _tidy_title(title), page, last, unit=unit))
         bodies.append([f"===== p.{page} ====="] + body)
     return out, bodies
+
+
+_ALLOWED_HEAD = ("# 写してよい言葉（どの参考報告書でも「写さない言葉」の候補にしない言葉。1行に1つ。# で始まる行は説明）\n"
+                 "# 社内の技術者の氏名など。技術者名簿（projects/技術者名簿.csv）の氏名も候補にしない。\n")
+
+
+def _norm(w: str) -> str:
+    return re.sub(r"[\s　]+", "", w)
+
+
+def drop_allowed(projects: str | Path, words: list[str]) -> dict[str, list[str]]:
+    """写してよい言葉を、各参考報告書の写さない言葉から消す（言葉がまったく同じ行だけ。「高橋」を消しても「高橋東堰」は残す）。
+    {"種類/参考業務": 消した言葉} を返す。"""
+    keys = {_norm(w) for w in words if _norm(w)}
+    out: dict[str, list[str]] = {}
+    for kind, d in ref_dirs(projects):
+        path = d / WORDS_NAME
+        if not path.exists() or not keys:
+            continue
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+        keep, gone = [], []
+        for ln in lines:
+            if ln.strip() and not ln.strip().startswith("#") and _norm(ln) in keys:
+                gone.append(ln.strip())
+            else:
+                keep.append(ln)
+        if gone:
+            path.write_text("\n".join(keep).rstrip("\n") + "\n", encoding="utf-8-sig")
+            out[f"{kind}/{d.name}"] = gone
+    return out
+
+
+def add_allowed(projects: str | Path, words: list[str]) -> tuple[list[str], dict[str, list[str]]]:
+    """写してよい言葉（_参考報告書/写してよい言葉.txt）に足し、各参考報告書の写さない言葉から消す。（足した言葉, 消した言葉）。"""
+    path = ensure_root(projects) / ALLOWED_NAME
+    text = path.read_text(encoding="utf-8-sig") if path.exists() else _ALLOWED_HEAD
+    have = {_norm(w) for w in read_words(path)}
+    added = []
+    for w in words:
+        w = re.sub(r"[\s　]+", " ", str(w)).strip()
+        if w and not w.startswith("#") and _norm(w) not in have:
+            added.append(w)
+            have.add(_norm(w))
+    if added:
+        path.write_text(text.rstrip("\n") + "\n" + "\n".join(added) + "\n", encoding="utf-8-sig")
+    return added, drop_allowed(projects, words)
 
 
 def allowed_words(projects: str | Path) -> list[str]:
@@ -390,6 +450,11 @@ def candidates(text: str, first_page: str = "", allowed: list[str] | None = None
     for m in _CHISAKI.finditer(text):  # 「○○市□□地先」の□□（地先の名前）
         if m.group(1) not in _STOP and not _GENERIC.search(m.group(1)):
             words.append(m.group(1))
+    for m in _CONTRACT_NO.finditer("\n".join(cover) + "\n" + text[:3000]):
+        words.append(m.group(1))   # 表紙の契約番号・業務番号
+    for m in _HONORIFIC.finditer(text):
+        if not m.group(1).startswith(_NOT_HONORIFIC):
+            words.append(m.group(1))   # 専門家・関係者の氏名（「○○氏」）
     for m in _PERSON.finditer(text):
         name = re.sub(r"\s+", " ", m.group("name"))
         if " " in name and min(len(x) for x in name.split(" ")) < 2 and len(name.replace(" ", "")) < 4:
@@ -401,8 +466,12 @@ def candidates(text: str, first_page: str = "", allowed: list[str] | None = None
     seen, out = set(), []
     pool = set(words)
     ok = {re.sub(r"\s+", "", a) for a in (allowed or [])}
+    # 写してよい氏名の名（「江田 一之」の「一之」）から始まる候補は、氏名と次の言葉がつながったかけら（「一之那珂川」）
+    given = {a.split()[-1] for a in (allowed or []) if len(a.split()) == 2 and len(a.split()[-1]) >= 2}
     for w in words:
         if re.sub(r"\s+", "", w) in own or re.sub(r"\s+", "", w) in ok:
+            continue
+        if any(w.startswith(g) and len(w) > len(g) for g in given):
             continue
         if len(w) > 2 and w[0] in "地現各同本当号管" and w[1:] in pool:
             continue      # 「（現）地熊ノ草一号沢」のような前の字がついたかけら
@@ -474,11 +543,144 @@ def merge_parts(d: Path) -> list[str]:
     return notes
 
 
-def prepare(projects: str | Path, force: bool = False) -> Result:
+def _words_key(d: Path) -> str:
+    import hashlib
+    return hashlib.sha256("\n".join(read_words(d / WORDS_NAME)).encode("utf-8")).hexdigest()
+
+
+# よくある姓（地図・名簿の氏名らしい言葉を拾う手がかり。写さない言葉の見直しの画面に候補として出す）
+SURNAMES = frozenset((
+    "佐藤", "鈴木", "高橋", "田中", "伊藤", "渡辺", "渡邊", "渡部", "山本", "中村", "小林", "加藤", "吉田", "山田", "佐々木", "山口", "松本", "井上", "木村", "林",
+    "斎藤", "斉藤", "齋藤", "齊藤", "清水", "山崎", "森", "池田", "橋本", "阿部", "石川", "山下", "中島", "石井", "小川", "前田", "岡田", "長谷川", "藤田", "後藤",
+    "近藤", "村上", "遠藤", "青木", "坂本", "福田", "太田", "西村", "藤井", "金子", "岡本", "藤原", "中野", "三浦", "原田", "中川", "松田", "竹内", "小野", "田村",
+    "中山", "和田", "石田", "森田", "上田", "原", "柴田", "酒井", "工藤", "横山", "宮崎", "宮本", "内田", "高木", "安藤", "島田", "谷口", "大野", "高田", "丸山",
+    "今井", "河野", "藤本", "村田", "武田", "上野", "杉山", "増田", "小山", "大塚", "平野", "菅原", "久保", "松井", "千葉", "岩崎", "桜井", "木下", "野口", "松尾",
+    "菊地", "菊池", "野村", "新井", "佐野", "杉本", "古川", "大西", "浜田", "市川", "小島", "水野", "桑原", "吉川", "星野", "荒井", "荒木", "関", "大橋", "平田",
+    "須藤", "西田", "片山", "吉村", "本田", "久保田", "服部", "中田", "川口", "北村", "篠原", "熊谷", "根本", "大久保", "飯田", "小松", "永井", "秋山", "野中", "片岡",
+    "馬場", "冨田", "富田", "大森", "福島", "小池", "早川", "黒田", "内藤", "吉野", "中西", "辻", "松浦", "福井", "北川", "大島", "平井", "川上", "岩田", "栗原",
+    "中沢", "中澤", "小西", "堀", "宮田", "松岡", "西川", "五十嵐", "本間", "関口", "堀内", "田口", "大石", "安田", "川村", "宮下", "小沢", "小澤", "飯島", "吉岡",
+    "北野", "小田", "石原", "大谷", "坂口", "須田", "細川", "市村", "塚本", "大竹", "中谷", "椎名", "福本", "阿久津", "手塚", "君島", "印南", "薄井", "篠崎", "見目",
+    "大貫", "小堀", "落合", "舘野", "人見", "磯", "増渕", "増淵", "半田", "沼尾", "益子", "鯉沼", "粂川", "枝", "星", "室井", "生井", "阿久沢", "神山", "小倉",
+    "青柳", "荒川", "浅野", "浅見", "新田", "和気", "赤羽", "荻原", "大和田", "黒川", "茂木", "茂呂", "天谷", "湯沢", "渋江", "江連", "栗田", "増山",
+))
+# 先読みで重なりも拾う（「地図 佐藤 試郎」の「地図 佐藤」で「佐藤 試郎」を見落とさない）
+_PERSON_LIKE = re.compile(r"(?<![一-龥々])(?=(?P<sei>[一-龥々]{1,3})[ 　](?P<mei>[一-龥々]{1,3})(?![一-龥々]))")
+_NOT_GIVEN = re.compile(r"[図橋堰市町村区第係連法氏井品課部線川工表書所長地道路面様殿署防察]")
+
+
+def person_like(d: str | Path, existing: list[str], allowed: list[str], limit: int = 60) -> list[dict]:
+    """参考報告書の本文の「姓 名」の形の言葉（よくある姓で始まるもの）のうち、写さない言葉・写してよい言葉にないもの。
+    地図の住民名・関係者・社内の技術者の氏名が混ざるので、自動では足さず、見直しの画面に候補として出す。"""
+    from . import pdftext
+    d = Path(d)
+    have = {re.sub(r"[\s　]+", "", w) for w in list(existing) + list(allowed)}
+    found: dict[str, dict] = {}
+    for src in pdftext.sources(d, TEXT_DIR):
+        txt = d / TEXT_DIR / (pdftext.text_stem(src) + ".txt")
+        try:
+            pg = pages(txt.read_text(encoding="utf-8"))
+        except OSError:
+            continue
+        for page, lines in pg:
+            for ln in lines:
+                for m in _PERSON_LIKE.finditer(ln):
+                    sei, mei = m.group("sei"), m.group("mei")
+                    if sei not in SURNAMES or _NOT_GIVEN.search(mei) or (len(sei) == 1 and len(mei) < 2):
+                        continue
+                    name = f"{sei} {mei}"
+                    if sei + mei in have:
+                        continue
+                    hit = found.setdefault(name, {"word": name, "count": 0, "context": f"{src.name} p.{page}：{ln.strip()[:40]}"})
+                    hit["count"] += 1
+    return sorted(found.values(), key=lambda x: -x["count"])[:limit]
+
+
+def page_text(projects: str | Path, kind: str, name: str, file: str, page: int) -> tuple[list[str], list[int]]:
+    """参考報告書の1ページの文字（行）と、その文書のページ番号の一覧。見つからなければ ([], [])。
+    ひな形の「参考報告書 ○○「報告書.pdf」p.9 を参考に」のページを画面で読むために使う。"""
+    from . import pdftext
+    if kind not in KINDS or "/" in name or "\\" in name or name.startswith(("_", ".")):
+        return [], []
+    d = root(projects) / kind / name
+    src = next((f for f in pdftext.sources(d, TEXT_DIR) if f.name == file), None) if d.is_dir() else None
+    if src is None:
+        return [], []
+    try:
+        pg = pages((d / TEXT_DIR / (pdftext.text_stem(src) + ".txt")).read_text(encoding="utf-8"))
+    except OSError:
+        return [], []
+    return next((lines for n, lines in pg if n == page), []), [n for n, _ in pg]
+
+
+def kind_of_ref(projects: str | Path, name: str) -> str:
+    """参考業務の名前から種類（設計・橋梁点検・環境調査）。見つからなければ空。"""
+    return next((k for k, d in ref_dirs(projects) if d.name == name), "")
+
+
+def word_contexts(d: str | Path, words: list[str], per_word: int = 2) -> dict[str, dict]:
+    """写さない言葉の見直し用：言葉ごとに、参考報告書の本文（_text の全文）に出てくる回数と、ページつきの前後の文字（per_word 件まで）。
+    空白の入り方が違っても見つける（「田村 潤一」「田村　潤一」）。"""
+    from . import pdftext
+    d = Path(d)
+    docs = []
+    for src in pdftext.sources(d, TEXT_DIR):
+        txt = d / TEXT_DIR / (pdftext.text_stem(src) + ".txt")
+        try:
+            docs.append((src.name, pages(txt.read_text(encoding="utf-8"))))
+        except OSError:
+            continue
+    out: dict[str, dict] = {}
+    for w in words:
+        key = re.sub(r"[\s　]+", "", w)
+        if not key:
+            continue
+        pat = re.compile(r"[\s　]*".join(map(re.escape, key)))
+        n, seen = 0, []
+        for name, pg in docs:
+            for page, lines in pg:
+                flat = " ".join(x.strip() for x in lines if x.strip())
+                for m in pat.finditer(flat):
+                    n += 1
+                    if len(seen) < per_word:
+                        a, b = max(0, m.start() - 15), min(len(flat), m.end() + 15)
+                        seen.append(f"{name} p.{page}：{'…' if a else ''}{flat[a:b]}{'…' if b < len(flat) else ''}")
+        out[w] = {"count": n, "contexts": seen}
+    return out
+
+
+def mark_reviewed(d: str | Path, by: str, day: str | None = None) -> dict:
+    """写さない言葉を技術者が見直したことを記録する（見直した人・日付・そのときの言葉）。"""
+    from datetime import date
+    d = Path(d)
+    if not (d / WORDS_NAME).exists():
+        raise FileNotFoundError(f"{d.name}：{WORDS_NAME} がありません（先に読み込む）")
+    if not str(by or "").strip():
+        raise ValueError("見直した人の氏名を書いてください")
+    rec = {"見直した人": str(by).strip(), "日付": day or date.today().isoformat(),
+           "言葉の数": len(read_words(d / WORDS_NAME)), "言葉": _words_key(d)}
+    (d / REVIEW_NAME).write_text(json.dumps(rec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return rec
+
+
+def review_status(d: str | Path) -> dict:
+    """写さない言葉の見直しの状態。reviewed：見直した後に言葉が変わっていない。changed：見直した後に言葉が変わった。"""
+    d = Path(d)
+    try:
+        rec = json.loads((d / REVIEW_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"reviewed": False, "changed": False, "by": "", "date": ""}
+    same = (d / WORDS_NAME).exists() and rec.get("言葉") == _words_key(d)
+    return {"reviewed": same, "changed": not same, "by": str(rec.get("見直した人") or ""), "date": str(rec.get("日付") or "")}
+
+
+def prepare(projects: str | Path, force: bool = False, only: str = "") -> Result:
+    """参考報告書を読み込む（文字の取り出し・章分け・目次）。only：この「種類/参考業務」だけ。"""
     from . import pdftext
     r = ensure_root(projects)
     res = Result(r, [])
     for kind, d in ref_dirs(projects):
+        if only and only != f"{kind}/{d.name}":
+            continue
         res.notes += [f"{kind}/{d.name}：{n}" for n in merge_parts(d)]
         ref = Ref(kind, d.name, d)
         pdfs = pdftext.sources(d, TEXT_DIR)
@@ -534,6 +736,18 @@ def prepare(projects: str | Path, force: bool = False) -> Result:
         ref.words = read_words(words_path)
         (d / INDEX_NAME).write_text(_index(ref), encoding="utf-8")
         res.refs.append(ref)
+    allowed = allowed_words(projects)
+    people = [(x, len(person_like(x.path, x.words, allowed))) for x in res.refs if (x.path / WORDS_NAME).exists()]
+    people = [f"{x.kind}/{x.name}（{n}件）" for x, n in people if n]
+    if people:
+        res.notes.append("氏名らしい言葉（本文の「姓 名」の形）で、写さない言葉にも写してよい言葉にもないものがある参考報告書：" + "、".join(people)
+                         + "（画面の「写さない言葉を見直す」の「氏名らしい言葉（候補）」で、住民・関係者の氏名は写さない言葉に、社内の人の氏名は写してよい言葉に足す）")
+    todo = [f"{x.kind}/{x.name}" + ("（見直した後に言葉が変わった）" if review_status(x.path)["changed"] else "")
+            for x in res.refs if (x.path / WORDS_NAME).exists() and not review_status(x.path)["reviewed"]]
+    if todo:
+        res.notes.append("写さない言葉をまだ見直していない参考報告書：" + "、".join(todo)
+                         + "（技術者が見直して、画面の「写さない言葉を見直す」で「見直した」にして保存する。"
+                         "コマンドは kenkon references --reviewed <種類/参考業務> --by <氏名>）")
     for k in KINDS:
         n = sum(1 for x in res.refs if x.kind == k)
         if n > 2:
@@ -655,7 +869,8 @@ def _standards_text() -> str:
                     parts.append(p.read_text(encoding="utf-8"))
                 except (OSError, UnicodeDecodeError):
                     pass
-    return "\n".join(parts)
+    from . import spectext
+    return "\n".join([*parts, spectext.all_text()])
 
 
 def _quoted(span: str, own: str, slack: int = 10) -> bool:
@@ -747,5 +962,5 @@ def summary(projects: str | Path) -> list[dict]:
         stale = not idx.exists() or any(p.stat().st_mtime > idx.stat().st_mtime for p in srcs)
         out.append({"kind": kind, "name": d.name, "pdfs": pdfs, "words": len(read_words(d / WORDS_NAME)),
                     "index": idx.read_text(encoding="utf-8") if idx.exists() else "", "stale": stale,
-                    "has_words": (d / WORDS_NAME).exists()})
+                    "has_words": (d / WORDS_NAME).exists(), "review": review_status(d)})
     return out

@@ -86,6 +86,8 @@ PLAN_COMMON = """\
 - 業務項目には 〔業務項目〕、貸与資料には 〔貸与資料〕 とだけ書く（表は建コンナビが業務台帳・貸与資料管理簿から作る）。数量を作らない。
 - 打合せ計画の章には 〔打合せ計画〕 とだけ書く（表は建コンナビが工程データ・業務台帳の打合せから作る）。打合せの日を作らない。
 - 使用する主な機器の章には 〔使用する主な機器〕 を書き、その後に現地作業の機器を資料にある分だけ書く（パソコン・計算プログラムは表に入る）。
+- 連絡体制の章には 〔連絡体制〕 と 〔緊急連絡体制〕 を書く（緊急時の連絡先の表と順番の図は建コンナビが緊急連絡先の一覧から作る）。消防署・警察署・病院などの名称・電話を調べて書かない。
+- 業務のフローチャートの章・節には 〔業務フロー〕 とだけ書く（図は建コンナビが業務内容・照査・打合せから作る）。
 - 業務組織計画の章には 〔業務組織計画〕 とだけ書く（表は建コンナビが業務台帳の体制と技術者名簿から作る）。資格を作らない。
 - 成果品の内容、部数の章には 〔成果品〕 とだけ書く（表は建コンナビが成果品の構成・業務台帳から作る）。部数を作らない。
 - 使用する主な図書及び基準の章には 〔使用する技術基準〕 とだけ書く（表は建コンナビが使用する技術基準の一覧・業務台帳の適用基準から作る）。基準名・版を作らない。
@@ -281,8 +283,9 @@ def table_previews(project: Path, template_text: str, limit: int = 20000) -> str
 def lost_tokens(before: str, after: str) -> list[str]:
     """ひな形・前の下書きにあった表の差し込みの印のうち、光AIの回答で消えたもの。"""
     from .tables import _FOUND
+    from .review_plan import clean
     now = set(_FOUND.findall(after))
-    return [t for t in dict.fromkeys(_FOUND.findall(before)) if t not in now]
+    return [t for t in dict.fromkeys(_FOUND.findall(clean(before))) if t not in now]
 
 
 def strip_fence(text: str) -> str:

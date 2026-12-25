@@ -11,7 +11,7 @@
   <td>{{ '有効' if v.get('有効', True) else '無効' }}</td>
   <td><form method="post" action="/admin/users/{{ u }}" class="inline">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <input name="password" type="password" minlength="10" placeholder="新しいパスワード" autocomplete="new-password" required>
+    <input name="password" type="password" minlength="10" aria-label="新しいパスワード" placeholder="新しいパスワード" autocomplete="new-password" required>
     <button>再設定</button></form></td>
   <td><form method="post" action="/admin/users/{{ u }}" class="inline">
     <input type="hidden" name="csrf" value="{{ csrf }}">

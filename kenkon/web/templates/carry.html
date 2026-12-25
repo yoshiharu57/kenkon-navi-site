@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}前の業務から写す - 建コンナビ{% endblock %}
+{% block body %}
+<p><a href="/p/{{ folder | urlencode }}">← 業務に戻る</a></p>
+<h1>前の業務から写す</h1>
+<p class="meta">写す先：{{ name }}</p>
+<p class="note">体制・使う機器・技術基準・緊急時の連絡先・発注者の様式を、選んだものだけこの業務に入れる。いま書いてあるものは書き換えない。承諾日・認めた日などの日付は写さない。設計条件・数量・監督職員など、前の業務だけのことは出さない。</p>
+{% if works %}
+<form method="get" class="grid">
+  <label class="span">前の業務（自分が担当に登録されている業務）<select name="src">{% for f, n, k, end in works %}<option value="{{ f }}"{% if f == src %} selected{% endif %}>{{ n }}（{{ f }}　{{ k }}{% if end %}　完了 {{ end }}{% endif %}）</option>{% endfor %}</select></label>
+  <button class="span">写せるものを見る</button>
+</form>
+{% else %}<p class="msg warn">写すもとになる業務がありません（自分が担当に登録されている、ほかの業務が並びます）。</p>{% endif %}
+{% if res %}
+{% if res.notes %}<ul class="issues">{% for n in res.notes %}<li class="warn">{{ n }}</li>{% endfor %}</ul>{% endif %}
+{% if not res.items %}<p class="msg warn">この業務には、写せる記録がまだありません。</p>{% else %}
+<form method="post" data-carry>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="src" value="{{ src }}">
+  {% for group, note, items in res.groups() %}
+  <section class="card" data-carry-group><h2>{{ group }}</h2><p class="note">{{ note }}</p>
+  {% if items | selectattr('state', 'equalto', '写せる') | list | length > 1 %}<p><button type="button" class="sub" data-carry-all hidden>この中の写せるものをすべて選ぶ</button></p>{% endif %}
+  <table class="list small"><thead><tr><th>写す</th><th>内容</th><th>状態</th></tr></thead><tbody>
+  {% for x in items %}<tr><td>{% if x.state == '写せる' %}<input type="checkbox" name="pick" value="{{ x.key }}" aria-label="{{ x.title }}を写す"{% if x.key in picks %} checked{% endif %}>{% endif %}</td>
+    <td class="long"><strong>{{ x.title }}</strong>{% if x.detail %}<br>{{ x.detail }}{% endif %}</td>
+    <td><span class="tag {{ {'写せる': 'todo', '同じものがある': 'ok'}.get(x.state, 'na') }}">{{ x.state }}</span>{% if x.note %}<br><span class="{{ 'differs' if x.state == '写せる' }}">{{ x.note }}</span>{% endif %}</td></tr>{% endfor %}
+  </tbody></table></section>
+  {% endfor %}
+  {% if res.new %}<p class="fill-save"><button>選んだものをこの業務に写す</button></p>{% else %}<p class="msg ok">新しく写せるものはありません。</p>{% endif %}
+</form>{% endif %}{% endif %}
+{% endblock %}

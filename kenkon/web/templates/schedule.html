@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}業務工程 - 建コンナビ{% endblock %}
+{% macro line(cols, values) %}<tr>{% for c in cols %}{% set v = values[loop.index0] if values else '' %}<td class="{{ 'day' if c in ('開始', '終了', '日') }}">{% if c in ('開始', '終了', '日') %}<input type="text" value="{{ v }}" aria-label="{{ c }}" placeholder="2026-10-05">{% else %}<textarea rows="1" aria-label="{{ c }}">{{ v }}</textarea>{% endif %}</td>{% endfor %}<td><button type="button" class="link danger" data-row-delete>消す</button></td></tr>{% endmacro %}
+{% block body %}
+<p><a href="/p/{{ folder | urlencode }}">← 業務に戻る</a>{% if exists %}　<a href="/p/{{ folder | urlencode }}/edit?path={{ 'schedule/工程表.yaml' | urlencode }}">文字のまま編集</a>{% endif %}</p>
+<h1>業務工程（作業・打合せ・照査の日）</h1>
+{% if error %}<p class="msg err" role="alert">{{ error }}</p>{% endif %}
+<p class="note">履行期間 {{ period[0].isoformat() if period[0] }} 〜 {{ period[1].isoformat() if period[1] }}（業務台帳）。日付は 2026-10-05・2026/10/5・令和8年10月5日 のどれでもよい。決まっていない日は空欄にする（工程表に [要確認] と出る）。日程は技術者が決める。履行状況報告・打合せ計画・照査計画・期限の一覧も、この日付を使う。</p>
+{% if chart %}<h2>いまの工程（保存してある内容）</h2>
+<div class="sheet-scroll"><table class="gantt"><thead><tr><th rowspan="2">作業</th>{% for m in chart.months %}<th colspan="3">{{ m }}月</th>{% endfor %}</tr><tr>{% for d in chart.dekads %}<th>{{ d }}</th>{% endfor %}</tr></thead>
+<tbody>{% for name, cells, marks in chart.rows %}<tr><th>{{ name }}</th>{% for c in cells %}<td class="{{ c }}">{{ marks[loop.index0] if marks }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>{% endif %}
+<form method="post" action="/p/{{ folder | urlencode }}/schedule" data-unsaved data-table-form>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="seen" value="{{ seen }}"><input type="hidden" name="data" value="">
+  {% for name, cols, what in sheets %}<h2>{{ name }}</h2><p class="note">{{ what }}</p>
+  <div data-sheet="{{ name }}"><div class="sheet{{ ' short' if cols | length == 2 }}"><table class="list small"><thead><tr>{% for c in cols %}<th>{{ c }}</th>{% endfor %}<th></th></tr></thead>
+  <tbody>{% for r in data[name] %}{{ line(cols, r) }}{% endfor %}{{ line(cols, none) }}</tbody></table></div>
+  <p><button type="button" class="link" data-row-add>＋ 行を足す</button></p></div>{% endfor %}
+  <p class="fill-save"><button name="then" value="">保存する</button> <button name="then" value="run">保存して業務工程表（Excel）を作る</button></p>
+</form>
+<noscript><p class="msg warn">この画面は JavaScript が要ります。「文字のまま編集」を使ってください。</p></noscript>
+{% endblock %}

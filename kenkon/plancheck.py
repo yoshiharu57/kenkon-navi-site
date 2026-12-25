@@ -64,7 +64,9 @@ class Result:
 
 def find_plan(project: Path) -> Path | None:
     """業務計画書の下書き（drafts/*計画書*.md）。照査計画・変更業務計画書の下書きより業務計画書を優先する。"""
-    mds = sorted(p for p in (project / "drafts").glob("*計画書*.md") if not p.name.startswith((".", "~$")))
+    from .meeting_items import is_report_chapter
+    # 報告書の章の下書き（「報告書_第2章_電線共同溝整備計画書.md」）は業務計画書ではない
+    mds = sorted(p for p in (project / "drafts").glob("*計画書*.md") if not p.name.startswith((".", "~$")) and not is_report_chapter(p.name))
     if not mds:
         return None
     for want in ("業務計画書", "点検計画書", "調査計画書"):
@@ -120,7 +122,7 @@ def check(text: str, led, project: Path) -> list[Row]:
         rows.append(Row(C, "照査技術者及び照査計画", "第1112条・第1108条", NA, "業務台帳に照査技術者がいない"))
 
     mgr = privacy.manager_of(led)
-    has_pv = (project / "drafts" / privacy.LIST_NAME).exists()
+    has_pv = privacy.has_records(project)
     if mgr:
         rows.append(Row(C, "個人情報の管理体制（管理の責任者）", "第1131条第10項", FOUND if mgr in text else MISSING,
                         f"管理の責任者「{mgr}」あり" if mgr in text else f"業務台帳の管理の責任者「{mgr}」が見当たらない"))
@@ -163,7 +165,8 @@ def check(text: str, led, project: Path) -> list[Row]:
         ok = bool(re.search(rf"(?<!\d){n}\s*回", text))
         rows.append(Row(C, "打合せの回数（業務台帳と同じか）", "第1111条", FOUND if ok else MISSING,
                         f"「{n}回」の記載あり" if ok else f"業務台帳の打合せ回数 {n}回 が見当たらない"))
-    name = str(led.get("業務名") or "")
+    from .report import written
+    name = written(str(led.get("業務名") or "")).strip()   # 台帳の業務名についた [要確認：…] は外して比べる（本文も外して見る）
     if name:
         rows.append(Row(C, "業務名（業務台帳と同じか）", "社内ルール", FOUND if name in text else MISSING,
                         "業務台帳の業務名のとおり" if name in text else f"業務台帳の業務名「{name}」がそのままの形で見当たらない"))
@@ -280,6 +283,7 @@ class PlanCheckError(ValueError):
 def run(project_dir: str | Path) -> Result:
     from . import ledger, submittals
     from .hikari import fill_tokens
+    from .review_plan import clean      # ひな形の案内文（Word に入らない）の言葉は、書いたものに数えない
     project = Path(project_dir)
     led = ledger.load(project)
     plan = find_plan(project)
@@ -289,11 +293,12 @@ def run(project_dir: str | Path) -> Result:
     from . import schedule, staff
     # 〔業務組織計画〕〔打合せ計画〕 は業務台帳（体制・打合せ）から作る表になるので、表を入れて見る
     from . import roadwork
-    text = schedule.expand_meetings(staff.expand(fill_tokens(plan.read_text(encoding="utf-8-sig"), led), project, led), project, led)
+    text = schedule.expand_meetings(staff.expand(fill_tokens(clean(plan.read_text(encoding="utf-8-sig")), led), project, led), project, led)
     text = roadwork.expand(text, project, led)   # 〔業務内容の条〕 は業務台帳の業務内容に当たる条の項目の表になる
     from . import plantables
     text = plantables.expand(text, project, led)   # 〔業務概要〕〔連絡体制〕 なども業務台帳から作る表になる
-    rows = check(text, led, project)
+    from .report import written
+    rows = check(written(text), led, project)   # ひな形の [要確認：…] の案内の言葉（「緊急時の連絡…」など）は書いたものに数えない
     pending = _PENDING.findall(text)
     notes = [f"[要確認] が {len(pending)}件 残っています（例：{pending[0][:40]}）"] if pending else []
     x = next((i for i in submittals.items(project, led) if i.name == submittals.PLAN), None)

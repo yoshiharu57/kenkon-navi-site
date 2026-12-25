@@ -23,7 +23,8 @@ SPECS = "〔橋梁諸元〕"
 INSPECTIONS = "〔点検・調査履歴〕"
 REPAIRS = "〔補修・補強履歴〕"
 DAMAGES = "〔損傷一覧〕"
-TOKENS = (RESULTS, THIRDPARTY, SPECS, INSPECTIONS, REPAIRS, DAMAGES)
+TARGETS = "〔点検対象橋梁一覧〕"
+TOKENS = (RESULTS, THIRDPARTY, SPECS, INSPECTIONS, REPAIRS, DAMAGES, TARGETS)
 SPEC_FIELDS = ("橋梁名", "路線名", "所在地", "架設年度", "橋長", "幅員", "橋梁形式", "路下条件", "緊急輸送道路", "占用物件")
 
 
@@ -55,7 +56,8 @@ def results_markdown(project: Path, only: str = "") -> str:
         day = _wareki_text(str(b.get("定期点検実施年月日") or "")) or "[要確認：定期点検実施年月日]"
         length = f"{_cell(b.get('橋長'))} m" if _cell(b.get("橋長")) and not _cell(b.get("橋長")).endswith("m") else _cell(b.get("橋長"))
         lines.append("| " + " | ".join(_cell(v) for v in (
-            n, b.get("橋梁名"), b.get("路線名"), length, wareki_fiscal_year(b.get("架設年度", "")), day,
+            n, b.get("橋梁名"), b.get("路線名") or "[要確認：路線名]", length or "[要確認：橋長]",
+            wareki_fiscal_year(b.get("架設年度", "")) or "[要確認：架設年度（不明なら「不明」）]", day,
             fin or "[要確認：健全性の診断の区分（技術者が確定する）]", prev or "", change)) + " |")
     lines.append("")
     total = "、".join(f"{k} {v}橋" for k, v in count.items() if v)
@@ -106,6 +108,34 @@ def specs_markdown(project: Path, only: str = "") -> str:
     lines += ["", "（点検データ（bridge/*.yaml）の諸元。様式1と同じ値）"]
     if broken:
         lines += ["", f"[要確認：読めない点検データがある（{'、'.join(broken)}）]"]
+    return "\n".join(lines) + "\n"
+
+
+TARGET_FIELDS = ("橋梁名", "路線名", "所在地", "橋長", "幅員", "橋梁形式", "架設年度")
+
+
+def targets_markdown(project: Path, only: str = "") -> str:
+    """点検する橋の一覧（業務計画書・報告書の「点検対象橋梁一覧表」）。橋梁一覧（bridge/橋梁一覧.csv）の順。諸元が空の欄と、一覧にない橋は点検データから。"""
+    from . import bridge, ledger
+    data = {str(i.bridge.get("橋梁名") or "").strip(): i.bridge for i in _bridges(project, only)[0]}
+    f = project / "bridge" / bridge.LIST_NAME
+    rows = [r for r in (bridge.read_list(f) if f.is_file() else []) if r.get("橋梁名") and (not only or r["橋梁名"] == only)]
+    rows += [{"橋梁名": n} for n in data if n not in {r["橋梁名"] for r in rows}]
+    if not rows:
+        return _none(only) if only else "[要確認：点検する橋の一覧（bridge/橋梁一覧.csv。特記仕様書の別紙一覧表から写す）がない]"
+    lines = ["| No. | " + " | ".join(TARGET_FIELDS) + " |", "|" + "---|" * (len(TARGET_FIELDS) + 1)]
+    for n, r in enumerate(rows, 1):
+        vals = []
+        for k in TARGET_FIELDS:
+            v = str(r.get(k) or data.get(r["橋梁名"], {}).get(k) or "").strip()
+            v = bridge.wareki_fiscal_year(v) if k == "架設年度" else f"{v}m" if k in ("橋長", "幅員") and re.fullmatch(r"[\d.]+", v) else v
+            vals.append(_cell(v) or f"[要確認：{k}]")
+        lines.append(f"| {n} | " + " | ".join(vals) + " |")
+    lines += ["", "（橋梁一覧（bridge/橋梁一覧.csv）と点検データの諸元から写した）"]
+    total = sum(float(x.get("数量") or 0) for x in ledger.load(project).get("業務内容") or []
+                if isinstance(x, dict) and str(x.get("単位") or "").strip() == "橋" and isinstance(x.get("数量"), (int, float)))
+    if total and total != len(rows) and not only:
+        lines += ["", f"[要確認：一覧は {len(rows)}橋だが、業務台帳の業務内容は {total:g}橋]"]
     return "\n".join(lines) + "\n"
 
 
@@ -178,13 +208,14 @@ def thirdparty_markdown(project: Path, only: str = "") -> str:
              "|---|---|---|---|---|---|---|---|"]
     for n, r in enumerate(records, 1):
         lines.append("| " + " | ".join(_cell(v) for v in (
-            n, r.bridge, r.part, r.state, r.measure or "なし", _wareki_text(r.measured) if r.measured else "",
+            n, r.bridge, r.part or "[要確認：部位・部材番号]", r.state or "[要確認：状態]",
+            r.measure or "[要確認：応急措置（しなかったときは「なし」と書く）]", _wareki_text(r.measured) if r.measured else "",
             r.after, r.need or "[要確認：次回点検までの措置の要否（技術者が書く）]")) + " |")
     lines += ["", f"（drafts/{thirdparty.LIST_NAME} の記録。{thirdparty.BASIS} 5. 健全性の診断の区分の決定・様式3 特記事項）"]
     return "\n".join(lines) + "\n"
 
 
-_TOKEN_RE = re.compile(r"〔(橋梁点検結果一覧|第三者被害の記録|橋梁諸元|点検・調査履歴|補修・補強履歴|損傷一覧)(?:[：:]([^〕]+))?〕")
+_TOKEN_RE = re.compile(r"〔(橋梁点検結果一覧|第三者被害の記録|橋梁諸元|点検・調査履歴|補修・補強履歴|損傷一覧|点検対象橋梁一覧)(?:[：:]([^〕]+))?〕")
 
 
 def expand(text: str, project: Path, led=None) -> str:
@@ -193,7 +224,8 @@ def expand(text: str, project: Path, led=None) -> str:
     if "〔" not in text:
         return text
     project = Path(project)
-    fns = {"橋梁点検結果一覧": lambda o: results_markdown(project, o), "第三者被害の記録": lambda o: thirdparty_markdown(project, o),
+    fns = {"点検対象橋梁一覧": lambda o: targets_markdown(project, o),
+           "橋梁点検結果一覧": lambda o: results_markdown(project, o), "第三者被害の記録": lambda o: thirdparty_markdown(project, o),
            "橋梁諸元": lambda o: specs_markdown(project, o), "損傷一覧": lambda o: damages_markdown(project, o),
            "点検・調査履歴": lambda o: history_markdown(project, ("点検", "調査"), o),
            "補修・補強履歴": lambda o: history_markdown(project, ("補修", "補強"), o)}

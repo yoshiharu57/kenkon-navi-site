@@ -196,13 +196,22 @@ def old_formats(folder: str | Path, skip: str = "_text") -> list[Path]:
                   and not p.name.startswith(("~$", ".")))
 
 
-def extract_dir(input_dir: str | Path, out_dir: str | Path) -> list[tuple[Path, list[int]]]:
-    """input/ 内の PDF・Word・Excel をすべて読み、.txt を out_dir に書き出す（PDF は同じ名前、Word・Excel は 名前_docx.txt など）。"""
+def extract_dir(input_dir: str | Path, out_dir: str | Path, only: list[Path] | None = None) -> list[tuple[Path, list[int]]]:
+    """input/ 内の PDF・Word・Excel をすべて読み、.txt を out_dir に書き出す（PDF は同じ名前、Word・Excel は 名前_docx.txt など）。
+
+    文字のないページは、前に機械で読み取った文字（ocr.py）があればそれを入れ、どのページかをファイルの先頭に書く。
+    """
+    from . import ocr
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     results = []
-    for src in sources(input_dir):
+    for src in sources(input_dir) if only is None else only:
         text, empty = extract(src)
+        if empty and src.suffix.lower() == ".pdf" and (got := ocr.load(Path(input_dir).parent, src)).pages:
+            used = [i for i in empty if got.pages.get(i)]
+            for i in used:
+                text = text.replace(f"===== {src.name} p.{i} =====\n", f"===== {src.name} p.{i} =====\n{got.pages[i]}", 1)
+            text, empty = ocr.head(used) + text, [i for i in empty if i not in used]
         dest = out / (text_stem(src) + ".txt")
         dest.write_text(text, encoding="utf-8")
         results.append((dest, empty))

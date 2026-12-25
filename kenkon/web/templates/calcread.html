@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}計算書から照査を写す - 建コンナビ{% endblock %}
+{% set base = '/p/' ~ (folder | urlencode) ~ '/calcread' %}
+{% macro words_of(id, list) %}<datalist id="{{ id }}">{% for w in list %}<option value="{{ w }}"></option>{% endfor %}</datalist>{% endmacro %}
+{% block body %}
+<p>{% if file %}<a href="{{ base }}">← 計算書を選び直す</a>{% else %}<a href="/p/{{ folder | urlencode }}">← 業務に戻る</a>{% endif %}　<a href="/p/{{ folder | urlencode }}/table?path={{ list_path | urlencode }}">計算結果の一覧を開く（{{ count }}件）</a></p>
+<h1>計算書のページを見ながら照査を写す</h1>
+{% if not file %}
+<p class="note">計算書の PDF から「計算値 ≦ 許容値」の形の照査を読み取り、選んだものを計算結果の一覧に入れる。構造物・部位・項目の名前は技術者が書く。文字のないスキャンの PDF は、選んだ画面で「スキャンのページの文字を読み取る」を押すと読み取れる（読み違いがある）。</p>
+{% if files %}<h2>計算書を選ぶ</h2><ul class="files">{% for f in files %}<li><a href="{{ base }}?file={{ f | urlencode }}">{{ f }}</a></li>{% endfor %}</ul>{% endif %}
+<h2>計算書を入れる</h2>
+<form method="post" action="{{ base }}/file" enctype="multipart/form-data" class="grid">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>計算書の PDF（成果品 delivery/ に入る）<input type="file" name="file" accept=".pdf" required></label>
+  <button class="span">アップロードする</button>
+</form>
+{% else %}
+<p>{{ file.split('/')[-1] }}　p.{{ page }} / {{ total }}　{% if prev %}<a href="{{ base }}?file={{ file | urlencode }}&amp;page={{ prev }}">← 照査のある前のページ（p.{{ prev }}）</a>　{% endif %}{% if next %}<a href="{{ base }}?file={{ file | urlencode }}&amp;page={{ next }}">照査のある次のページ（p.{{ next }}）→</a>{% endif %}</p>
+<form method="get" action="{{ base }}" class="photo-tools"><input type="hidden" name="file" value="{{ file }}"><label>ページ <input type="number" name="page" value="{{ page }}" min="1" max="{{ total }}"></label> <button class="sub">開く</button></form>
+{% if ocr_job.running %}<p class="msg warn" id="ocr-job" data-reload="20">スキャンのページの文字を読み取っています（{{ ocr_job.done }}／{{ ocr_job.total }}ページ）。20秒ごとに開き直します。</p>
+{% elif scans %}<div class="msg warn"><p>この PDF には文字のないページ（スキャン）が{{ scans }}ページあります。{% if ocr_off %}{{ ocr_off }}。{% if empty %}照査は読み取れないので、{% endif %}ページを見ながら計算結果の一覧に書いてください。{% endif %}</p>
+{% if not ocr_off %}<form method="post" action="/p/{{ folder | urlencode }}/ocr"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="file" value="{{ file }}"><button class="sub">スキャンのページの文字を読み取る</button></form>{% endif %}</div>{% endif %}
+{% if scan %}<p class="msg warn">このページは機械で読み取った文字です。数字・小数点・不等号の読み違いがあります。右のページの絵と1つずつ見比べてください。</p>{% endif %}
+<div class="with-paper">
+<form method="post" action="{{ base }}" data-unsaved>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="file" value="{{ file }}"><input type="hidden" name="page" value="{{ page }}">
+  {% if got %}
+  <p class="note">選んだ行に同じ構造物・部位・状態が入る。違うものは分けて入れる。<b>値と記号は読み取ったままなので、右のページと見比べる。</b>項目には計算書の記号が入っていることがある。名前に直す。</p>
+  <div class="grid"><label>構造物<input name="body" list="w-body" value="{{ last.body }}"></label><label>部位<input name="part" list="w-part" value="{{ last.part }}"></label>
+    <label>区分<select name="kind"><option value=""></option>{% for k in kinds %}<option{% if k == last.kind %} selected{% endif %}>{{ k }}</option>{% endfor %}</select></label><label>状態（常時・地震時 など）<input name="state" list="w-state" value="{{ last.state }}"></label>
+    <label class="span">適用基準<input name="basis" list="w-basis" value="{{ last.basis }}"></label></div>
+  <div class="sheet"><table class="list small"><thead><tr><th>入れる</th><th>項目（下は計算書の行）</th><th>計算値</th><th>比較</th><th>許容値</th><th>単位</th></tr></thead><tbody>
+  {% for c in got %}{% set i = loop.index0 %}<tr>
+    <td><label><input type="checkbox" name="pick:{{ i }}" value="1" aria-label="{{ i + 1 }}行目を入れる"></label>{% if entered[i] %} <span class="tag ok">入れてある</span>{% endif %}</td>
+    <td class="long"><input name="name:{{ i }}" list="w-name" value="{{ c.name }}" aria-label="項目"><p class="note">{% if c.head %}{{ c.head }}<br>{% endif %}{{ c.line }}</p></td>
+    <td class="num"><input name="value:{{ i }}" value="{{ c.value }}" aria-label="計算値"></td>
+    <td class="num"><select name="sign:{{ i }}" aria-label="比較">{% for s in signs %}<option{% if s == c.sign %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></td>
+    <td class="num"><input name="limit:{{ i }}" value="{{ c.limit }}" aria-label="許容値"></td><td class="num"><input name="unit:{{ i }}" value="{{ c.unit }}" aria-label="単位"></td></tr>{% endfor %}
+  </tbody></table></div>
+  {{ words_of('w-body', words['構造物']) }}{{ words_of('w-part', words['部位']) }}{{ words_of('w-state', words['状態']) }}{{ words_of('w-name', words['項目']) }}{{ words_of('w-basis', words['適用基準']) }}
+  <p class="fill-save"><button>選んだ照査を計算結果の一覧に入れる</button></p>
+  {% else %}<p class="msg warn">このページに「計算値 ≦ 許容値」の形は見つかりません。値と許容値が別の欄に分かれている表は読み取れないので、計算結果の一覧に書いてください。</p>{% endif %}
+  {% if found %}<details><summary>照査のあるページ（{{ found | length }}ページ）</summary><p>{% for n, k in found %}<a href="{{ base }}?file={{ file | urlencode }}&amp;page={{ n }}">p.{{ n }}（{{ k }}）</a>　{% endfor %}</p></details>{% endif %}
+</form>
+<aside class="paper"><div class="paper-page"><a href="/p/{{ folder | urlencode }}/locmap/image?file={{ file | urlencode }}&amp;page={{ page }}&amp;size=2400" target="_blank"><img src="/p/{{ folder | urlencode }}/locmap/image?file={{ file | urlencode }}&amp;page={{ page }}&amp;size=1400" alt="{{ file.split('/')[-1] }} p.{{ page }}"></a></div><p class="note">押すと大きく開く。</p></aside>
+</div>
+{% endif %}
+{% endblock %}

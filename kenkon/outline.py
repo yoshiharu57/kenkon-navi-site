@@ -23,7 +23,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import references
+from . import calcs, compare, construction, estimate, handover, improve, method, obstacles, recycling, references, siteinfo, specs, survey
 from .report import OUTLINE
 
 RECORD = "参考にした報告書.md"
@@ -33,6 +33,8 @@ KINDS = ("報告書", "業務計画書")
 _PAGE = re.compile(r"^===== p\.(\d+) =====$")
 _SECTION = re.compile(r"^\s*(?P<nums>[0-9０-９]{1,2}(?:\s*[.．\-－]\s*[0-9０-９]{1,2}){1,2})[.．]?[\s　]*(?P<title>[^\s0-9０-９.．].{0,34}?)\s*$")
 _NUM_ONLY = re.compile(r"^\s*[0-9０-９]{1,2}\s*[.．\-－]\s*[0-9０-９]{1,2}\s*$")
+_SPACED = re.compile(r"^\s*(?P<no>[0-9０-９]{1,2})[ 　]+(?P<title>[^\s0-9０-９.．\-－].{1,24}?)\s*$")   # 「1 業務の目的」（点のない番号）
+_UNIT_HEAD = re.compile(r"^(?:月|日|年|時|分|秒|回|名|人|箇所|個所|台|枚|本|基|橋|地点|km|m|％|%|割|件|部|章|節|号|期|～|〜|:|：)")
 _PAREN = re.compile(r"^\s*[（(](?P<n>[0-9０-９]{1,2})[）)][\s　]*(?P<title>[^\s0-9０-９].{0,29}?)\s*$")
 _JP = re.compile(r"[ぁ-んァ-ヶ一-龥々]")
 _ROUTE = re.compile(r"(?:一般)?(?:国道|県道|主要地方道|市道|町道|村道)\s*[0-9]+\s*号(?:線)?")
@@ -92,7 +94,7 @@ def table_head(line: str) -> list[str] | None:
 
 def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, list[str]]]]:
     """節・項の見出し（Heading。tables に、その見出しの下にある表の見出しの行）と、章の最初の節より前の表。"""
-    page, found, tables, prev_table, singles, marks = 0, [], [], False, [], []
+    page, found, tables, prev_table, singles, marks, spaced, restarts = 0, [], [], False, [], [], [], []
     for idx, ln in enumerate(body):
         if "｜" in ln:
             if not prev_table:
@@ -108,7 +110,14 @@ def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, 
             continue
         if references._TOC_LINE.search(ln):
             continue
+        if re.match(r"^\s*第\s*[1１]\s*章\s*\S", ln):
+            restarts.append(idx)   # 節の後ろに綴じた計算書などの「第 1 章 設計条件」（ここから先は別の資料）
         mm = references._SECTION_MARK.match(ln)
+        if not mm and re.match(r"^\s*§\s*[0-9０-９]{1,2}\s*[.．、]?\s*$", ln):
+            # 「§１．」だけの行の次の行が題名（「大座標」）
+            nxt = next((x for x in body[idx + 1:idx + 3] if x.strip()), "")
+            if nxt and not _PAGE.match(nxt.strip()) and len(nxt.strip()) <= 30 and "。" not in nxt and not re.match(r"^\s*[§0-9０-９]", nxt):
+                mm = references._SECTION_MARK.match(ln.rstrip() + " " + nxt.strip())
         if mm:   # 編の中の「§１．設計条件」
             marks.append((references._num(mm.group("no")), mm.group("title").strip(), page, idx))
             continue
@@ -127,6 +136,13 @@ def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, 
                     found.append(([int(unicodedata.normalize("NFKC", mp.group("n")))], title, page, idx))
                 continue
             mn = references._NUMBERED.match(ln)
+            if not mn:
+                ms = _SPACED.match(ln)   # 「1 業務の目的」「3 オオタカ調査」（数字の後に単位の字が続く「3 月中に…」は除く）
+                t_ = ms.group("title").strip() if ms else ""
+                if ms and not _UNIT_HEAD.match(t_) and len(t_) >= 3 and "、" not in t_ and _JP.match(t_[0]) \
+                        and not re.search(r"[0-9=]", unicodedata.normalize("NFKC", t_)):
+                    spaced.append((references._num(ms.group("no")), t_, page, idx))
+                continue
             if mn:   # 「１．業務概要」「1. 橋梁緒元」
                 title = mn.group("title").strip()
                 # 数量計算書の「1. 裏込砕石(RC40) t=20cm」のような材料の行（数字・「=」を含む）は見出しにしない
@@ -135,9 +151,16 @@ def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, 
                     singles.append((references._num(mn.group("no")), title, page, idx))
             continue
         title = m.group("title").strip()
+        if re.search(r"(?:の|及び|および|と|・|、)$", re.sub(r"[\s　]", "", title)):
+            # 「２－１ 計画路線の」「位置づけ」のように題名が2行に分かれたとき
+            nxt = next((x for x in body[idx + 1:idx + 3] if x.strip()), "").strip()
+            if nxt and len(nxt) <= 12 and _JP.match(nxt[0]) and not re.search(r"[。、0-9０-９]", nxt):
+                title = title + nxt
         if not (_JP.match(title[0]) or title[0] in "（(「【") or "。" in title or ("、" in title and len(title) > 15):
             continue
         found.append((_nums(m.group("nums")), title, page, idx))
+    if not singles:   # 「１．業務概要」の形の見出しがない章だけ、「1 業務の目的」の形を使う
+        singles = spaced
     mchain, want = [], 1
     for item in marks:
         if item[0] == want or (mchain and item[0] == want + 1):   # 本文にない「§４」を1つ飛ばしてもよい
@@ -145,18 +168,21 @@ def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, 
             want = item[0] + 1
     first_sec = next((i for n, _, _, i in found if len(n) == 2 and n[0] == no), None)
     if len(mchain) >= 2 and (first_sec is None or mchain[0][3] < first_sec):
-        return _marked(mchain, found, singles, tables)
+        return _marked(mchain, found, singles, tables, body, [(m[0], m[3]) for m in marks] + [(0, i) for i in restarts])
     chain, want = [], 1
     for item in singles:
         if item[0] == want:
             chain.append(item)
             want += 1
     first_sec = next((i for n, _, _, i in found if n == [no, 1]), None)
-    if len(chain) >= 2 and (first_sec is None or chain[0][3] < first_sec) and any(
-            n == [chain[1][0], 1] and i > chain[1][3] for n, _, _, i in found):
+    if len(chain) >= 2 and (first_sec is None or chain[0][3] < first_sec) and (any(
+            n == [chain[1][0], 1] and i > chain[1][3] for n, _, _, i in found) or (len(chain) >= 3 and any(
+            n == [chain[0][0], 1] and chain[0][3] < i < chain[1][3] for n, _, _, i in found) and not any(
+            len(n) == 2 and n[0] == chain[0][0] and i > chain[1][3] for n, _, _, i in found))):
+        # 「１．業務概要」の下の「１-１…１-３」がすべて「２．位置図」より前にあるときも（「２．」以下に項がない報告書）
         # 節の番号が章の番号でなく「１．業務概要」の番号のとき（「１．業務概要」の下に「１-１ 業務の目的」）：
         # 「１．」を節、「１-１」を項にする
-        return _numbered(chain, found, tables)
+        return _numbered(chain, found, tables, body)
     out, at, sec, sub, paren, lost = [], [], 0, 0, 0, False
     for nums, title, page, idx in found:
         if len(nums) == 2 and nums[0] == no and (nums[1] == sec + 1 or (
@@ -177,7 +203,7 @@ def scan(no: int, body: list[str]) -> tuple[list[Heading], list[tuple[int, int, 
             out.append(Heading(3, f"（{paren}）", title, page))
             at.append(idx)
     if not out and len(chain) >= 2:
-        return _numbered(chain, found, tables)
+        return _numbered(chain, found, tables, body)
     if out and len(chain) >= 2:
         # 節の下の「1. 橋梁緒元」「2. 点検・調査履歴」…（項がない節で、1 から順に2つ以上並ぶものだけ）
         secs = [(i, h) for i, h in zip(at, out) if h.level == 2]
@@ -219,16 +245,33 @@ def _run(items, lo, hi):
     return out
 
 
-def _marked(mchain, found, singles, tables):
+def _sep(body: list[str] | None, idxs: list[int]) -> str:
+    """「3.1 縦断設計」「１-１ 業務の目的」の番号の区切り（参考報告書と同じにする。点があれば「.」、なければ「-」）。"""
+    for i in idxs:
+        m = re.match(r"^\s*[0-9０-９]{1,2}\s*([.．\-－])", body[i]) if body and 0 <= i < len(body) else None
+        if m and m.group(1) in ".．":
+            return "."
+    return "-"
+
+
+def _marked(mchain, found, singles, tables, body=None, all_marks=None):
     """「§１．設計条件」を節（「§1」）、その下の「（１）…」か「１．…」（先に出てくる方）を項にする。"""
     parens = [(n[0], t, pg, i) for n, t, pg, i in found if len(n) == 1]
     out, at = [], []
     bounds = [idx for _, _, _, idx in mchain] + [10 ** 9]
+    # 節の後ろに綴じた別の資料の「§1.積算用鋼材数量」（続かない番号の§）から先は、その節の項にしない
+    # （ページの頭にくり返す同じ番号の「§2 設計条件」では切らない。番号が戻る§だけ）
+    ends = [next((i for n, i in sorted(all_marks or [], key=lambda m: m[1]) if bounds[j] < i < bounds[j + 1] and n < mchain[j][0]),
+                 bounds[j + 1]) for j in range(len(mchain))]
     for j, (k, title, page, idx) in enumerate(mchain):
         out.append(Heading(2, f"§{k}", title, page))
         at.append(idx)
-        a, b = _run(parens, bounds[j], bounds[j + 1]), _run(singles, bounds[j], bounds[j + 1])
-        use, fmt = (a, "（{}）") if a and (not b or a[0][3] < b[0][3]) else (b, "{}.")
+        lo, hi = bounds[j], ends[j]
+        a, b = _run(parens, lo, hi), _run(singles, lo, hi)
+        # 「§１ 業務概要及び適用基準」の下の「１-１ 業務の目的」「１-２ 業務概要」（§の番号-項の番号）
+        c = _run([(n[1], t, pg, i) for n, t, pg, i in found if len(n) == 2 and n[0] == k], lo, hi)
+        runs = [(x, f) for x, f in ((a, "（{}）"), (b, "{}."), (c, f"{k}{_sep(body, [i for *_, i in c])}{{}}")) if len(x) >= 2]
+        use, fmt = min(runs, key=lambda r: r[0][0][3]) if runs else ([], "")
         if len(use) < 2:
             continue
         for n, t, pg, i in use:
@@ -237,25 +280,28 @@ def _marked(mchain, found, singles, tables):
     return out, _owners(out, at, tables)
 
 
-def _numbered(chain, found, tables):
+def _numbered(chain, found, tables, body=None):
     """「１．業務概要」を節（「1.」）、その下の「１-１ 業務の目的」を項（「1-1」）にする。"""
     out, at = [], []
     bounds = [idx for _, _, _, idx in chain] + [10 ** 9]
     for j, (k, title, page, idx) in enumerate(chain):
         out.append(Heading(2, f"{k}.", title, page))
         at.append(idx)
-        sub = 0
+        sub, items = 0, []
         for nums, t, pg, i in found:
             if bounds[j] < i < bounds[j + 1] and len(nums) == 2 and nums[0] == k and nums[1] == sub + 1:
                 sub = nums[1]
-                out.append(Heading(3, f"{k}-{sub}", t, pg))
-                at.append(i)
+                items.append((sub, t, pg, i))
+        sep = _sep(body, [i for *_, i in items])
+        for sub, t, pg, i in items:
+            out.append(Heading(3, f"{k}{sep}{sub}", t, pg))
+            at.append(i)
     return out, _owners(out, at, tables)
 
 
 # ---- 特記仕様書の業務内容との対比（目安） ----
 _ARTICLE = re.compile(r"^\s*第\s*[0-9０-９]+\s*条")
-_ITEM = re.compile(r"^\s*(?:[0-9０-９]{1,2}[\s　.．]|[（(][0-9０-９]{1,2}[）)]|[①-⑳]|[ア-ン][.．])[\s　]*(?P<title>[^\s　0-9０-９].*)$")
+_ITEM = re.compile(r"^\s*(?:[0-9０-９]{1,2}[\s　.．]|[（(][0-9０-９]{1,2}[）)]|[0-9０-９]{1,2}[）)]|[①-⑳]|[ア-ン][.．])[\s　]*(?P<title>[^\s　0-9０-９].*)$")
 _SKIP_ITEMS = ("報告書作成", "図面作成", "打合せ協議", "既存資料", "照査・報告書作成")
 # どの業務にもある章（業務内容の項目と言葉が合わなくても対比に出さない）
 _COMMON_CHAPTERS = ("設計計画", "資料調査", "現地", "施工計画", "数量計算", "照査", "打合せ", "チェックリスト", "概算工事費", "用地", "その他", "参考資料", "業務概要", "記録簿")
@@ -284,7 +330,7 @@ def work_items(project: Path) -> tuple[list[str], str]:
         def add(title: str) -> None:
             title = re.sub(r"[ＬL]\s*[＝=].*$", "", title)
             if 2 <= len(title) <= 20 and _JP.match(title[0]) and not re.search(r"[、。]", title):
-                if title not in items and title not in _SKIP_ITEMS:
+                if title not in items and title not in _SKIP_ITEMS and title not in ("設計内容", "業務の内容", "業務内容"):
                     items.append(title)
 
         caption, art = "", ""
@@ -312,7 +358,7 @@ def work_items(project: Path) -> tuple[list[str], str]:
                 caption = re.sub(r"[\s　]", "", mcap.group(1))   # 条の前の行の見出し「（業務内容）」
                 continue
             if _ARTICLE.match(ln):
-                inside = "業務内容" in ln or "業務内容" in caption or in_chapter
+                inside = bool(re.search(r"業務の?内容", ln + caption)) or in_chapter   # 「第３条（業務の内容）」も
                 caption = ""
                 ma = _ART_TITLE.match(ln)
                 art = ma.group("title") if ma else ""
@@ -338,19 +384,59 @@ def work_items(project: Path) -> tuple[list[str], str]:
     return [], ""
 
 
+def _core(t: str) -> str:
+    """「下部工詳細設計」「下部工設計計算書」の「下部工」（詳細・設計・計算書などの言葉を除いた芯）。"""
+    return re.sub(r"詳細|予備|概略|設計|計算書|計算|の検討|検討|書$", "", t)
+
+
 def _near(a: str, b: str, n: int = 4) -> bool:
-    """どちらかがもう一方を含むか、n 文字以上続けて同じところがあるか（「新技術等の活用の検討」と「新技術の活用の検討」）。"""
+    """どちらかがもう一方を含むか、n 文字以上続けて同じところがあるか（「新技術等の活用の検討」と「新技術の活用の検討」）。
+    「下部工詳細設計」と「下部工設計計算書」のように、詳細・設計・計算書などを除いた芯（3文字以上）が同じときも近いとする。"""
     if a in b or (len(b) >= 3 and b in a):
+        return True
+    ca, cb = _core(a), _core(b)
+    if len(ca) >= 3 and ca == cb:
         return True
     short, long_ = (a, b) if len(a) <= len(b) else (b, a)
     return len(short) >= n and any(short[i:i + n] in long_ for i in range(len(short) - n + 1))
+
+
+STANDARD = "標準の業務内容"   # 特記仕様書がないときに比べる、共通仕様書の各条の業務内容（contrast の名前の頭）
+# 標準の業務内容のうち、どの報告書にも章として立てない項目（打合せ・照査・報告書作成など）
+_STANDARD_SKIP = ("設計計画", "現地踏査", "照査", "報告書作成", "打合せ", "資料収集", "関係機関", "協議資料")
+
+
+def standard_items(project: Path) -> tuple[list[str], str]:
+    """特記仕様書がないとき、業務台帳の業務内容に当たる設計種別・調査種別の条の業務内容の項目（条件つきは除く）と、
+    「標準の業務内容（道路編 第6420条ほか）」。当たらなければ ([], "")。"""
+    from . import ledger, roadwork
+    try:
+        matched = roadwork.matched_kinds(ledger.load(Path(project)))
+    except Exception:  # noqa: BLE001  台帳を読めないときは比べない
+        return [], ""
+    items, arts = [], []
+    for _, k, _ in matched:
+        arts.append(f"{k.part} {k.article}".strip())
+        for it in k.works:
+            if it in k.conditional or any(w in it for w in _STANDARD_SKIP) or it in items:
+                continue
+            items.append(it)
+    if not items:
+        return [], ""
+    arts = list(dict.fromkeys(arts))
+    return items, f"{STANDARD}（{arts[0]}" + ("ほか" if len(arts) > 1 else "") + "。特記仕様書がないので共通仕様書の各条の業務内容と比べた）"
 
 
 def contrast(project: Path, heads: list[Heading]) -> tuple[list[str], list[str], str]:
     """（特記仕様書の業務内容にない章, 章・節・項の見出しにない業務内容の項目, 特記仕様書のファイル名）。言葉だけの目安。"""
     items, name = work_items(project)
     if not items:
-        return [], [], ""
+        items, name = standard_items(project)
+        if not items:
+            return [], [], ""
+        titles = [_flatn(h.title) for h in heads]
+        # 標準の業務内容は種別に共通の書き方なので、見出しにない項目だけを示す（業務内容にない章は出さない）
+        return [], [i for i in items if not any(_near(_flatn(i), t) for t in titles)], name
     titles = [_flatn(h.title) for h in heads]
     flat_items = [_flatn(i) for i in items]
     missing = [i for i, fi in zip(items, flat_items) if not any(_near(fi, t) for t in titles)]
@@ -372,7 +458,7 @@ def spec_purpose(project: Path) -> tuple[str, str]:
     """特記仕様書の「目的」の条の文と、出典（「特記仕様書 第2条」）。なければ ("", "")。"""
     t = Path(project) / "input" / "_text"
     files = sorted(t.glob("*特記*.txt"), key=lambda f: (0 if "変更" in f.name else 1, f.name)) if t.is_dir() else []
-    head = re.compile(r"^\s*(?:第\s*(?P<no>[0-9０-９]+)\s*条|(?P<n2>[0-9０-９]{1,2}))[\s　]*[（(]?[^。、]{0,6}目的[）)]?\s*$")
+    head = re.compile(r"^\s*(?:第\s*(?P<no>[0-9０-９]+)\s*条|(?P<n2>[0-9０-９]{1,2}))[\s　]*[（(]?[^。、]{0,6}目[\s　]*的[）)]?\s*$")
     cap = re.compile(r"^\s*[（(][^）)]{0,6}目的[）)]\s*$")
     for f in files:
         lines = f.read_text(encoding="utf-8").splitlines()
@@ -401,7 +487,74 @@ def spec_purpose(project: Path) -> tuple[str, str]:
             text = re.sub(r"\s+", "", "".join(body))
             if text:
                 return text, f"特記仕様書 {label}（{f.stem}）" if "変更" in f.stem else f"特記仕様書 {label}"
+        # 「目的」の条がなくても、業務内容の条などに「…を作成することを目的とし、業務内容は次のとおりとする。」とあれば、その文
+        label, text = "", ""
+        for ln in lines:
+            m = _ARTICLE.match(ln)
+            if m:
+                if re.search("本業務は[^。]*を目的と", text):
+                    break
+                label, text = "第" + str(references._num(re.search(r"[0-9０-９]+", ln).group(0))) + "条", ln[m.end():]
+            elif label and not ln.startswith("====="):
+                text += re.sub(r"【[0-9\-－]+】", "", ln)
+        text = re.sub(r"\s+", "", text)
+        if m := re.search(r"本業務は[^。]*?を目的と(?:する|し)", text):
+            return re.sub("と(?:する|し)$", "とする。", m.group(0)), f"特記仕様書 {label}"
     return "", ""
+
+
+_SUMMARY_CHAPTER = re.compile(r"設計概要書|総括|総合検討|とりまとめ|取りまとめ|まとめ$")
+
+
+def _without_items(heads: list) -> list:
+    """「申し送り事項」の節の下の見出し（参考業務の申し送りの1件ずつ）を除く。今回の申し送りは一覧の表にする。"""
+    out, under = [], None
+    for h in heads:
+        if under is not None and h.level > under:
+            continue
+        under = h.level if h.level > 1 and handover.TITLES.fullmatch(re.sub(r"[\s　]+", "", h.title)) else None
+        out.append(h)
+    return out
+
+
+def summary_checklist(title: str, led) -> list[str]:
+    """「設計概要書」「総合検討」「総括」の章の頭に入れる、業務台帳の業務内容に当たる設計種別の条の
+    設計概要書の項目（報告書作成：以下の項目について解説し、取りまとめて記載した設計概要書を作成する）。当たらなければ空。"""
+    if led is None or not _SUMMARY_CHAPTER.search(re.sub(r"[\s　]+", "", title)):
+        return []
+    from . import roadwork
+    out, seen = [], set()
+    for _, k, _ in roadwork.matched_kinds(led):
+        key = (k.part, k.article)
+        if key in seen or not k.summary:
+            continue
+        seen.add(key)
+        out += [f"[要確認：設計概要書の項目（{k.part} {k.article} {k.name} 報告書作成：以下の項目について解説し、取りまとめて記載する）。"
+                "項目ごとに今回の設計の結果を書く（どの章・節に書くかは技術者が決める）。書いたらこの行と下の一覧を消す]", ""]
+        out += [f"- {x}：[要確認]" for x in k.summary] + [""]
+    return out
+
+
+# 業務台帳の値を1つだけ書く節 → 〔業務概要：…〕 の項目
+_FIELDS = {"業務名": "業務名", "業務名称": "業務名", "委託業務名": "業務名", "件名": "業務名", "業務番号": "業務番号", "委託番号": "業務番号",
+           "業務箇所": "業務箇所", "業務範囲": "業務箇所", "調査範囲": "業務箇所", "点検範囲": "業務箇所", "履行期間": "履行期間", "業務期間": "履行期間",
+           "委託期間": "履行期間", "履行期限": "履行期間", "発注者": "発注者", "発注者名": "発注者", "委託者": "発注者",
+           "受注者": "受注者", "受注者名": "受注者", "受託者": "受注者"}
+
+
+def _parents(heads: list, i: int) -> tuple[str, ...]:
+    """上の見出しの題名（近い順）。"""
+    level, out = heads[i].level, []
+    for h in reversed(heads[:i]):
+        if h.level < level:
+            out.append(h.title)
+            level = h.level
+    return tuple(out)
+
+
+def _in_method(heads: list, i: int) -> bool:
+    """「実施方法」の見出しの下にある節か。"""
+    return any(method.TITLES.fullmatch(re.sub(r"[\s　]+", "", t)) for t in _parents(heads, i))
 
 
 def prefill(title: str, project: Path, led) -> list[str] | None:
@@ -412,9 +565,13 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
     if re.fullmatch(r"(?:業務の?)?目的", t):
         text, src = spec_purpose(project)
         if not text:
-            return None
+            return (method.aims(project, led) or None) if led is not None and t != "目的" else None
         return [text + f"（{src}）", "", "[要確認：特記仕様書の文をそのまま写した。業務の目的として足りるか技術者が確かめる]", ""]
-    if t == "業務概要":
+    one = _FIELDS.get(t)
+    if one:
+        return [f"〔業務概要：{one}〕", "", "（Word にするとき、業務台帳・会社情報の値に置き換わる）", ""] + (
+            ["[要確認：業務台帳の業務箇所を入れた。業務範囲として足りなければ、起終点・延長などを書く。確かめたらこの行を消す]", ""] if t in ("業務範囲", "調査範囲", "点検範囲") else [])
+    if t in ("業務概要", "業務の概要"):
         return ["〔業務概要〕", "", "（Word にするとき、業務台帳の業務名・業務番号・業務箇所・履行期間・業務内容・発注者と会社名の表に置き換わる。"
                 "変更契約で台帳を直せば表も変わる）", ""]
     if t in ("業務項目", "業務内容", "実施項目"):
@@ -433,6 +590,13 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
     if t in ("貸与資料", "借用資料", "貸与資料一覧"):
         return ["〔貸与資料〕", "",
                 "（Word にするとき、貸与資料管理簿（drafts/貸与資料管理簿.csv）、なければ業務台帳の貸与資料の表に置き換わる）", ""]
+    if re.fullmatch(r"(?:業務の?|業務実施の?|調査の?|点検の?)?(?:実施)?(?:フロー?チャート|フロー図?|の?流れ|作業手順)|作業(?:手順|フロー)", t):
+        return ["〔業務フロー〕", "",
+                "[要確認：作業の順番、照査と打合せの時期が今回の業務に合っているか技術者が確かめる（直すときは、画面の「記録の表に書く」の「業務のフローチャート」）。確かめたらこの行を消す]", ""]
+    if method.TITLES.fullmatch(t):
+        return (method.markdown(project, led) or None) if led is not None else None
+    if t == "業務方針" and led is not None:
+        return method.policy(project, led)
     if re.fullmatch(r"(?:業務の?)?(?:実施|基本|業務)方針|実施方針及び業務フロー|業務の実施方針", t):
         from . import roadwork
         if led is not None and roadwork.matched_kinds(led):
@@ -477,21 +641,23 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
                 "- 関係機関との連絡、作業員への安全教育、関係法令に基づく措置",
                 "- 建設工事公衆災害防止対策要綱の遵守と防災体制の確立",
                 "- 事故等が発生したときは直ちに監督職員に報告し、監督職員が指示する様式で事故報告書を速やかに提出する（第1132条第8項）",
-                "", "[要確認：この業務の現地作業に応じた安全対策（交通規制・高所作業・水辺の作業など）を書く]", "",
-                "（共通仕様書 第1132条の要点（standards/tochigi/common-spec.md）から写した）", ""]
-    if t in ("連絡体制", "連絡体制（緊急時含む）", "連絡体制（緊急時を含む）", "緊急時の連絡体制"):
-        return ["〔連絡体制〕", "", "（Word にするとき、業務台帳の発注者・監督職員・主任技術者と会社情報の表に置き換わる）", "",
-                "[要確認：緊急時（事故・災害）の連絡の順番と夜間・休日の連絡先]", ""]
+                "", "現地作業の予定は次のとおりである。", "", "〔現地作業〕", "",
+                "[要確認：この業務の現地作業に応じた安全対策（交通規制・高所作業・水辺の作業など）を書く]", "",
+                "（共通仕様書 第1132条の要点（standards/tochigi/common-spec.md）から写した。〔現地作業〕は Word にするとき現地作業の記録の表になる）", ""]
+    urgent = ["〔緊急連絡体制〕", "", "（Word にするとき、緊急連絡先の一覧（drafts/緊急連絡先.csv。「緊急時の連絡体制を作る」で作る）の表と、連絡の順番の図に置き換わる）", ""]
+    if re.fullmatch(r"(?:緊急時の?|緊急)連絡(?:体制|先|網|系統)?(?:図|表)?|緊急時の?(?:対応|体制)", t):
+        return urgent
+    if re.fullmatch(r"連絡体制(?:（緊急時を?含む）)?|連絡体制(?:図|表)|業務連絡体制", t):
+        return ["〔連絡体制〕", "", "（Word にするとき、業務台帳の発注者・監督職員・主任技術者と会社情報の表に置き換わる）", "", *urgent]
     if t == "その他":
-        return [f"{spec} により、次の事項を守る。", "",
-                "- 個人情報の取扱い（第1131条）：[要確認：個人情報を含む資料の有無と管理の責任者]",
-                "- 安全等の確保（第1132条）：[要確認：現地作業の安全対策]",
-                "- 行政情報流出防止対策（第1136条）：[要確認：情報管理責任者と業務で使うパソコン・記録媒体の管理]",
-                "", "（共通仕様書 第1112条の記載事項「その他」に含める事項。standards/tochigi/common-spec.md の要点から）", ""]
+        return ["〔その他の事項〕", "", "（Word にするとき、個人情報の取扱い・安全等の確保・行政情報流出防止対策・再委託を、"
+                "業務台帳の体制・個人情報管理台帳・再委託の管理表から書いた文に置き換わる）", ""]
     bridge_job = get("業務区分") == "橋梁点検"
     if bridge_job and re.search(r"点検結果(?:一覧|総括)|診断結果(?:一覧|総括)|健全性の診断(?:結果)?一覧", t):
         return ["〔橋梁点検結果一覧〕", "",
                 "（Word にするとき、点検データ（bridge/*.yaml）から作った橋ごとの一覧（健全性の診断の区分は技術者が確定したものだけ）に置き換わる）", ""]
+    if bridge_job and re.fullmatch(r"(?:点検)?対象橋梁(?:の)?(?:一覧表?|概要|位置)?|橋梁一覧表?|点検対象橋梁?一覧表?", t):
+        return ["〔点検対象橋梁一覧〕", "", "（Word にするとき、橋梁一覧（bridge/橋梁一覧.csv）の表に置き換わる）", ""]
     for words, token, what in ((r"橋梁[諸緒]元|^[諸緒]元$|橋梁の概要", "〔橋梁諸元〕", "点検データの諸元（様式1と同じ値）の表"),
                                (r"点検・?調査履歴|点検履歴", "〔点検・調査履歴〕", "点検データの「前回点検」と「履歴」（点検・調査）の表"),
                                (r"補修・?補強履歴|補修履歴", "〔補修・補強履歴〕", "点検データの「履歴」（補修・補強。台帳・貸与資料から写す）の表")):
@@ -499,8 +665,18 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
             return [token, "", f"（Word にするとき、{what}に置き換わる）", ""]
     if re.fullmatch(r"(?:打合せ)?協議(?:・指示)?事項(?:の(?:整理|一覧|処理))?|協議・指示事項(?:の(?:整理|一覧|処理))?|指示事項(?:一覧)?", t):
         return ["〔協議事項〕", "", "（Word にするとき、協議・指示事項の処理一覧（drafts/協議事項一覧.csv）の表に置き換わる。対応状況は技術者が書く）", ""]
-    if re.fullmatch(r"(?:関係機関|関係官公庁|関係者|地元)(?:との)?協議(?:の(?:経緯|記録|結果|状況))?|関係機関協議(?:経緯|記録|結果)", t):
+    if re.fullmatch(r"(?:関係機関|関係官公庁|関係者|地元)(?:との)?協議(?:の(?:経緯|記録|結果|状況))?|関係機関協議(?:経緯|記録|結果)|(?:関係|関連)機関(?:との|協議・)調整", t):
         return ["〔関係機関協議〕", "", "（Word にするとき、関係者との協議の記録（drafts/関係者との協議.csv）の表に置き換わる）", ""]
+    if get("業務区分") == "設計" and (m := re.fullmatch(r"概算数量計算書|(?:概算)?数量計算書?(?:及び|・|と)(概算(?:工事|事業|工)費)", t)):
+        from . import estimate
+        return ["〔数量集計表〕", "", *([estimate.TOKEN, ""] if m[1] else []),
+                "（Word にするとき、数量計算データ（quantities/*.yaml）からプログラムで集計した数量集計表" + ("と、概算工事費の表" if m[1] else "") + "に置き換わる）", "",
+                "[要確認：数量計算書そのものは「数量計算書を作る」の Excel を綴じる。ほかに書くこと（算出の範囲・基準など）があれば書き、なければこの行を消す]", ""]
+    if re.fullmatch(r"テクリス(?:登録|への登録|の登録)?", t):
+        return ["業務実績情報システム（テクリス）に基づき作成した「登録のための確認のお願い」について監督職員の確認を受け、次の期限までに登録機関に登録申請する"
+                "（栃木県業務委託共通仕様書 第1110条第3項）。", "",
+                "- 受注時：契約締結後15日（休日等を除く）以内", "- 登録内容の変更時：変更があった日から15日（休日等を除く）以内",
+                "- 完了時：業務完了後15日（休日等を除く）以内", "", "[要確認：契約金額100万円以上の業務が対象。特記仕様書に別の定めがないか確かめる。確かめたらこの行を消す]", ""]
     if re.search(r"数量(?:総括|集計)表?|工事数量|概算数量|数量表$", t) and not binder_of(t):
         return ["〔数量集計表〕", "",
                 "（Word にするとき、数量計算データ（quantities/*.yaml）からプログラムで集計した数量集計表に置き換わる。"
@@ -509,9 +685,14 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
     for words, token, what in ((r"^確認種(?:一覧|リスト|目録)$|^確認種の一覧$|^出現種(?:一覧|リスト)$", "〔確認種一覧〕", "確認記録の確認種の一覧（地点は出さない）"),
                                (r"確認種数|出現種数", "〔確認種数〕", "確認記録から数えた分類群・時期ごとの確認種数"),
                                (r"^重要種(?:一覧|リスト|の確認状況|の確認結果)?$|重要な種", "〔重要種一覧〕", "確認記録と重要種リストを照合した重要種の一覧（確認位置は出さない）"),
-                               (r"^調査(?:計画|工程|日程|実施状況|実施日)$|^調査時期(?:及び|・)?(?:調査)?(?:地点|手法)?$", "〔調査計画〕", "調査計画の一覧の表")):
+                               (r"^調査(?:計画|工程|日程|実施状況|実施日)$|^調査時期(?:及び|・)?(?:調査)?(?:地点|手法)?$|^(?:現地)?調査実施(?:概要|状況)$|^実施日$",
+                                "〔調査計画〕", "調査計画の一覧の表（分類群・調査時期・期間・地点・手法・実施日）"),
+                               (r"^調査(?:箇所|地点|位置)(?:・範囲|及び範囲|一覧)?$", "〔調査計画：地点〕", "調査計画の一覧の地点の表"),
+                               (r"^調査(?:方法|手法)(?:及び(?:調査)?努力量)?$", "〔調査計画：手法、調査努力量〕", "調査計画の一覧の手法・調査努力量の表"),
+                               (r"^調査項目$", "〔調査計画：期間〕", "調査計画の一覧の分類群・調査時期・期間の表")):
         if env_job and re.search(words, t):
-            return [token, "", f"（Word にするとき、{what}に置き換わる）", ""]
+            return [token, "", f"（Word にするとき、{what}に置き換わる）", ""] + (
+                ["[要確認：表のほかに書くこと（地点の選び方・調査のしかたなど）があれば書き、なければこの行を消す]", ""] if "：" in token else [])
     if bridge_job and re.search(r"損傷(?:状況)?一覧|損傷の(?:状況|一覧)|変状一覧|変状の状況", t):
         return ["〔損傷一覧〕", "", "（Word にするとき、点検データの状態の記録（様式2）の表に置き換わる）", ""]
     cond = "設計条件" if get("業務区分") in ("設計", None, "") else "調査条件"
@@ -519,6 +700,14 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
         return [f"〔{cond}〕", "", f"（Word にするとき、{cond}の一覧（drafts/{cond}.csv。「{cond}の一覧を作る」で作る）の表に置き換わる）", "",
                 f"[要確認：この章の構造物の条件だけにするときは 〔{cond}：樋管〕 のように言葉をつける（区分・項目・根拠・備考にその言葉がある行だけになる）。"
                 f"表のほかに書くこと（条件の考え方など）があれば書き、なければこの行を消す]", ""]
+    if cond == "設計条件" and led is not None:
+        from . import conditions
+        words = conditions.section_words(t)
+        if words is not None:
+            return [f"〔設計条件{'：' + '、'.join(words) if words else ''}〕", "",
+                    "（Word にするとき、設計条件の一覧（drafts/設計条件.csv）のうち" + (f"「{'」「'.join(words)}」の" if words else "") + "行の表に置き換わる。"
+                    "「設計条件の一覧を作る」を押すと、一覧にない項目の行が足される）", "",
+                    "[要確認：値の決め方（使った基準の表・計算、比べた案など）を書く。表だけでよければこの行を消す。この節の内容が設計条件でなければ、上の印も消して本文を書く]", ""]
     if bridge_job and re.search(r"緊急的な?対策|緊急対応", t):
         return ["[要確認：緊急的な対策が必要と判断される損傷があれば、橋梁名・部位・状態・監督職員への報告日を書く。"
                 "なければ「なし」と書く（区分（案）IV や技術的な評価（案）C の橋は「第三者被害・応急措置の記録を作る」の"
@@ -529,6 +718,9 @@ def prefill(title: str, project: Path, led) -> list[str] | None:
                 "[要確認：表のほかに書くこと（緊急的な対策が必要と判断した損傷とその報告など）があれば書き、なければこの行を消す]", ""]
     if any(w in t for w in ("点検調書", "点検調査資料", "点検記録様式")):
         return [x.replace("この章は", "この節は") for x in binder(title)]
+    from .locmap import TITLES, TOKEN
+    if t in TITLES:
+        return [TOKEN, "", "（Word にするとき、画面の「位置図」で入れた業務の位置図に置き換わる）", ""]
     if t in ("業務場所", "作業場所"):
         from .docx_writer import company_info
         info = company_info()
@@ -655,6 +847,10 @@ def _mask(title: str, words: list[str]) -> str:
     # 値（100m・2083.0m・2個所など）も参考報告書の業務のもの
     if _VALUE.search(unicodedata.normalize("NFKC", title)):
         title = _VALUE.sub("[要確認：今回の値]", unicodedata.normalize("NFKC", title))
+    # 日付（令和8年9月25日・2026年9月など。協議日・調査日の見出し）も参考報告書の業務のもの
+    _date = re.compile(r"(?:令和|平成|R|H)\s*[0-9元]+\s*(?:\([0-9]{4}\))?\s*年\s*[0-9]+\s*月(?:\s*[0-9]+\s*日)?|[0-9]{4}\s*年\s*[0-9]+\s*月(?:\s*[0-9]+\s*日)?")
+    if _date.search(unicodedata.normalize("NFKC", title)):
+        title = _date.sub("[要確認：今回の日付]", unicodedata.normalize("NFKC", title))
     for w in sorted(words, key=len, reverse=True):
         if w and w in title:
             title = title.replace(w, "[要確認：今回の名称]")
@@ -730,10 +926,14 @@ def score(project: Path | None, r, d) -> tuple[float, str]:
     except Exception:  # noqa: BLE001
         mine = ""
     theirs = job_type(_ref_title(r, d))
+    # 表紙の業務名に工種がないとき（「予備設計業務委託 ○○線その22」）は、参考業務の名前（「道路予備設計_サンプル1」）の種別とも比べる
+    folder = re.sub(r"_[^_]*$", "", r.path.name) if "_" in r.path.name else ""
     items, _ = work_items(project)
     # 業務名に種別がないとき（「設計業務委託 ○○号その31」）は、業務内容の大きな項目（「電線共同溝予備設計」）とも比べる
     kinds = [mine] + [i for i in items if len(i) >= 4 and i.endswith(("設計", "計画", "調査", "点検"))]
-    like = max(_likeness(_flatn(k), _flatn(theirs)) for k in kinds) if theirs else 0.0
+    like = max((_likeness(_flatn(k), _flatn(t)) for k in kinds for t in (theirs, folder) if t), default=0.0)
+    if folder and theirs and _likeness(_flatn(mine), _flatn(folder)) > _likeness(_flatn(mine), _flatn(theirs)):
+        theirs = folder
     body = _ref_flat(r, d) if items else ""
     hit = sum(1 for i in items if _flatn(i) in body)
     cover = hit / len(items) if items else 0.0
@@ -775,10 +975,12 @@ def _project_stamp(project: Path) -> float:
 
 
 def choose(projects: Path, kind: str, ref: str = "", file: str = "", plan: bool = False,
-           project: Path | None = None, why: list[str] | None = None) -> tuple[references.Ref, references.Doc, list[str]]:
+           project: Path | None = None, why: list[str] | None = None,
+           ranked: list | None = None, prepared: bool = False) -> tuple[references.Ref, references.Doc, list[str]]:
     """使う参考報告書と文書を選ぶ。ref は「種類/参考業務」か参考業務の名前、file はファイル名。
-    ref を指定しなければ、同じ業務区分の参考報告書のうち、今回の業務（project）に近いものを選ぶ（score）。"""
-    res = references.prepare(projects)
+    ref を指定しなければ、同じ業務区分の参考報告書のうち、今回の業務（project）に近いものを選ぶ（score）。
+    prepared：参考報告書をすべて読み込んだ直後なら、ref（種類/参考業務）だけを読む。"""
+    res = references.prepare(projects, only=ref if prepared else "")
     refs = res.refs
     if ref:
         k, _, n = ref.rpartition("/")
@@ -818,6 +1020,8 @@ def choose(projects: Path, kind: str, ref: str = "", file: str = "", plan: bool 
     if why is not None and scores and len(cands) > 1:
         why.append(f"参考報告書は今回の業務に近いものを選びました（{scores[id(cands[0][1])][1]}）")
     others = [f"{r.kind}/{r.name}/{d.pdf.name}" for r, d in cands[1:]]
+    if ranked is not None:
+        ranked[:] = cands
     return cands[0][0], cands[0][1], others
 
 
@@ -929,6 +1133,37 @@ def _ref_headings(r, doc) -> list[Heading]:
     return heads
 
 
+def toc_binders(r, doc) -> list:
+    """参考報告書の目次にあって、PDF に入っていない後ろの綴じる章（「第５編 打合せ記録簿」「第６編 照査記録」）。
+    本文の最後の章より後の番号で、綴じる章（binder_of）に当たるものだけ（ほかの章は中身がわからないので足さない）。"""
+    from . import pdftext
+    if not doc.chapters:
+        return []
+    last, unit = doc.chapters[-1].no, doc.chapters[-1].unit
+    pattern = references._HEN if unit == "編" else references._CHAPTER
+    txt = r.path / references.TEXT_DIR / (pdftext.text_stem(doc.pdf) + ".txt")
+    try:
+        pg = references.pages(txt.read_text(encoding="utf-8"))
+    except OSError:
+        return []
+    tocs = references._toc_pages(pg)
+    found: dict[int, str] = {}
+    for page, lines in pg:
+        if page not in tocs:
+            continue
+        for ln in lines:
+            head = references._TOC_LINE.split(ln)[0].rstrip(" -－‐…・.") if references._TOC_LINE.search(ln) else ln
+            m = pattern.match(head)
+            if m and (m.group("title") or "").strip() and ("sub" not in pattern.groupindex or not m.group("sub")):
+                n = references._num(m.group("no"))
+                found.setdefault(n, references._tidy_title(m.group("title").strip()))
+    out, n = [], last + 1
+    while n in found and binder_of(found[n]) is not None:
+        out.append(references.Chapter(n, found[n], 0, 0, "", unit))
+        n += 1
+    return out
+
+
 def _flat(title: str) -> str:
     return re.sub(r"[\s　・、（）()]+", "", re.sub(r"\[要確認[^\]]*\]", "", title))
 
@@ -949,7 +1184,7 @@ def sibling(project: Path, kind: str, used: str, heads: list[Heading]) -> tuple[
     if other is None:
         return "", []
     try:
-        r2, doc2, _ = choose(project.parent, kind, other[0], other[1], False, project=project)
+        r2, doc2, _ = choose(project.parent, kind, other[0], other[1], False, project=project, prepared=True)
     except Exception:
         return "", []
     from .docx_writer import company_info
@@ -973,6 +1208,21 @@ def sibling(project: Path, kind: str, used: str, heads: list[Heading]) -> tuple[
 
 
 def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = False, doc_kind: str = "報告書") -> Result:
+    from . import locmap
+    res = _build(project_dir, ref, file, force, doc_kind)
+    if locmap.current(Path(project_dir)):       # もう位置図があれば、いま作ったひな形にも入れる
+        done, _ = locmap.place(Path(project_dir), only=res.written)
+        if done:
+            res.notes.append(f"位置図を入れました：{'、'.join(done)}")
+    from . import captions
+    parts = res.ref.split("/")
+    d = references.root(Path(project_dir).parent) / parts[0] / parts[1] if len(parts) >= 3 else None
+    if d is not None and d.is_dir() and res.written:
+        res.notes += captions.follow_ref(Path(project_dir), d, res.written)
+    return res
+
+
+def _build(project_dir: str | Path, ref: str = "", file: str = "", force: bool = False, doc_kind: str = "報告書") -> Result:
     from . import ledger
     project = Path(project_dir)
     led = ledger.load(project)
@@ -981,23 +1231,43 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
         raise OutlineError(f"作る書類は {'・'.join(KINDS)} のどれかです：{doc_kind}")
     plan = doc_kind == "業務計画書"
     why: list[str] = []
-    r, doc, others = choose(project.parent, kind, ref, file, plan, project=project, why=why)
+    ranked: list = []
+    r, doc, others = choose(project.parent, kind, ref, file, plan, project=project, why=why, ranked=ranked)
     heads = _ref_headings(r, doc)
     name = f"{r.kind}/{r.name}/{doc.pdf.name}"
     res = Result(name, heads)
     res.notes += why
+    rv = references.review_status(r.path)
+    if (r.path / references.WORDS_NAME).exists() and not rv["reviewed"]:
+        res.notes.append(f"参考報告書（{r.kind}/{r.name}）の写さない言葉は" + ("見直した後に変わり、まだ見直していません" if rv["changed"] else "まだ技術者が見直していません")
+                         + "。見出しを伏せる言葉（業務名・地名・氏名）が足りないことがあります（管理者が画面の「参考報告書」で見直す）")
     _style(project, r, doc, name, doc_kind, force, res)
     drafts = project / "drafts"
     drafts.mkdir(exist_ok=True)
     unit = "シート" if doc.pdf.suffix.lower() == ".xlsx" else "p."
     if plan:
         if not _is_plan(doc.pdf.stem):
-            heads = plan_part(heads)
-            if not heads:
-                raise OutlineError(f"参考報告書（{name}）に業務計画書に当たる章（業務概要・実施方針・業務工程などの見出しのある章）が見つかりません。"
-                                   "名前に「計画書」を含む業務計画書のファイルを参考報告書に入れてください")
+            part = plan_part(heads)
+            if not part and not (ref or file):
+                # 近い参考報告書に業務計画書に当たる章がなければ、同じ業務区分のほかの参考報告書（近い順）から探す
+                for r2, d2 in ranked[1:]:
+                    part = plan_part(_ref_headings(r2, d2))
+                    if part:
+                        res.notes.append(f"参考報告書（{name}）に業務計画書に当たる章がないので、"
+                                         f"{r2.kind}/{r2.name}/{d2.pdf.name} の業務計画書に当たる章を使いました")
+                        r, doc, name = r2, d2, f"{r2.kind}/{r2.name}/{d2.pdf.name}"
+                        res.ref = name
+                        break
+            if not part:
+                if ref or file:
+                    raise OutlineError(f"参考報告書（{name}）に業務計画書に当たる章（業務概要・実施方針・業務工程などの見出しのある章）が見つかりません。"
+                                       "名前に「計画書」を含む業務計画書のファイルを参考報告書に入れるか、ほかの参考報告書を選んでください")
+                res.notes.append(f"参考報告書に業務計画書に当たる章が見つからないので、{name} の見出しは使わず、"
+                                 "共通仕様書 第1112条の記載事項を章にした標準のひな形にしました")
+            heads = part
             res.headings = heads
-            res.notes.append(f"業務計画書の章立ては、参考報告書の「{heads[0].number} {heads[0].title}」から始まる見出しを使いました")
+            if heads:
+                res.notes.append(f"業務計画書の章立ては、参考報告書の「{heads[0].number} {heads[0].title}」から始まる見出しを使いました")
         _plan(project, led, r, doc, name, heads, force, res, unit)
         _finish(drafts, res, name, doc, others, "業務計画書の章立て")
         return res
@@ -1014,6 +1284,12 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
         res.notes.append(f"綴じる章の中の見出し {len(heads) - len(kept)}個（綴じた資料の見出し）は使いませんでした")
         heads[:] = kept
         res.headings = heads
+    extra_chs = toc_binders(r, doc)
+    if extra_chs:
+        heads += [Heading(1, f"第{c.no}{c.unit}", c.title, 0) for c in extra_chs]
+        res.headings = heads
+        res.notes.append("参考報告書の目次にあって PDF に入っていない綴じる章（"
+                         + "・".join(f"第{c.no}{c.unit} {c.title}" for c in extra_chs) + "）を章立てに足しました")
 
     # 章立て
     lines = ["# 報告書の章立て（案）", "",
@@ -1022,7 +1298,12 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
     for h in heads:
         lines.append(("  " * (h.level - 1)) + f"- {h.number} {h.title}")
     extra, missing, spec = contrast(project, heads)
-    if extra or missing:
+    if (extra or missing) and spec.startswith(STANDARD):
+        lines += ["", f"## 業務内容の条との対比（目安。{spec}。項目名と見出しの言葉だけを比べた。実際の業務内容は特記仕様書による）", ""]
+        lines.append("- 見出しにない業務内容の項目（章・節を足すか、どの章に書くかを決める）：" + "、".join(missing))
+        res.notes.append(f"特記仕様書がないので、業務台帳の業務内容に当たる共通仕様書の条（{spec.split('（')[1].split('。')[0]}）の業務内容と章立てを比べました。"
+                         f"見出しにない業務内容の項目：{'、'.join(missing)}。章立て（drafts/{OUTLINE}）の最後に書きました。足し引きは技術者が決める")
+    elif extra or missing:
         lines += ["", f"## 特記仕様書の業務内容との対比（目安。{spec} の業務内容の条の項目名と見出しの言葉だけを比べた）", ""]
         if extra:
             lines.append("- 業務内容の項目にない章（今回の業務にあるか確かめ、なければ消す）：" + "、".join(extra))
@@ -1049,10 +1330,13 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
         if h.level == 1:
             current = groups.setdefault(h.number, [])
         current.append(h)
-    for ch in doc.chapters:
-        mine = groups.get(f"第{ch.no}{ch.unit}", [])
+    shown: set[str] = set()          # もう入れた 〔設計諸元〕 の印
+    for ch in list(doc.chapters) + extra_chs:
+        mine = _without_items(groups.get(f"第{ch.no}{ch.unit}", []))
         title = mine[0].title
         out = [f"# 第{ch.no}{ch.unit} {title}", ""]
+        if binder(title) is None:
+            out += summary_checklist(title, led)
         for i, h in enumerate(mine):
             if h.level > 1:
                 out += ["#" * h.level + f" {h.number} {h.title}", ""]
@@ -1061,20 +1345,66 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
             if nxt is None or nxt.level <= h.level:
                 ref_page = f"p.{h.page}" if unit == "p." else f"{h.page}枚目のシート"
                 pf = prefill(h.title, project, led) if h.level > 1 else binder(h.title)
+                if pf is None and led is not None and _in_method(mine, i):
+                    pf = method.section(h.title, project, led) or None
                 bound = h.level == 1 and pf is not None
                 if h.level == 1 and pf is None:   # 節のない章でも、表の差し込み（〔設計条件〕など）になる題名なら使う
                     pf2 = prefill(h.title, project, led)
-                    pf = pf2 if pf2 and pf2[0].startswith("〔") else None
+                    pf = pf2 if pf2 and pf2[0].startswith("〔") and pf2[0] != "〔その他の事項〕" else None   # 報告書の「その他」の章は計画書の事項にしない
+                if pf is None and survey.TITLES.fullmatch(re.sub(r"[\s　]+", "", h.title)):
+                    g = method.guide("現地踏査", project, led) if led is not None else ""
+                    pf = [survey.TOKEN, "", "（Word にするとき、現地踏査の記録（drafts/現地踏査の記録.csv）の表と写真に置き換わる）", "",
+                          f"[要確認：表のほかに書くこと（地形・周辺の状況のまとめ、設計上の課題など）を書く{'。目安（' + g + '）' if g else ''}。"
+                          f"書き方は参考報告書 {r.name}「{doc.pdf.name}」{ref_page} を参考にする（内容は写さない）。踏査の予定を書く節なら、上の印を消して本文を書く]", ""]
+                if pf is None and survey.PHOTO_TITLES.fullmatch(re.sub(r"[\s　]+", "", h.title)) and survey.TOKEN not in out:
+                    pf = [survey.PHOTOS, "", "（Word にするとき、現地踏査の記録（drafts/現地踏査の記録.csv）の写真と題に置き換わる。踏査の写真でなければ、上の印を消して〔写真：ファイル名〕を書く）", ""]
+                if pf is None and led is not None and led.get("業務区分") == "設計" and (mark := siteinfo.token(h.title)):
+                    pf = [mark, "", f"（Word にするとき、現況の整理（drafts/{siteinfo.LIST_NAME}）の{'表' if siteinfo.is_table(mark[4:-1]) else '文・図・出典'}に置き換わる）", "",
+                          f"[要確認：ほかに書くことがあれば書く。書き方は参考報告書 {r.name}「{doc.pdf.name}」{ref_page} を参考にする（内容は写さない）。確かめたらこの行を消す]", ""]
+                if pf is None and handover.TITLES.fullmatch(re.sub(r"[\s　]+", "", h.title)):
+                    pf = [handover.TOKEN, "", "（Word にするとき、申し送り事項の一覧（drafts/申し送り事項.csv）の表に置き換わる。申し送り先で絞るときは〔申し送り事項：施工〕のように書く）", "",
+                          f"[要確認：表のほかに書くこと（課題の背景など）があれば書く。書き方は参考報告書 {r.name}「{doc.pdf.name}」{ref_page} を参考にする（内容は写さない）。確かめたらこの行を消す]", ""]
+                if pf is None and led is not None and led.get("業務区分") == "設計" and estimate.TITLES.fullmatch(re.sub(r"[\s　]+", "", h.title)):
+                    pf = [estimate.TOKEN, "", "（Word にするとき、概算工事費の一覧（drafts/概算工事費.csv）と数量計算データから計算した表に置き換わる。案・工区で絞るときは〔概算工事費：第1案〕のように書く）", "",
+                          f"[要確認：表のほかに書くこと（単価の出どころ、含めていない費用など）を書く。書き方は参考報告書 {r.name}「{doc.pdf.name}」{ref_page} を参考にする（数値は写さない）。確かめたらこの行を消す]", ""]
                 if pf:
                     out += pf
+                    if pf[0].startswith("〔設計条件：") or pf[0] == "〔設計条件〕" and "値の決め方" in "".join(pf):
+                        out += [f"[要確認：書き方は参考報告書 {r.name}「{doc.pdf.name}」{ref_page} を参考にする（数値・名称・結論は写さない）。書いたらこの行を消す]", ""]
                     if bound:
                         res.bound += 1
                     else:
                         res.filled += 1
                     continue
+                if led is not None and led.get("業務区分") == "設計" and (marks := construction.tokens(h.title, title, tuple(x.title for x in mine if x is not h))):
+                    out += ["\n\n".join(marks), "", "（Word にするとき、施工計画の記録（drafts/施工計画.csv・施工計画_工程.csv）の表に置き換わる）", ""]
+                if led is not None and led.get("業務区分") == "設計" and (mark := obstacles.token(h.title)):
+                    out += [mark, "", "（Word にするとき、支障物件・埋設物の一覧（drafts/支障物件一覧.csv）の表に置き換わる）", ""]
+                if led is not None and led.get("業務区分") == "設計" and recycling.TITLES.fullmatch(re.sub(r"[\s　]+", "", h.title)):
+                    out += [recycling.TOKEN, "", "（Word にするとき、リサイクル計画の記録（drafts/リサイクル計画_資材.csv・リサイクル計画_副産物.csv）の表に置き換わる）", ""]
+                if led is not None and led.get("業務区分") == "設計" and (mark := improve.token(h.title)):
+                    out += [mark, "", f"（Word にするとき、検討の記録（drafts/{improve.LIST_NAME}）の表に置き換わる）", ""]
+                if led is not None and led.get("業務区分") == "設計" and (mark := specs.token(h.title, (*_parents(mine, i), title))) and mark not in shown:
+                    shown.add(mark)          # 同じ表を報告書の中で繰り返さない
+                    out += [mark, "", f"（Word にするとき、設計諸元の一覧（drafts/{specs.LIST_NAME}）の表に置き換わる）", ""]
+                mark, main = calcs.token(h.title, _parents(mine, i)) if led is not None and led.get("業務区分") == "設計" else ("", False)
+                if mark:
+                    out += [mark, "", f"（Word にするとき、計算結果の一覧（drafts/{calcs.LIST_NAME}）の表に置き換わる。構造物も絞るときは〔計算結果：A1橋台＋竪壁〕のように書く）", ""]
+                if main:
+                    out += [f"[要確認：表のほかに書くこと（結果のまとめなど）があれば書く。書き方は参考報告書 {r.name}「{doc.pdf.name}」{ref_page} を参考にする（数値は写さない）。"
+                            "この節に入れる行だけに絞られているか確かめたらこの行を消す]", ""]
+                    res.filled += 1
+                    continue
+                what = compare.subject(h.title) if led is not None and led.get("業務区分") == "設計" else ""
+                if what:
+                    out += [f"〔比較検討：{what}〕", "", "（Word にするとき、比較検討の記録（drafts/比較検討.csv）の比較表と採用した案に置き換わる）", "",
+                            f"[要確認：「{what}」の案を比べる節なら、画面の「比較検討」の表に案を書く。比べる案がない節なら上の印を消す。確かめたらこの行を消す]", ""]
                 out += [f"[要確認：この{'章' if h.level == 1 else '節'}の本文を今回の業務台帳と資料から書く。"
                         f"書き方・表の形は参考報告書 {r.name}「{doc.pdf.name}」{ref_page} を参考にし、数値・名称・結論は写さない]", ""]
-                hs = hints(h.title, project)
+                g = method.guide(h.title, project, led) if led is not None else ""
+                if g:
+                    out += [f"[要確認：この{'章' if h.level == 1 else '節'}に書くことの目安（{g}）。書いたらこの行を消す]", ""]
+                hs = [] if g.startswith("特記仕様書") else hints(h.title, project)   # 特記仕様書の同じ所を2度示さない
                 if hs:
                     out += ["[要確認：今回の資料の手がかり：" + "／".join(h_.replace("]", "）") for h_ in hs) + "（書いたらこの行を消す）]", ""]
                     res.hinted += 1
@@ -1095,7 +1425,7 @@ def run(project_dir: str | Path, ref: str = "", file: str = "", force: bool = Fa
     if force:
         # 作り直したとき、新しい章立てにない古い章の下書き（前の参考報告書の第6章など）は drafts/_前のひな形/ に移す
         from .report import chapters as _chs
-        now = {ch.no for ch in doc.chapters}
+        now = {ch.no for ch in list(doc.chapters) + extra_chs}
         old = [c.path for c in _chs(project) if c.no not in now]
         if old:
             keep = drafts / OLD_DIR
@@ -1158,7 +1488,7 @@ def _plan(project: Path, led, r, doc, name: str, heads: list[Heading], force: bo
         out += table_md(h, unit)
         nxt = heads[i + 1] if i + 1 < len(heads) else None
         if nxt is None or nxt.level <= h.level:
-            pf = prefill(h.title, project, led)
+            pf = prefill(h.title, project, led) or (method.section(h.title, project, led) if _in_method(heads, i) else None)
             if pf:
                 out += pf
                 res.filled += 1

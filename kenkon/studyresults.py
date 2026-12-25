@@ -76,7 +76,7 @@ def _chapters(project: Path) -> list[tuple[str, str]]:
     out = []
     for ch in report.chapters(project):
         try:
-            out.append((ch.path.name, _flat(ch.path.read_text(encoding="utf-8", errors="replace"))))
+            out.append((ch.path.name, _flat(report.written(report.without_method(ch.path.read_text(encoding="utf-8", errors="replace"))))))
         except OSError:
             continue
     return out
@@ -114,9 +114,9 @@ def _rows_of_csv(path: Path) -> int:
 
 def field_records(project: Path) -> list[str]:
     """現地で調べた記録（現地作業の管理表・環境調査の確認記録・橋梁点検データ）。"""
-    from . import sitework
+    from . import sitework, survey
     p = Path(project)
-    out = []
+    out = [f"drafts/{survey.LIST_NAME}"] if survey.recorded(p) else []
     if _rows_of_csv(p / "drafts" / sitework.WORK_NAME):
         out.append(f"drafts/{sitework.WORK_NAME}")
     if _rows_of_csv(p / "env" / "observations.csv"):

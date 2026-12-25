@@ -4,9 +4,36 @@
 <p><a href="/references">← 参考報告書に戻る</a></p>
 <h1>写さない言葉（{{ kind }}／{{ name }}）</h1>
 <p class="note">1行に1つ。# で始まる行は説明。下書きにこの言葉が残っていると、整合チェックが知らせる（いまの業務の台帳と input/ の資料にもある言葉は知らせない）。プログラムが拾った候補なので、足りない言葉（地名・施設名・氏名・業務番号など）を足し、写してもよい一般的な言葉は消す。</p>
+<p>{% if review.reviewed %}<span class="msg ok">見直し済み（{{ review.date }} {{ review.by }}）</span>{% elif review.changed %}<span class="msg warn">見直した後（{{ review.date }} {{ review.by }}）に言葉が変わりました。見直して「見直した」にしてください</span>{% else %}<span class="msg warn">まだ見直していません</span>{% endif %}</p>
 <form method="post" action="/references/words" class="stack">
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="name" value="{{ name }}">
-  <textarea name="text" rows="24" class="code" spellcheck="false">{{ text }}</textarea>
+  <textarea name="text" rows="24" class="code" spellcheck="false" aria-label="写さない言葉（1行に1つ）">{{ text }}</textarea>
+  <label class="check"><input type="checkbox" name="reviewed" value="1"> 見直した（ほかの業務の業務名・地名・氏名などが残っていないか、社内の人の氏名が入っていないかを確かめた）</label>
   <button>保存</button>
 </form>
+{% if people %}
+<h2>氏名らしい言葉（候補）</h2>
+<p class="note">本文の「姓 名」の形の言葉で、写さない言葉にも写してよい言葉にもないもの（よくある姓で始まるものだけ）。地図・名簿の住民や関係者の氏名なら「写さない言葉に足す」、社内の人の氏名なら「写してよい言葉に足す」。どちらでもなければ何もしない。</p>
+<form method="post" action="/references/words/people" class="stack">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="name" value="{{ name }}">
+  <table>
+    <tr><th></th><th>言葉</th><th>回数</th><th>はじめに出てくるところ</th></tr>
+    {% for p in people %}
+    <tr><td><input type="checkbox" name="words" value="{{ p.word }}"></td><td>{{ p.word }}</td><td>{{ p.count }}</td><td>{{ p.context | refpages(kind, name) }}</td></tr>
+    {% endfor %}
+  </table>
+  <p><button name="to" value="words">選んだ言葉を写さない言葉に足す</button> <button name="to" value="allowed">選んだ言葉を写してよい言葉に足す（社内の人）</button></p>
+</form>
+{% endif %}
+{% if rows %}
+<h2>言葉ごとの出てくるところ（見直しの手がかり）</h2>
+<p class="note">参考報告書の本文に出てくる回数と、はじめのページの前後の文字。社内の人の氏名なら「写してよい言葉」に足す。0回の言葉は表紙・図面の画像の中にあるか、言葉のかけら。</p>
+<table>
+  <tr><th>言葉</th><th>回数</th><th>出てくるところ</th></tr>
+  {% for r in rows %}
+  <tr><td>{{ r.word }}{% if r.allowed %} <span class="msg warn">写してよい言葉にもある</span>{% endif %}</td><td>{{ r.count }}</td>
+      <td>{% for c in r.contexts %}<div>{{ c | refpages(kind, name) }}</div>{% else %}—{% endfor %}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
 {% endblock %}

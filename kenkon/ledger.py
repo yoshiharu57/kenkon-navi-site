@@ -69,12 +69,39 @@ def _parse_date(value) -> date | None:
         return None
 
 
+class LedgerError(ValueError):
+    """業務台帳のファイルがこわれていて読めない。"""
+
+
+_SHAPES = {"履行期間": dict, "体制": dict, "業務内容": list, "出典": dict, "監督職員": dict}
+
+
+def _read(path: Path) -> dict:
+    raw = path.read_bytes()
+    try:
+        text = raw.decode("utf-8-sig")            # メモ帳で保存すると先頭に印（BOM）がつく
+    except UnicodeDecodeError:
+        try:
+            text = raw.decode("cp932")
+        except UnicodeDecodeError:
+            raise LedgerError("業務台帳（ledger.json）の文字を読めません") from None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as e:
+        raise LedgerError(f"業務台帳（ledger.json）の書き方に誤りがあり、読めません（{e.lineno}行目の付近）") from None
+    if not isinstance(data, dict):
+        raise LedgerError("業務台帳（ledger.json）の形が違います")
+    for key, shape in _SHAPES.items():
+        if data.get(key) and not isinstance(data[key], shape):
+            raise LedgerError(f"業務台帳（ledger.json）の「{key}」の形が違います")
+    return data
+
+
 def load(project_dir: str | Path) -> Ledger:
     path = Path(project_dir) / LEDGER_FILE
     if not path.exists():
         raise FileNotFoundError(f"業務台帳がありません: {path}")
-    with path.open(encoding="utf-8") as f:
-        data = json.load(f)
+    data = _read(path)
     ledger = Ledger(data=data, path=path)
     ledger.issues = validate(data)
     return ledger

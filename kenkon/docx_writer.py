@@ -12,17 +12,22 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from datetime import date
+from io import BytesIO
 from pathlib import Path
 
 from docx import Document
-from docx.enum.table import WD_TABLE_ALIGNMENT
+from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
 from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
 from docx.shared import Mm, Pt, RGBColor
 
 from .ledger import Ledger
+from .captions import LINE as TABLE_TITLE
+from .flow import start_of as flow_start
+from .photofig import IMAGE
 
 ROOT = Path(__file__).resolve().parent.parent
 COMPANY_FILE = ROOT / "standards" / "company" / "company.json"
@@ -282,6 +287,109 @@ def _borders(table) -> None:
     tblPr.append(b)
 
 
+def _flow(doc: Document, rows: list[list[str]], font: str | None, start: str) -> None:
+    """業務のフローチャート（flow.py）。罫線の表で描く：左に照査・資料、中央に作業、右に打合せ。Word の中で文字を直せる。"""
+    from .flow import numbered, split
+    steps = [["", start, "", ""]] + [(r + [""] * 4)[:4] for r in rows]
+    sec = doc.sections[-1]
+    k = min(1.0, (sec.page_width - sec.left_margin - sec.right_margin) / Mm(160))
+    widths = [Mm(w * k) for w in (32, 9, 72, 9, 38)]
+    table = doc.add_table(rows=len(steps) * 2 - 1, cols=5)
+    table.style = None
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    table.autofit = False
+    for col, w in zip(table.columns, widths):
+        col.width = w
+
+    def write(cell, lines: list[str], size: float = 9, bold: bool = False, left: bool = False) -> None:
+        for n, t in enumerate(lines):
+            p = cell.paragraphs[0] if n == 0 else cell.add_paragraph()
+            p.alignment = WD_ALIGN_PARAGRAPH.LEFT if left and n else WD_ALIGN_PARAGRAPH.CENTER
+            p.paragraph_format.space_before = p.paragraph_format.space_after = Pt(0)
+            p.paragraph_format.line_spacing = 1.0
+            p.paragraph_format.first_line_indent = Pt(0)
+            if left and n:
+                p.paragraph_format.left_indent = Mm(4)
+            _add_inline(p, f"**{t}**" if bold and n == 0 and "[要確認" not in t else t, size, font)
+
+    def box(cell, fill: str) -> None:
+        pr = cell._tc.get_or_add_tcPr()
+        b = OxmlElement("w:tcBorders")
+        for side in ("top", "left", "bottom", "right"):
+            e = OxmlElement(f"w:{side}")
+            for a, v in (("val", "single"), ("sz", "6"), ("space", "0"), ("color", "404040")):
+                e.set(qn(f"w:{a}"), v)
+            b.append(e)
+        pr.append(b)
+        shd = OxmlElement("w:shd")
+        for a, v in (("val", "clear"), ("color", "auto"), ("fill", fill)):
+            shd.set(qn(f"w:{a}"), v)
+        pr.append(shd)
+        m = OxmlElement("w:tcMar")
+        for side in ("top", "bottom"):
+            e = OxmlElement(f"w:{side}")
+            e.set(qn("w:w"), "50")
+            e.set(qn("w:type"), "dxa")
+            m.append(e)
+        pr.append(m)
+
+    for i, row in enumerate(table.rows):
+        for cell, w in zip(row.cells, widths):
+            cell.width = w
+        row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+        cells = row.cells
+        for c in cells:      # 何も書かない欄の余白で、枠の高さがばらつかないようにする
+            f = c.paragraphs[0].paragraph_format
+            f.space_before = f.space_after = Pt(0)
+            f.line_spacing = Pt(10)
+        if i % 2:      # 作業の間の矢印。次の枠と同じページに置く
+            write(cells[2], ["↓"], 9)
+            continue
+        row.height = Mm(6.5)      # これより低くしない（文字が多ければ広がる）
+        left, name, parts, right = steps[i // 2]
+        edge = i == 0 or i == len(table.rows) - 1
+        items = numbered(split(parts))
+        write(cells[2], [name, *items], bold=True, left=len(items) > 1)
+        box(cells[2], "D9E2F3" if edge else "F2F2F2")
+        if left:
+            write(cells[0], split(left))
+            box(cells[0], "FBE4D5")
+            write(cells[1], ["→"])
+        if right:
+            write(cells[4], split(right))
+            box(cells[4], "E2EFD9")
+            write(cells[3], ["―"])
+        for c in cells:
+            c.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+    for row in list(table.rows)[:-1]:      # 1ページに入るなら図を途中で分けない（入らなければ Word が枠の間で分ける）
+        for c in row.cells:
+            for p in c.paragraphs:
+                p.paragraph_format.keep_with_next = True
+    doc.add_paragraph()
+
+
+def column_widths(rows: list[list[str]], total: float) -> list[float]:
+    """表の列幅（total は全角の文字数）。書いてある長さに合わせ、足りなければ長い列から譲る。余れば長い列に多く足す。"""
+    def size(text: str) -> float:
+        text = re.sub(r"\[要確認[^\]]*\]", "［要確認：○○○○○］", text.replace("**", ""))     # 埋まれば消えるので、長さに引きずられない
+        return sum(1 if unicodedata.east_asian_width(c) in "FWA" else 0.55 for c in text)
+    n = max(len(r) for r in rows)
+    want = []
+    for j in range(n):
+        cells = [size(r[j]) if j < len(r) else 0 for r in rows]
+        empty = not any(cells[1:])       # 書き込む欄（受領日・備考など）は少し広くとる
+        want.append(max(max(cells) + 2.5, 7 if empty else 3.5))
+    if sum(want) <= total:
+        long = [w if w > 6 else 0 for w in want]      # No.・数量・単位のような短い列は広げない
+        base = sum(long) or sum(want)
+        return [w + (total - sum(want)) * (x if sum(long) else w) / base for w, x in zip(want, long)]
+    low, high = 0.0, total               # 足りないとき：長さの平方根に比例させる（長い列ほど広く、短い列はつぶさない）
+    for _ in range(40):
+        mid = (low + high) / 2
+        low, high = (mid, high) if sum(min(w, mid * w ** 0.5) for w in want) < total else (low, mid)
+    return [min(w, high * w ** 0.5) for w in want]
+
+
 def _table(doc: Document, rows: list[list[str]], styled: bool = False) -> None:
     ncols = max(len(r) for r in rows)
     table = doc.add_table(rows=len(rows), cols=ncols)
@@ -291,14 +399,22 @@ def _table(doc: Document, rows: list[list[str]], styled: bool = False) -> None:
         _borders(table)
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
     size = 9.5 if ncols < 7 else 8   # 列の多い表（点検結果・確認種・協議事項など）は小さめの字
+    sec = doc.sections[-1]
+    room = Pt((sec.page_width - sec.left_margin - sec.right_margin) / Pt(1))
+    em = Pt(size)
+    widths = [int(w * em) for w in column_widths(rows, room / em)]
+    table.autofit = False
+    for col, w in zip(table.columns, widths):
+        col.width = w
     for i, row in enumerate(rows):
         trPr = table.rows[i]._tr.get_or_add_trPr()
         trPr.append(OxmlElement("w:cantSplit"))      # 行の途中でページを分けない
         if i == 0:
             trPr.append(OxmlElement("w:tblHeader"))  # 見出しの行を次のページにも繰り返す
+        cells = table.rows[i].cells
         for j in range(ncols):
-            cell = table.cell(i, j)
-            cell.paragraphs[0].text = ""
+            cell = cells[j]
+            cell.width = widths[j]
             text = row[j] if j < len(row) else ""
             if styled:  # 書式の見本のフォント・大きさを使う
                 if i == 0:
@@ -309,6 +425,44 @@ def _table(doc: Document, rows: list[list[str]], styled: bool = False) -> None:
                 _set_font(cell.paragraphs[0].add_run(text.replace("**", "")), HEAD_FONT, size, bold=True)
             else:
                 _add_inline(cell.paragraphs[0], text, size)
+    doc.add_paragraph()
+
+
+def _figures(doc: Document, project: Path, figs: list[tuple[str, str]], font: str | None) -> None:
+    """写真と題。1枚なら中央に大きく、続けて2枚以上あれば2枚ずつ横に並べる。"""
+    from .photobook import PHOTO_MAX_PX, line_image, thumbnail
+
+    def put(p, title: str, rel: str, caption, box: tuple[float, float]) -> None:
+        from PIL import Image
+        base = (project / rel.split("/", 1)[0]).resolve()
+        src = (project / rel).resolve()
+        p.alignment = caption.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        try:
+            if not src.is_relative_to(base):
+                raise ValueError(rel)
+            data = line_image(src) if rel.startswith("figures/") else thumbnail(src, PHOTO_MAX_PX)
+            with Image.open(BytesIO(data)) as im:
+                w, h = im.size
+            k = min(box[0] / w, box[1] / h)
+            p.add_run().add_picture(BytesIO(data), width=Mm(w * k), height=Mm(h * k))
+        except Exception:  # noqa: BLE001 - 読めない写真で Word 全体を止めない
+            _add_inline(p, f"[要確認：{rel} を読めない]", 9.5, font)
+        _add_inline(caption, title, 9.5, font)
+
+    sec = doc.sections[-1]
+    width = (sec.page_width - sec.left_margin - sec.right_margin) / Mm(1)
+    if len(figs) == 1:
+        p = doc.add_paragraph()
+        p.paragraph_format.keep_with_next = True      # 写真と題を同じページに置く（表では行を分けないので要らない。つけると表全体が次のページへ送られる）
+        put(p, figs[0][0], figs[0][1], doc.add_paragraph(), (width, 170) if figs[0][1].startswith("figures/") else (min(120, width), 90))
+        return
+    table = doc.add_table(rows=(len(figs) + 1) // 2, cols=2)
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    for n, (title, rel) in enumerate(figs):
+        cell = table.cell(n // 2, n % 2)
+        put(cell.paragraphs[0], title, rel, cell.add_paragraph(), (width / 2 - 6, 62))
+    for row in table.rows:
+        row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
     doc.add_paragraph()
 
 
@@ -323,8 +477,9 @@ def _split_row(line: str) -> list[str]:
 
 def markdown_to_docx(markdown: str, out_path: str | Path, ledger: Ledger | None = None,
                      title: str | None = None, draft: bool = True, toc: bool = False, page_numbers: bool = False,
-                     style: str | Path | None = None) -> Path:
-    """style：書式の見本（wordstyle.py。参考報告書の用紙・余白・スタイル）。なければ会社の標準の書式。"""
+                     style: str | Path | None = None, photos: str | Path | None = None) -> Path:
+    """style：書式の見本（wordstyle.py。参考報告書の用紙・余白・スタイル）。なければ会社の標準の書式。
+    photos：写真の行（![題](photos/…)。印 〔写真：…〕 から作る）の写真がある業務フォルダ。なければ文字のまま。"""
     styled = bool(style)
     doc, own_cover = _new_document(draft, style, ledger, cover=ledger is not None and bool(title), title=title or "")
     bfont, bsize = (None, None) if styled else (BODY_FONT, 10.5)
@@ -342,6 +497,7 @@ def markdown_to_docx(markdown: str, out_path: str | Path, ledger: Ledger | None 
 
     lines = markdown.splitlines()
     i = 0
+    flow = ""            # 次の表をフローチャートとして描くときの、初めの枠の言葉
     para: list[str] = []
 
     def flush():
@@ -360,6 +516,9 @@ def markdown_to_docx(markdown: str, out_path: str | Path, ledger: Ledger | None 
         elif stripped == "<!-- pagebreak -->":
             flush()
             doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+        elif start := flow_start(stripped):
+            flush()
+            flow = start
         elif stripped.startswith("<!--"):
             flush()  # その他のコメントは出力しない
         elif stripped.startswith("#"):
@@ -386,6 +545,22 @@ def markdown_to_docx(markdown: str, out_path: str | Path, ledger: Ledger | None 
             _set_font(r, HEAD_FONT, size, bold=True)
             r.font.color.rgb = RGBColor(0, 0, 0)
             r.italic = False
+        elif photos is not None and IMAGE.fullmatch(stripped):
+            flush()
+            figs = []
+            while i < len(lines) and (m := IMAGE.fullmatch(lines[i].strip())):
+                figs.append(m.groups())
+                i += 1
+            _figures(doc, Path(photos), figs, bfont)
+            continue
+        elif stripped.startswith("表") and TABLE_TITLE.fullmatch(stripped) and \
+                next((s for s in lines[i + 1:] if s.strip()), "").strip().startswith(("|", "[要確認")):
+            flush()      # 表の番号と題（表の上・中央。表と同じページに置く）
+            p = doc.add_paragraph()
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p.paragraph_format.keep_with_next = True
+            p.paragraph_format.space_before, p.paragraph_format.space_after = Pt(6), Pt(2)
+            _add_inline(p, stripped, 9.5, bfont)
         elif stripped.startswith("|"):
             flush()
             rows = []
@@ -393,8 +568,11 @@ def markdown_to_docx(markdown: str, out_path: str | Path, ledger: Ledger | None 
                 if not _SEP.match(lines[i].strip()):
                     rows.append(_split_row(lines[i]))
                 i += 1
-            if rows:
+            if rows and flow:
+                _flow(doc, rows[1:], bfont, flow)
+            elif rows:
                 _table(doc, rows, styled)
+            flow = ""
             continue
         elif stripped.startswith(("- ", "* ", "・")):
             flush()

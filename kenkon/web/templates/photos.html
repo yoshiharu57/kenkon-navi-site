@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}写真の説明 - 建コンナビ{% endblock %}
+{% block body %}
+<p><a href="/p/{{ folder | urlencode }}">← 業務に戻る</a>{% if exists %}　<a href="/p/{{ folder | urlencode }}/table?path={{ path | urlencode }}">写真なしの表で編集（Excel からの貼り付け向き）</a>{% endif %}</p>
+<h1>写真の説明（写真を見ながら書く）</h1>
+{% if error %}<p class="msg err" role="alert">{{ error }}</p>{% endif %}
+{% if not rows %}<p class="msg warn">photos/ に写真がありません。業務の画面で「写真」にアップロードしてください。</p>{% else %}
+<p class="note">並べた順が写真台帳の順になる。写真を押すと大きく表示する。{% if new %}「新」の {{ new | length }}枚は、保存すると一覧に入る（撮影日は写真の撮影情報から入れてある）。{% endif %}説明・撮影場所は、技術者が写真と記録を見て書く。報告書の下書きに 〔写真：ファイル名〕 と書くと写真と題が入り、文の中の 〔写真番号：ファイル名〕 は「写真3」のような番号になる（番号を振り直しても本文とずれない）。</p>
+<datalist id="d-place">{% for x in places %}<option value="{{ x }}"></option>{% endfor %}</datalist>
+<form method="post" action="/p/{{ folder | urlencode }}/photos" data-unsaved data-table-form>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="seen" value="{{ seen }}"><input type="hidden" name="data" value="">
+  <div data-sheet><table class="list photo-list"><tbody>{% for file, number, day, place, text, note, book in rows %}<tr>
+    <td class="photo">{% if file in have %}<a href="/p/{{ folder | urlencode }}/photo?size=1600&amp;file={{ file | urlencode }}" target="_blank"><img src="/p/{{ folder | urlencode }}/photo?file={{ file | urlencode }}" alt="{{ text or file }}" loading="lazy"></a>{% else %}<p class="msg warn">写真が見つかりません</p>{% endif %}
+      <p class="note">{% if file in new %}<span class="tag todo">新</span> {% endif %}{{ file }}</p><p class="note">報告書に入れる印：<code>〔写真：{{ file }}〕</code></p></td>
+    <td><input type="hidden" value="{{ file }}">
+      <div class="fields"><label>写真番号<input type="text" value="{{ number }}"></label><label>撮影日<input type="text" value="{{ day }}" placeholder="例：2026-10-05"></label><label>撮影場所<input type="text" value="{{ place }}" list="d-place"></label></div>
+      <div class="wide"><label>説明<textarea rows="1">{{ text }}</textarea></label><label>備考<textarea rows="1">{{ note }}</textarea></label></div>
+      <p class="photo-tools"><label><input type="checkbox" value="{{ skip }}"{% if book %} checked{% endif %}> 台帳に入れない</label> <button type="button" class="link" data-row-up>↑ 上へ</button> <button type="button" class="link" data-row-down>↓ 下へ</button>{% if file not in have %} <button type="button" class="link danger" data-row-delete>一覧から消す</button>{% endif %}</p></td>
+  </tr>{% endfor %}</tbody></table></div>
+  <p class="fill-save"><label class="inline"><input type="checkbox" name="renumber" value="1"> 写真番号を上から振り直す</label> <button name="then" value="">保存する</button> <button name="then" value="run">保存して写真台帳（Excel）を作る</button></p>
+</form>{% endif %}
+<noscript><p class="msg warn">この画面は JavaScript が要ります。</p></noscript>
+{% endblock %}

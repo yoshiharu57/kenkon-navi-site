@@ -161,7 +161,8 @@ def people(project: Path, led) -> list[tuple[str, str]]:
 
 def _plan_text(project: Path) -> str:
     d = Path(project) / "drafts"
-    return "\n".join(f.read_text(encoding="utf-8-sig", errors="replace") for f in sorted(d.glob("*計画書*.md"))) if d.is_dir() else ""
+    from .report import written
+    return "\n".join(written(f.read_text(encoding="utf-8-sig", errors="replace")) for f in sorted(d.glob("*計画書*.md")) if not _is_chapter(f.name)) if d.is_dir() else ""
 
 
 def check(project: Path, led, devices: list[Device], moves: list[Move], staff: list[Staff], today: date) -> list[str]:
@@ -335,3 +336,8 @@ def run(project_dir: str | Path, draft: bool = True, today: date | None = None) 
                  check(project, led, devices, moves, staff, today), today)
     res.path = write_excel(res, led, project / "output" / OUT_NAME, draft)
     return res
+
+
+def _is_chapter(name: str) -> bool:
+    from .meeting_items import is_report_chapter
+    return is_report_chapter(name)

@@ -21,6 +21,7 @@
 | `input/_text/` | `python -m kenkon extract` で取り出したPDFのテキスト |
 | `ledger.json` | 業務台帳。すべての書類はこれを参照する |
 | `drafts/` | AIが書く下書き（Markdown） |
+| `figures/` | 報告書に入れる図の画像（PNG・JPEG。`〔図：ファイル名｜題〕` で入れる） |
 | `photos/` | 現地写真（ファイル名に地点・部材番号を入れる） |
 | `output/` | Word・Excelの出力 |
 

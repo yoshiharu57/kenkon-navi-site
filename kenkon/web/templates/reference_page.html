@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}参考報告書 {{ name }} p.{{ page }} - 建コンナビ{% endblock %}
+{% block body %}
+<h1>参考報告書 {{ kind }}／{{ name }}「{{ file }}」p.{{ page }}</h1>
+<p class="note">取り出した文字（図・写真は出ない）。章立て・書き方・表の形だけを参考にし、数値・業務名・地名・氏名・設計条件・結論は写さない。発注者の成果品なので外に出さない。</p>
+<p>{% if prev %}<a href="?kind={{ kind | urlencode }}&name={{ name | urlencode }}&file={{ file | urlencode }}&page={{ prev }}{% if q %}&q={{ q | urlencode }}{% endif %}">← p.{{ prev }}</a>{% endif %}
+　p.{{ page }}／{{ last }}　
+{% if next %}<a href="?kind={{ kind | urlencode }}&name={{ name | urlencode }}&file={{ file | urlencode }}&page={{ next }}{% if q %}&q={{ q | urlencode }}{% endif %}">p.{{ next }} →</a>{% endif %}</p>
+{% if found %}{% if lines | select | list %}<pre class="code">{% for t, hit in parts %}{% if hit %}<mark>{{ t }}</mark>{% else %}{{ t }}{% endif %}{% endfor %}</pre>{% else %}<p>このページは文字が取れません（図面・写真のページ）。</p>{% endif %}
+{% else %}<p>このページはありません。</p>{% endif %}
+{% endblock %}

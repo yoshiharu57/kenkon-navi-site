@@ -44,6 +44,8 @@ def path(project: str | Path, kind: str) -> Path:
 
 def kind_of(name: str) -> str:
     """書類の名前（ファイル名・題名）から書式の見本の種類。当たらなければ空。"""
+    if re.match(r"^報告書_第\s*\d+\s*章", Path(name).name):
+        return "報告書"     # 報告書の章（「報告書_第2章_電線共同溝整備計画書」）
     if "計画書" in name and "変更" not in name:
         return "業務計画書"
     if "報告書" in name and "照査" not in name:

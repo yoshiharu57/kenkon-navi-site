@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}確認の依頼 - 建コンナビ{% endblock %}
+{% set base = '/p/' ~ (folder | urlencode) ~ '/asks' %}
+{% macro who(u) %}{{ names.get(u) or u }}{% endmacro %}
+{% macro people(us) %}{% for u in us %}{{ who(u) }}{% if not loop.last %}、{% endif %}{% endfor %}{% endmacro %}
+{% block body %}
+<p><a href="/p/{{ folder | urlencode }}">← 業務に戻る</a></p>
+<h1>確認の依頼と返事</h1>
+<p class="note">「この章を見てください」「ここを直してください」を、この業務の担当者に頼む。返事が来たら、頼んだ人が見て「終わり」にする。社内のやりとりの記録で、照査の合否・監督職員の承諾・打合せ記録簿の代わりにはならない。</p>
+<section class="card">
+  <h2>頼む</h2>
+  {% if others %}
+  <form method="post" action="{{ base }}" class="grid" data-unsaved>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <fieldset class="span"><legend>だれに</legend>{% for u in others %}<label class="check"><input type="checkbox" name="to" value="{{ u }}"> {{ who(u) }}</label>{% endfor %}</fieldset>
+    <label>どのファイル<select name="path"><option value="">業務全体のこと</option>{% for f in files %}<option{% if f == path %} selected{% endif %}>{{ f }}</option>{% endfor %}</select></label>
+    <label>どこ（章・節・ページなど）<input name="place" maxlength="100" placeholder="例：第3章 3.2"></label>
+    <label>いつまで（なくてもよい）<input type="date" name="due"></label>
+    <label class="span">見てほしいこと・直してほしいこと<textarea name="text" rows="4" maxlength="2000" required></textarea></label>
+    <button class="span">頼む</button>
+  </form>
+  {% else %}<p class="msg warn">この業務の担当者は自分だけです。頼む相手を担当者に足してください（業務の画面の「担当者」）。</p>{% endif %}
+</section>
+{% if error %}<p class="msg err">{{ error }}</p>{% endif %}
+{% for a in asks %}
+<section class="card ask{% if a.state == '終わり' %} closed{% endif %}" id="ask-{{ a.id }}">
+  <h2>{% if a.state == '終わり' %}<span class="tag ok">終わり</span>{% elif username in a.waiting %}<span class="tag warn">あなたの番</span>{% else %}<span class="tag todo">{{ people(a.waiting) }} の番</span>{% endif %}
+    {% if a.late() %}<span class="tag err">{{ a.due }} を過ぎている</span>{% elif a.due and a.state != '終わり' %}<span class="tag todo">{{ a.due }} まで</span>{% endif %}
+    {{ a.path or '業務全体のこと' }}{% if a.place %}　{{ a.place }}{% endif %}</h2>
+  {% if a.path %}<p><a href="{{ link(a.path) }}">ファイルを開く</a></p>{% endif %}
+  <ol class="talk">
+    <li><p class="note">{{ a.at[:16] }}　{{ who(a.by) }} → {{ people(a.to) }}</p><p class="say">{{ a.text }}</p></li>
+    {% for n in a.notes[1:] %}<li><p class="note">{{ n.at[:16] }}　{{ who(n.by) }}　{{ n.kind }}</p>{% if n.text %}<p class="say">{{ n.text }}</p>{% endif %}</li>{% endfor %}
+  </ol>
+  <form method="post" action="{{ base }}/answer" class="grid" data-unsaved>
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ a.id }}">
+    {% set mine = username == a.by or is_admin %}
+    {% if a.state == '終わり' %}{% if mine %}<p class="span"><button class="sub" name="kind" value="もう一度始める">もう一度始める</button></p>{% endif %}
+    {% else %}
+    <label class="span">書くこと<textarea name="text" rows="2" maxlength="2000" placeholder="{{ '返事・直したことなど' if username != a.by else 'もう一度頼むこと、終わりにするときのひとこと（なくてもよい）' }}"></textarea></label>
+    <p class="span">{% if username != a.by %}<button name="kind" value="返事">返事をする</button> {% endif %}{% if username == a.by %}<button name="kind" value="もう一度頼む" class="sub">もう一度頼む</button> {% endif %}{% if mine %}<button name="kind" value="終わり"{% if username != a.by %} class="sub"{% endif %}>終わりにする</button>{% endif %}</p>
+    {% endif %}
+  </form>
+</section>
+{% else %}<p>まだ依頼はありません。</p>
+{% endfor %}
+{% endblock %}

@@ -21,7 +21,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
-from . import basis as basis_mod, bridgestatus, conditions, deliverables, roadwork, ecodesign, studyresults, delivery, envplan, infosec, inquiries, thirdparty, sensitive, planchange, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
+from . import basis as basis_mod, extension, records, bridgestatus, conditions, deliverables, roadwork, ecodesign, studyresults, delivery, envplan, infosec, inquiries, thirdparty, sensitive, planchange, incidents, liaison, loans, meeting_items, privacy, repairs, sitework, subcontract, submittals
 from .forms import wareki
 from .monthly import month_end, wareki_month
 
@@ -51,6 +51,11 @@ class Result:
 
     def count(self, state: str) -> int:
         return sum(1 for r in self.rows if r.state == state)
+
+
+def _none_yet(name: str, basis: str, what: str, action: str) -> Row:
+    """記録の表がひな形のまま（1件も書いていない）とき。抜けがないとは言えないので、技術者が確かめる。"""
+    return Row(MANAGE, name, basis, ENGINEER, f"記録が1件もありません。{what}がなかったかを確かめる", action)
 
 
 def _files(d: Path, pattern: str) -> list[Path]:
@@ -227,7 +232,7 @@ def _manage(p: Path, led, today: date, notes: list[str]) -> list[Row]:
         rows.append(Row(MANAGE, "そのほかの提出書類", "提出書類管理簿", ACTION if left else READY,
                         f"未提出 {len(left)}件（{_few(left)}）" if left else f"{len(custom)}件すべて提出済み", "submittals"))
 
-    mins = _files(p / "drafts", "*打合せ*.md")
+    mins = meeting_items.minutes(p)
     planned = (led.get("打合せ") or {}).get("回数")
     if not mins:
         rows.append(Row(MANAGE, "打合せ記録簿", "第1111条", ACTION, "打合せ記録簿の下書きがありません", "form"))
@@ -251,19 +256,21 @@ def _manage(p: Path, led, today: date, notes: list[str]) -> list[Row]:
                         f"{len(months)}か月のうち報告書がない月 {len(missing)}か月（{_few(missing)}）" if missing
                         else f"{len(months)}か月分そろっている", "monthly"))
 
-    if (p / "drafts" / "業務内容の変更.csv").exists():
+    from .progress import _CHANGE_COLUMNS
+    dr = p / "drafts"
+    if (dr / "業務内容の変更.csv").exists() and not records.is_blank(dr / "業務内容の変更.csv", *_CHANGE_COLUMNS):
         made = (p / "output" / "業務内容変更対比表.xlsx").exists()
         rows.append(Row(MANAGE, "業務内容の変更", "第1121条・第1122条", ENGINEER if made else ACTION,
                         "対比表あり。変更契約の手続きが済んでいるか、成果品の数量と合っているかを確かめる" if made
                         else "変更の記録はあるが対比表を作っていません", "changes"))
-    if (p / "drafts" / "履行期間の変更.yaml").exists():
+    if (dr / "履行期間の変更.yaml").exists() and not extension.is_blank(p):
         made = (p / "output" / "履行期間変更理由書.xlsx").exists()
         rows.append(Row(MANAGE, "履行期間の変更", "第1123条", ENGINEER if made else ACTION,
                         "延長理由書あり。変更契約後の履行期限が業務台帳に入っているかを確かめる" if made
                         else "変更の記録はあるが延長理由書を作っていません", "extension"))
 
     work, ids = p / "drafts" / sitework.WORK_NAME, p / "drafts" / sitework.ID_NAME
-    if work.exists() or ids.exists():
+    if any(f.exists() and not records.is_blank(f) for f in (work, ids)):
         sn: list[str] = []
         works = sitework.load_works(work, sn) if work.exists() else []
         cards = sitework.load_cards(ids, sn) if ids.exists() else []
@@ -288,20 +295,27 @@ def _manage(p: Path, led, today: date, notes: list[str]) -> list[Row]:
             rows.append(Row(MANAGE, "調査計画のとおりの実施", "特記仕様書", ACTION, "調査計画がありません", "envplan"))
         else:
             left = [x for x in ep.plans if x.state != envplan.DONE]
+            if not ep.plans:
+                rows.append(Row(MANAGE, "調査計画のとおりの実施", "特記仕様書", ACTION, "調査計画が1件も書いてありません", "envplan"))
+        if ep is not None and ep.plans:
             rows.append(Row(MANAGE, "調査計画のとおりの実施", "特記仕様書", ACTION if left else READY,
                             f"実施の記録がない調査 {len(left)}件（" + "、".join(f"{x.group}・{x.season}" for x in left[:4]) + "）"
                             if left else f"計画 {len(ep.plans)}件すべて実施の記録あり", "envplan"))
 
     if led.get("業務区分") in ("環境調査", "橋梁点検"):
         c_open = conditions.open_count(p, led)
+        if c_open is not None and records.is_blank(dr / conditions.SURVEY_LIST_NAME):
+            c_open = None
         rows.append(Row(MANAGE, "調査条件の確認と承諾", "第1207条", ACTION if c_open is None else (ENGINEER if c_open else READY),
-                        "調査条件の一覧がありません" if c_open is None
+                        "調査条件の一覧がないか、1件も書いてありません" if c_open is None
                         else (f"承諾・協議の記録がない {c_open}件" if c_open else "承諾・協議の記録の抜けなし"), "conditions"))
 
     if led.get("業務区分") == "設計":
         c_open = conditions.open_count(p)
+        if c_open is not None and conditions.is_blank(dr / conditions.LIST_NAME):
+            c_open = None
         rows.append(Row(MANAGE, "設計条件の承諾", "第1209条", ACTION if c_open is None else (ENGINEER if c_open else READY),
-                        "設計条件の一覧がありません" if c_open is None
+                        "設計条件の一覧がないか、1件も書いてありません" if c_open is None
                         else (f"承諾・協議の記録がない {c_open}件" if c_open else "すべて承諾・協議の記録あり"), "conditions"))
 
     if led.get("業務区分") == "橋梁点検":
@@ -312,13 +326,17 @@ def _manage(p: Path, led, today: date, notes: list[str]) -> list[Row]:
                             f"残り {len(left)}橋（" + "、".join(f"{r.name}：{r.state if r.state != bridgestatus.CONFIRMED else '様式を作り直す'}" for r in left[:3]) + "）"
                             if left else f"{len(bs.rows)}橋すべて区分確定・様式作成済み", "bridgestatus"))
         t_open = thirdparty.open_count(p)
-        if t_open is not None:
+        if t_open is not None and records.is_blank(dr / thirdparty.LIST_NAME):
+            rows.append(_none_yet("第三者被害・応急措置の記録", "道路橋定期点検要領 様式3", "第三者被害のおそれのある箇所", "thirdparty"))
+        elif t_open is not None:
             rows.append(Row(MANAGE, "第三者被害・応急措置の記録", "道路橋定期点検要領 様式3", ENGINEER if t_open else READY,
                             f"対応が残っている記録 {t_open}件（措置なし・未報告、または措置の要否が空欄）" if t_open
                             else "すべて措置または報告と措置の要否の記録あり", "thirdparty"))
 
     q_open = inquiries.open_items(p)
-    if q_open is not None:
+    if q_open is not None and records.is_blank(dr / inquiries.LIST_NAME):
+        rows.append(_none_yet("質疑応答（質問・問合せの回答）", "第1111条", "質問・問合せ", "inquiries"))
+    elif q_open is not None:
         rows.append(Row(MANAGE, "質疑応答（質問・問合せの回答）", "第1111条", ENGINEER if q_open else READY,
                         f"回答の記録がない {len(q_open)}件。打合せ記録簿に残すものがないかも確かめる" if q_open
                         else "すべて回答の記録あり", "inquiries"))
@@ -356,7 +374,9 @@ def _manage(p: Path, led, today: date, notes: list[str]) -> list[Row]:
                         f"返却・消去・破棄の記録がない {n_open}件（業務完了時に返却等）" if n_open else "すべて返却等の記録あり", "loans"))
 
     pv = privacy.open_count(p, led)
-    if pv is not None:
+    if pv is not None and not privacy.has_records(p) and not pv[2]:
+        rows.append(_none_yet("個人情報の管理", "第1131条", "個人情報を含む資料", "privacy"))
+    elif pv is not None:
         recs, untold, has_manager = pv
         why = [x for x in (f"返却等・承諾の記録がない資料 {recs}件" if recs else "",
                            f"周知していない従事者 {untold}人" if untold else "",
@@ -370,7 +390,9 @@ def _manage(p: Path, led, today: date, notes: list[str]) -> list[Row]:
                     else (f"確認事項 {io}件（使用の許可・対策・移送の許可・周知・業務完了後の消去）" if io else "記録の抜けなし"), "infosec"))
 
     evs = incidents.open_items(p)
-    if evs is not None:
+    if evs is not None and records.is_blank(dr / incidents.LIST_NAME):
+        rows.append(_none_yet("事故・臨機の措置・一時中止・不当介入", "第1124条・第1132条・第1133条・第1137条", "事故・臨機の措置・一時中止・不当介入", "incidents"))
+    elif evs is not None:
         must = [e for e in evs if e.kind != incidents.SUSPEND]
         stop = [e for e in evs if e.kind == incidents.SUSPEND]
         rows.append(Row(MANAGE, "事故・臨機の措置・一時中止・不当介入", "第1124条・第1132条・第1133条・第1137条",
@@ -380,19 +402,25 @@ def _manage(p: Path, led, today: date, notes: list[str]) -> list[Row]:
                         or "報告・通報・事故報告書の記録あり", "incidents"))
 
     talks = liaison.open_items(p)
-    if talks is not None:
+    if talks is not None and records.is_blank(dr / liaison.LIST_NAME):
+        rows.append(_none_yet("関係官公庁・地元関係者との協議", "第1114条・第1115条", "交渉・説明・地元協議", "liaison"))
+    elif talks is not None:
         rows.append(Row(MANAGE, "関係官公庁・地元関係者との協議", "第1114条・第1115条", ACTION if talks else READY,
                         f"監督職員への報告・承諾の記録が足りない {len(talks)}件（{_few([t.party or f'協議{t.no}' for t in talks])}）"
                         if talks else "報告・承諾の記録あり", "liaison"))
 
     subs = subcontract.open_items(p)
-    if subs is not None:
+    if subs is not None and records.is_blank(dr / subcontract.LIST_NAME):
+        rows.append(_none_yet("再委託の承諾・書面の契約", "第1128条", "再委託", "subcontract"))
+    elif subs is not None:
         rows.append(Row(MANAGE, "再委託の承諾・書面の契約", "第1128条", ACTION if subs else READY,
                         f"承諾日・書面の契約日の記録が足りない {len(subs)}件（{_few([s.partner or f'再委託{s.no}' for s in subs])}）"
                         if subs else "記録あり（区分が正しいかは技術者が確かめる）", "subcontract"))
 
     left = repairs.open_items(p)
-    if left is not None:
+    if left is not None and records.is_blank(dr / repairs.LIST_NAME):
+        rows.append(_none_yet("修補", "第1120条", "修補の指示", "repairs"))
+    elif left is not None:
         rows.append(Row(MANAGE, "修補", "第1120条", ACTION if left else READY,
                         f"未完了・確認待ち {len(left)}件（{_few([r.label for r in left])}）" if left
                         else "すべて完了し、検査職員の確認済み", "repairs"))

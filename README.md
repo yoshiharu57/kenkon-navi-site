@@ -56,6 +56,7 @@ Claude Code を起動し、ふだんの言葉で依頼します。
 ```bash
 python -m kenkon new R8-123 ○○線道路詳細設計業務委託 --type 設計   # 業務フォルダを作る
 python -m kenkon extract projects/<業務フォルダ>                      # PDF・Word（.docx）・Excel（.xlsx）からテキストを取り出す
+python -m kenkon ledgerread projects/<業務フォルダ>                   # 設計書・特記仕様書・契約書から業務台帳の値の候補を読み取る（台帳は書き換えない）
 python -m kenkon ledger  projects/<業務フォルダ>                      # 業務台帳を検証
 python -m kenkon docx    projects/<業務フォルダ> drafts/業務計画書.md --title 業務計画書
 python -m kenkon schedule projects/<業務フォルダ> [--final]           # 業務工程表（schedule/工程表.yaml、旬単位のExcelと計画書用の月単位の表）
@@ -66,10 +67,26 @@ python -m kenkon bridgestatus projects/<業務フォルダ>                 # �
 python -m kenkon env     projects/<業務フォルダ>                      # 確認種リストと重要種の照合（栃木県版レッドリスト2023）
 python -m kenkon redlist <レッドリストのExcelのフォルダ>               # 重要種リスト（redlist.csv）を作り直す
 python -m kenkon form    projects/<業務フォルダ> [差し込み定義] [--draft drafts/打合せ記録簿.md]  # 発注者の様式（Excel）に差し込む
+python -m kenkon flow    projects/<業務フォルダ>                      # 業務のフローチャート（START から納品まで。照査・打合せつき）を作る
+python -m kenkon compare projects/<業務フォルダ>                      # 比較検討の記録（1案1行）から比較表を作る（工事費の比率を計算）
+python -m kenkon estimate projects/<業務フォルダ>                     # 概算工事費を作る（数量計算データの数量 × 協議した単価）
+python -m kenkon construction projects/<業務フォルダ>                 # 施工計画書を作る（計画工程表の日数を計算する）
+python -m kenkon improve projects/<業務フォルダ>                      # コスト縮減・新技術・生産性向上の検討の表を作る（縮減率を計算する）
+python -m kenkon recycling projects/<業務フォルダ>                    # リサイクル計画書を作る（計と利用率を計算する）
+python -m kenkon siteinfo projects/<業務フォルダ>                     # 現況・法規制の整理を作る（出典・手続きの抜けを知らせる）
+python -m kenkon specs projects/<業務フォルダ>                        # 設計諸元の一覧を作る（採用値と規定値を比べる）
+python -m kenkon calcs projects/<業務フォルダ>                        # 計算結果の一覧を作る（計算値と許容値を比べる。計算書の PDF のページに値があるかも確かめる）
+python -m kenkon obstacles projects/<業務フォルダ>                    # 支障物件・埋設物の一覧を作る（協議の抜けを知らせる）
+python -m kenkon handover projects/<業務フォルダ>                     # 申し送り事項（今後の課題・留意事項）の一覧を作る
+python -m kenkon survey projects/<業務フォルダ>                       # 現地踏査の記録（表と写真）から現地踏査報告書を作る
+python -m kenkon emergency projects/<業務フォルダ>                    # 緊急時の連絡体制（連絡先の表と、事故発生からの連絡の順番の図）を作る
+python -m kenkon locmap  projects/<業務フォルダ> input/設計書.pdf --page 3  # 設計書の PDF から位置図を切り出し（見出し・ページ番号は除く）、業務計画書・報告書の下書きに入れる
+python -m kenkon captions projects/<業務フォルダ> [--style 図3.1] [--apply]  # 図・表の番号の形を選び、題のない表に題をつける
 python -m kenkon photos  projects/<業務フォルダ> [--final]            # 写真台帳（photos/写真台帳.csv の順、A4縦に3枚）
-python -m kenkon check   projects/<業務フォルダ>                      # 整合チェックと照査チェックリスト（Excel）。review/ の記入済みのものから記入を引き継ぐ
+python -m kenkon check   projects/<業務フォルダ>                      # 整合チェックと照査チェックリスト（Excel）。review/ の記入済みのものから記入を引き継ぐ。設計業務は、記録と本文の値の食い違いも知らせる
 python -m kenkon delivery projects/<業務フォルダ>                     # 成果品の取りまとめ（下書き・[要確認]の残りを調べ、なければZIP）
 python -m kenkon edelivery projects/<業務フォルダ>                    # 電子納品の事前確認（栃木県 電子納品運用ガイドライン 第11版。図面の SFC のレイヤ名・禁則文字・表題欄も）
+python -m kenkon todo projects/<業務フォルダ>                         # 下書きに残っている [要確認] の一覧表（書類・章節・何をすれば消えるか・もとの記録。担当などの記入を引き継ぐ。output/要確認の一覧.xlsx）
 python -m kenkon tables projects/<業務フォルダ>                       # 表の差し込みの確認（〔設計条件〕〔業務工程表〕などが Word でどんな表になるか。output/表の差し込みの確認.md）
 python -m kenkon report projects/<業務フォルダ>                       # 報告書のとりまとめ（drafts/報告書_第n章*.md を順につなぎ、表紙・目次・ページ番号つきWord）
 python -m kenkon monthly projects/<業務フォルダ> [--month 2026-10]     # 履行状況報告書（工程表から予定の進捗率を計算。実績は drafts/履行状況.csv に技術者が記入）
@@ -84,9 +101,14 @@ python -m kenkon subcontract projects/<業務フォルダ>                  # �
 python -m kenkon liaison projects/<業務フォルダ>                      # 関係官公庁・地元関係者との協議記録（監督職員への報告・承諾。第1114条・第1115条。記録は drafts/関係者との協議.csv）
 python -m kenkon incidents projects/<業務フォルダ>                    # 事故・臨機の措置・一時中止・不当介入の記録と屋外作業の安全確認表（第1124条・第1132条・第1133条・第1137条。記録は drafts/事故・中止等の記録.csv）
 python -m kenkon privacy projects/<業務フォルダ>                      # 個人情報の管理台帳（資料の複製・承諾・返却等、従事者への周知。第1131条。記録は drafts/個人情報管理台帳.csv・個人情報_周知.csv）
-python -m kenkon outline projects/<業務フォルダ> [--doc 報告書|業務計画書] [--ref 設計/参考A] [--file 報告書.pdf] [--force]  # 参考報告書の章・節の見出しから報告書の章立てと章ごとの下書きのひな形（見出しと [要確認] だけ。本文は写さない）を作る。--doc 業務計画書 は drafts/業務計画書.md（第1112条の記載事項がなければ補う）。参考報告書が Word なら本文を消した書式の見本（書式/報告書.docx）も作る
+python -m kenkon outline projects/<業務フォルダ> [--doc 報告書|業務計画書] [--ref 設計/参考A] [--file 報告書.pdf] [--force]  # 参考報告書の章・節の見出しから報告書の章立てと章ごとの下書きのひな形（見出しと [要確認] だけ。本文は写さない）を作る。特記仕様書（なければ共通仕様書の各条の標準）の業務内容と章立てを比べる。--doc 業務計画書 は drafts/業務計画書.md（第1112条の記載事項がなければ補う。参考報告書に業務計画書に当たる章がなければほかの参考報告書から探し、なければ標準のひな形）。参考報告書が Word なら本文を消した書式の見本（書式/報告書.docx）も作る
 python -m kenkon wordstyle projects/<業務フォルダ> [--doc 報告書|業務計画書] [--file 報告書.docx | --source 会社の書式.docx] [--force]  # 書式の見本（用紙・余白・スタイル・ページ番号と表紙。表紙の業務名・発注者などは今回の業務台帳の値にする。--no-cover で表紙なし）を作る。report・docx がその書式で Word を作る
 python -m kenkon references [--force]                                 # 参考報告書（過去の業務の報告書 PDF・Word・Excel。projects/_参考報告書/<種類>/<業務>/）を章ごとの文字・目次・写さない言葉にする（check が下書きに残った写さない言葉と、参考報告書の本文の40文字以上の写しを知らせる）
+python -m kenkon references --reviewed 設計/参考A --by 氏名          # 写さない言葉を技術者が見直したと記録する（後で言葉が変わると知らせる。画面の「写さない言葉を見直す」の「見直した」と同じ）
+python -m kenkon references --allow "氏名" [--allow ...]             # 社内の人の氏名などを写してよい言葉に足し、各参考報告書の写さない言葉の同じ行を消す（画面の「写してよい言葉を編集する」と同じ）
+python -m kenkon carry projects/<業務フォルダ> projects/<前の業務> [--pick 1,3]  # 前の業務から、体制・使う機器・技術基準・緊急時の連絡先・発注者の様式を選んで写す（日付は写さない。画面は「前の業務から写す」）
+python -m kenkon ocr projects/<業務フォルダ> [--file input/設計書.pdf] [--pages 1-8]  # 文字のないスキャンのページを、このパソコンの Tesseract で読み取る（外に送らない。読み違いがある）
+python -m kenkon search 打合せ 着手時 [--project projects/<業務フォルダ>] [--references]  # 言葉でさがす（発注者資料・台帳・下書き・記録、作った Word・Excel・PDF、基準の要点と原本、参考報告書のページ・行。画面は「言葉でさがす」）
 python -m kenkon kinds [--kind 設計] [--out 設計種別・調査種別の一覧.xlsx]   # 道路編・河川編の設計種別ごとの業務内容・設計概要書の項目・標準の貸与資料・成果品一覧表と、環境影響評価・河川水辺環境調査の調査種別ごとの業務内容・条文が求めることの一覧（roadwork・deliverables が使う写し。画面は「基準の要点」→「設計種別・調査種別の一覧」）
 python -m kenkon articles [--kind 設計] [--out 条文の対応表.xlsx]       # 共通仕様書の条文ごとに、建コンナビで見ること・コマンド・技術者が行うことの対応表（standards/tochigi/条文の対応表.yaml。画面は「基準の要点」→「条文の対応表」）
 python -m kenkon staff [--days 90]                                    # 技術者の配置（業務ごとの体制）と資格の有効期限。会社の技術者名簿は projects/技術者名簿.csv。橋梁点検は点検データの定期点検者と道路橋に関する資格（道路橋定期点検要領 3.）も見る
@@ -108,6 +130,10 @@ python -m kenkon meetings projects/<業務フォルダ>                     # �
 python -m kenkon status projects/<業務フォルダ>                       # 業務の進み具合（手順ごとの 済／要確認／未、次に使うボタン、期限）
 python -m kenkon review  projects/<業務フォルダ> [--stage 2] [--final] # 照査報告書（記入済みの照査チェックリストを集計、Word）
 ```
+
+画面で書いた下書き・記録・業務台帳は、業務の画面の「変更の履歴」で前の内容と見比べて戻せます（業務フォルダの `.history/`。発注者資料・写真・Word・Excel は対象外）。
+
+画面では、上の「使い方」から練習用の業務（架空の見本の写し。設計・橋梁点検・環境調査）を利用者ごとに作り、手順を見ながら試せます（期限の一覧・技術者の配置には出ません。もとは `samples/` と `samples/_練習/`、手順は `kenkon/practice.py`）。
 
 `samples/` に架空の業務（設計・橋梁点検・環境調査）があるので、試しに動かせます。
 
@@ -150,5 +176,11 @@ python -m kenkon serve --host 0.0.0.0 --port 8080
 ```
 
 業務の画面の「光AIで下書きを作る」で、光AI（社外の生成AIサービス）に貼り付ける指示文を作り、回答を drafts/ に貼り戻せる（伏せ字の自動復元つき）。書類「ひな形の [要確認] を埋める」は、参考報告書の章立てから作ったひな形（drafts/）を1つ選んで指示文に入れ、見出しと表の形を変えずに [要確認] を資料から埋めるよう求める（回答は同じファイル名で上書き保存する）。資料を選ばなければ、ひな形の「今回の資料の手がかり」のページを資料として入れる。
+
+業務名・履行期間・発注者などを1つずつ書く節は、`〔業務概要：履行期間〕` のように項目を書くと業務台帳の値だけが入る。`〔調査計画：地点〕` は調査計画の地点だけの表、`〔現地踏査：写真〕` は踏査の写真だけになる。
+
+業務の画面の「いま行うこと」には、要確認の手順と、まだの手順のうち時期の早いものが出る（時期は目安。残りは「すべての手順」を開く）。ボタンは目的ごとにまとめてあり、まとまりを押すと開く（開いたかどうかはブラウザが覚える）。「やりたいことの言葉でさがす」に「工事費」などと書くと、当たるボタンだけが出る。ボタンの下の「書くところ」から、そのボタンが使う記録の表を開ける。
+
+記録の表（提出書類・現地作業・設計条件・協議など）は、業務の画面の「記録の表に書く」から画面の表で書ける（Excel からの貼り付けも可）。業務工程表の日付と、橋梁点検の点検データ（橋ごと）、数量計算の式と値、環境調査の確認記録、成果品の構成、電子納品の準備、履行期間の変更も画面で書ける。写真台帳は写真を見ながら書ける。発注者の様式への差し込みは、様式の見取り図を見ながら決められる。下書きの 〔写真：P001.jpg〕・〔図：位置図.png｜業務位置図〕 は Word で写真・図と題になる。下書きの [要確認] は「下書きの [要確認] を1件ずつ埋める」で、開いた一覧からその場所に書き込める。
 
 データは環境変数 `KENKON_DATA_DIR`（省略時は `server-data/`、Git管理外）に保存する。

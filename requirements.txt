@@ -3,6 +3,7 @@ defusedxml>=0.7  # アップロードされたExcelの不正なXMLへの対策�
 python-docx>=1.1
 pypdf>=4.0
 Pillow>=10.0  # 点検写真を国交省様式に貼る（向きの補正・縮小）
+pypdfium2>=4.30  # 設計書などの PDF のページを画像にする（位置図の切り出し）
 PyYAML>=6.0
 pytest>=8.0
 # 社内サーバー（ブラウザ画面）用

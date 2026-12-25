@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import calendar
+import json
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -76,6 +77,16 @@ def _date(v, where: str) -> date | None:
         raise ScheduleError(f"{where}: 日付は YYYY-MM-DD で書いてください（{v}）") from None
 
 
+def scalar(v) -> str:
+    """YAML の {名称: …, 日: …} の中に書く値。「,」「:」「[」などを含む名前も、そのままの文字として読めるようにする。"""
+    s = str(v if v is not None else "").strip()
+    try:
+        same = s and yaml.safe_load(f"{{a: {s}, b: 1}}") == {"a": s, "b": 1}
+    except yaml.YAMLError:
+        same = False
+    return s if same or not s else json.dumps(s, ensure_ascii=False)
+
+
 def _period(led: dict) -> tuple[date, date]:
     p = led.get("履行期間") or {}
     try:
@@ -98,21 +109,34 @@ def template(led: dict, stages: list[str] | None = None) -> str:
         "作業:",
     ]
     for n in names:
-        lines.append(f"  - {{名称: {n}, 開始: , 終了: }}")
+        lines.append(f"  - {{名称: {scalar(n)}, 開始: , 終了: }}")
     lines.append("打合せ:")
     for m in meetings or ["[要確認：打合せの時期]"]:
-        lines.append(f"  - {{名称: {m}, 日: }}")
+        lines.append(f"  - {{名称: {scalar(m)}, 日: }}")
     if stages:
         lines.append("# 照査の予定日（段階ごと。照査計画に使う。照査技術者が決める）")
         lines.append("照査:")
         for st in stages:
-            lines.append(f"  - {{名称: {st}, 日: }}")
+            lines.append(f"  - {{名称: {scalar(st)}, 日: }}")
     return "\n".join(lines) + "\n"
 
 
-def load(project: Path, led: dict) -> Schedule:
+def new_text(project: Path, led: dict) -> str:
+    """まだ工程データがない業務のひな形（照査技術者がいれば、照査チェックリストの段階も入れる）。"""
+    from . import ledger
+    stages = None
+    if ((led.get("体制") or {}).get("照査技術者")):
+        from . import checklist
+        try:
+            stages = checklist.stages(project, ledger.load(project))
+        except (ValueError, OSError):
+            stages = None
+    return template(led, stages)
+
+
+def load(project: Path, led: dict, file: Path | None = None) -> Schedule:
     begin, finish = _period(led)
-    path = project / FILE
+    path = file or project / FILE      # file：保存する前に確かめるとき
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as e:
@@ -347,14 +371,7 @@ def run(project_dir: str | Path, draft: bool = True) -> Result:
     created = not path.exists()
     if created:
         path.parent.mkdir(parents=True, exist_ok=True)
-        stages = None
-        if ((led.get("体制") or {}).get("照査技術者")):
-            from . import checklist
-            try:
-                stages = checklist.stages(project, ledger.load(project))
-            except (ValueError, OSError):
-                stages = None
-        path.write_text(template(led, stages), encoding="utf-8")
+        path.write_text(new_text(project, led), encoding="utf-8")
     sch = load(project, led)
     xlsx = write_excel(sch, project / "output" / XLSX_NAME, draft)
     md = project / "output" / MD_NAME
@@ -394,8 +411,9 @@ def meetings_markdown(project: Path, led=None) -> str:
     lines.append("")
     if isinstance(count, int) and count != len(rows):
         lines += [f"[要確認：打合せが{len(rows)}回の表ですが、業務台帳の打合せ回数は{count}回です]", ""]
-    lines.append(f"打合せ協議は計{count if isinstance(count, int) else len(rows)}回とし、協議・指示事項は打合せ記録簿に記録する"
-                 f"（{src}から。予定日は工程に合わせて監督職員と調整する）。")
+    lines.append(f"打合せ協議は計{count if isinstance(count, int) else len(rows)}回とし、協議・指示事項は打合せ記録簿に記録する。"
+                 "予定日は工程に合わせて監督職員と調整する。")
+    lines += ["", f"（{src}から。業務台帳・工程データを直せば表も変わる）"]
     return "\n".join(lines) + "\n"
 
 

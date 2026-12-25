@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}建コンナビ{% endblock %}</title>
 <link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
 </head>
 <body>
 <header class="top">
@@ -17,6 +18,8 @@
     <a href="/references">参考報告書</a>
     <a href="/standards">基準の要点</a>
     <a href="/parts">数量計算の部品</a>
+    <a href="/search">言葉でさがす</a>
+    <a href="/guide">使い方</a>
     {% if is_admin %}<a href="/admin/users">利用者管理</a><a href="/admin/audit">操作記録</a>{% endif %}
     <a href="/account">{{ me.get('表示名') or username }}</a>
     <form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="link">ログアウト</button></form>

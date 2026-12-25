@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}様式への差し込み - 建コンナビ{% endblock %}
+{% macro line(r) %}<tr{% if r and r[0] in new %} class="new"{% endif %}><td><input type="text" value="{{ r[0] if r else '' }}" aria-label="セル" placeholder="例：D16" data-cell-input></td><td class="long"><input type="text" value="{{ r[1] if r else '' }}" aria-label="入れる内容" list="d-source" placeholder="例：台帳：業務名"></td><td class="beside">{% if r and r[0] in now %}{% if now[r[0]][1] %}<mark>{{ now[r[0]][0] }}</mark>{% else %}{{ now[r[0]][0] }}{% endif %}{% endif %}</td><td><input type="text" value="{{ r[2] if r else '' }}" aria-label="書式" placeholder="例：自　{}"></td><td><input type="text" value="{{ r[3] if r else '' }}" aria-label="本文の範囲" placeholder="例：C21:C45"></td><td><input type="text" value="{{ r[4] if r else '' }}" aria-label="表示" list="d-show"></td><td><button type="button" class="link danger" data-row-delete>消す</button></td></tr>{% endmacro %}
+{% block body %}
+<p><a href="/p/{{ folder | urlencode }}">← 業務に戻る</a>{% if exists %}　<a href="/p/{{ folder | urlencode }}/edit?path={{ path | urlencode }}">文字のまま編集</a>{% endif %}</p>
+<h1>発注者の様式への差し込み：{{ path.split('/')[-1] }}</h1>
+{% if error %}<p class="msg err" role="alert">{{ error }}</p>{% endif %}
+{% if not names %}<p class="msg warn">forms/ に様式（.xlsx）がありません。業務の画面で「発注者の様式」にアップロードしてください（.xls は Excel で .xlsx に保存し直す）。</p>{% else %}
+<p class="note">様式のどのセルに何を入れるかを決める。様式のファイルは書き換えない。{% if new %}色のついた {{ new | length }}行は、様式の見出しから見つけた候補である。合っているか確かめ、要らない行は消してから保存する。{% elif exists %}<a href="/p/{{ folder | urlencode }}/mapping?path={{ path | urlencode }}&amp;suggest=1">様式の見出しから候補を足す</a>{% endif %}</p>
+<datalist id="d-source">{% for k, x in choices %}<option value="{{ k }}">{{ x }}</option>{% endfor %}<option value="値：">決まった文字</option><option value="チェック：">様式の □ を ■ にする（例：チェック：協議、提出）</option></datalist>
+<datalist id="d-show"><option value="西暦"></option><option value="単位つき"></option></datalist>
+<form method="post" action="/p/{{ folder | urlencode }}/mapping?path={{ path | urlencode }}" data-unsaved data-table-form>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="seen" value="{{ seen }}"><input type="hidden" name="data" value="">
+  <div class="fields">
+    <label>名称<input type="text" data-key="名称" value="{{ v['名称'] }}"></label>
+    <label>様式<select data-key="様式"><option value="">（選ぶ）</option>{% for n in names %}<option{% if n == v['様式'] %} selected{% endif %}>{{ n }}</option>{% endfor %}</select></label>
+    <label>シート<select data-key="シート"><option value="">（最初のシート）</option>{% for n in sheet_names %}<option{% if n == v['シート'] %} selected{% endif %}>{{ n }}</option>{% endfor %}{% if v['シート'] and v['シート'] not in sheet_names %}<option selected>{{ v['シート'] }}</option>{% endif %}</select></label>
+    <label>出力名<input type="text" data-key="出力名" value="{{ v['出力名'] }}"></label>
+    <label>区分<input type="text" data-key="区分" value="{{ v['区分'] }}" placeholder="空欄ならすべての業務"></label>
+  </div>
+  {% if grid %}<h2>様式の見取り図</h2><p class="note">セルを押すと、下の表の空いている行（または選んでいる「セル」の欄）に番地が入る。色のついたセルが差し込むところで、保存した内容で入る値を表示する。様式・シートを変えたときは、保存すると変わる。{% if grid.cut %}大きい様式なので、左上の部分だけを表示している。{% endif %}</p>
+  <div class="form-grid"><table><thead><tr><th></th>{% for c in grid.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead><tbody>{% for n, cells in grid.rows %}<tr><th>{{ n }}</th>{% for c in cells %}<td{% if c.rs > 1 %} rowspan="{{ c.rs }}"{% endif %}{% if c.cs > 1 %} colspan="{{ c.cs }}"{% endif %}{% if c.on %} class="{{ 'on warn' if c.warn else 'on' }}"{% endif %} title="{{ c.at }}" data-cell="{{ c.at }}">{{ c.text }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>{% endif %}
+  <h2>差し込む内容</h2>
+  <div data-sheet="差し込み"><div class="sheet"><table class="list small"><thead><tr><th>セル</th><th>入れる内容</th><th>いま入る値</th><th>書式</th><th>本文の範囲</th><th>表示</th><th></th></tr></thead>
+  <tbody>{% for r in rows %}{{ line(r) }}{% endfor %}{{ line(none) }}</tbody></table></div>
+  <p><button type="button" class="link" data-row-add>＋ 行を足す</button></p></div>
+  <p class="fill-save"><button name="then" value="">保存する</button> <button name="then" value="run">保存して様式に差し込む</button></p>
+</form>
+<details><summary>入れる内容の書き方</summary><ul>
+  <li><code>台帳：業務名</code>・<code>台帳：履行期間.着手</code>：業務台帳の値。日付は和暦になる（表示を「西暦」にするとそのまま）。</li>
+  <li><code>会社：会社名</code>：会社情報の値。</li>
+  <li><code>数量：掘削</code>：数量計算の数量（表示を「単位つき」にすると単位もつく）。</li>
+  <li><code>点検：橋梁.橋長</code>：点検データの値。</li>
+  <li><code>下書き項目：打合年月日</code>・<code>下書き本文：内容</code>：差し込むときに選んだ下書きの値・本文。本文は「本文の範囲」の行に1行ずつ入る。</li>
+  <li><code>チェック：協議、提出</code>：様式の「□ 協議」を「■ 協議」にする。</li>
+  <li><code>値：○○</code>：決まった文字。</li></ul></details>{% endif %}
+<noscript><p class="msg warn">この画面は JavaScript が要ります。「文字のまま編集」を使ってください。</p></noscript>
+{% endblock %}

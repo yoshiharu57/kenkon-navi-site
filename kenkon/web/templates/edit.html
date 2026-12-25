@@ -2,10 +2,12 @@
 {% block body %}
 <p><a href="/p/{{ folder | urlencode }}">← 業務に戻る</a></p>
 <h1>{{ path }}</h1>
+<p><a href="/p/{{ folder | urlencode }}/history?path={{ path | urlencode }}" target="_blank">変更の履歴（前の内容を見る・戻す）</a></p>
+{% if path.lower().endswith('.csv') %}<p><a class="button" href="/p/{{ folder | urlencode }}/table?path={{ path | urlencode }}">表で編集する</a></p>{% endif %}
 <form method="post" action="/p/{{ folder | urlencode }}/edit" class="stack">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <input type="hidden" name="path" value="{{ path }}">
-  <textarea name="text" rows="32" class="code" spellcheck="false">{{ text }}</textarea>
+  <input type="hidden" name="path" value="{{ path }}"><input type="hidden" name="seen" value="{{ seen }}">
+  <textarea name="text" rows="32" class="code" spellcheck="false" aria-label="{{ path }} の内容">{{ text }}</textarea>
   <button>保存</button>
 </form>
 <p class="note">数量は式と値を書き、計算は「数量計算書を作る」ボタンで行う（文章中で暗算しない）。わからない値は [要確認：○○] と書く。</p>

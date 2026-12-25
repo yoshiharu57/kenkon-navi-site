@@ -38,6 +38,23 @@ powershell -ExecutionPolicy Bypass -File deploy\windows\install.ps1 -DataDir D:\
 - 外部コマンド（Python・pip・icacls）が失敗した場合は、その場で止まり、失敗した手順を表示する。
 - サーバーのログは `D:\kenkon-data\logs\server.log` に残る（5MB×5世代）。
 
+## スキャンした資料の文字の読み取り（入れなくてもほかの機能は使える）
+
+文字のないスキャンの設計書・計算書を、サーバーの中だけで読み取る。無料のソフト Tesseract（Apache License 2.0）を使い、ページの絵は社外に送らない。
+
+1. https://github.com/UB-Mannheim/tesseract/wiki から Windows 用（64bit）のインストーラーを入手し、サーバーに入れる。途中の「Additional language data」で **Japanese** を選ぶ（縦書き用の Japanese (vertical) は要らない）。入れる場所は初めのまま（`C:\Program Files\Tesseract-OCR`）でよい。
+2. サーバーから日本語のデータを入手できないときは、別のパソコンで https://github.com/tesseract-ocr/tessdata_fast の `jpn.traineddata` を入手し、`C:\Program Files\Tesseract-OCR\tessdata` に置く。
+3. 確かめる。`jpn` と `osd` が出ればよい。
+
+```powershell
+& "C:\Program Files\Tesseract-OCR\tesseract.exe" --list-langs
+```
+
+4. 別の場所に入れたときは、環境変数 `KENKON_TESSERACT` に `tesseract.exe` の場所を設定する（システムの環境変数）。タスク `KenkonNavi` を停止・開始すると使えるようになる。
+
+- 業務の画面の「スキャンのページの文字を読み取る」で動く。1ページ3〜15秒ほどで、一度に1つの業務だけを読む。CPU のコアは1つを残し、最大3つまで使う。
+- 読み違いがある。きれいな文章のページはほぼ読めるが、細かい表・薄い文字・手書き・図面は間違いが増える。値はページの絵と見比べて使う。
+
 ## 利用者の登録
 
 管理者でログインし、画面上部の「利用者管理」から追加する。退職・異動した人は「無効にする」（操作記録を残すため削除はしない）。
@@ -91,7 +108,7 @@ powershell -ExecutionPolicy Bypass -File deploy\windows\backup.ps1 -DataDir D:\k
 
 ## 更新・停止
 
-- 更新：リポジトリを新しい版に差し替え、インストールと同じ `install.ps1`（同じ `-DataDir`・`-Port`）をもう一度実行する。ライブラリの追加（例：写真を貼るための Pillow）と自動起動タスクの設定が新しくなり、利用者・業務のデータはそのまま残る。
+- 更新：リポジトリを新しい版に差し替え、インストールと同じ `install.ps1`（同じ `-DataDir`・`-Port`）をもう一度実行する。ライブラリの追加（例：写真を貼るための Pillow）と自動起動タスクの設定が新しくなり、利用者・業務のデータはそのまま残る。動いている古い版は自動で止まり、新しい版に替わる（数分間は画面を使えないので、使っている人に知らせてから行う）。途中で失敗したときは起動し直して止まるので、エラーを直してもう一度実行する。
 - 新しい版は、GitHub のテスト（CI）で Windows への導入から動作確認（`install.ps1` → ブラウザ操作の確認 → `backup.ps1` → `uninstall.ps1`）まで通っていることを確かめてから入れる。
 - 停止と登録解除：`deploy\windows\uninstall.ps1`（データフォルダは残る）。
 
@@ -103,5 +120,7 @@ powershell -ExecutionPolicy Bypass -File deploy\windows\backup.ps1 -DataDir D:\k
 | 「画面の有効期限が切れました」 | ログインし直す（10時間でログインが切れる） |
 | 業務が一覧に出ない | 管理者に担当者として登録してもらう |
 | 「続けて間違えたため、15分間ログインできません」 | 15分待つ。パスワードを忘れた場合は管理者が「利用者管理」で再設定する |
+| 「文字の読み取りソフト（Tesseract）が入っていません」 | 「スキャンした資料の文字の読み取り」の手順で入れ、タスク `KenkonNavi` を開始し直す |
+| 「ポート 8080 は、ほかのソフトが使っています」 | `-Port 8090` のように別の番号で `install.ps1` を実行する |
 | 起動しない・途中で止まる | `D:\kenkon-data\logs\server.log` の最後の行を見る |
 | 管理者のパスワードを忘れた | サーバーで `adduser` を使い別の管理者を登録し、画面から再設定する |

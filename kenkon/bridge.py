@@ -485,6 +485,11 @@ def data_files(project: str | Path) -> list[Path]:
                   and not f.name.startswith((".", "_", "~$")))
 
 
+def filled_files(project: str | Path) -> list[Path]:
+    """点検データのうち、記入前のひな形（橋梁名が [橋梁名] のまま）を除いたもの。"""
+    return [f for f in data_files(project) if _bridge_name_of(f) != PLACEHOLDER]
+
+
 @dataclass
 class RunAll:
     results: list[tuple[Path, Inspection]]

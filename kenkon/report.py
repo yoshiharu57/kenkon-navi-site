@@ -46,6 +46,31 @@ class Result:
         return sum(c.pending for c in self.chapters)
 
 
+def written(text: str) -> str:
+    """下書きのうち技術者・AI 担当が書いたところ（まだ書いていないひな形の「- 設計条件：[要確認]」の一覧の行と、
+    [要確認：…] の案内・手がかりの言葉を除く）。言葉の有無で書いたかを見るチェックに使う。"""
+    text = "\n".join(ln for ln in text.splitlines() if not re.search(r"：\s*\[要確認\]\s*$", ln))
+    return re.sub(r"\[要確認[^\]]*\]", "", text)
+
+
+def without_method(text: str, unconfirmed: bool = False) -> str:
+    """「実施方法」の節（業務内容の項目ごとの進め方。method.py が条文から写す）を除いた下書き。
+    進め方を書いただけの項目を、結果を書いたものに数えないために使う。
+    unconfirmed=True なら、条文を写したままで技術者がまだ確かめていない節だけを除く（業務計画書を見るとき）。"""
+    from .method import CONFIRM, TITLES
+    if unconfirmed and CONFIRM not in text:
+        return text
+    out, skip = [], 0
+    for ln in text.splitlines():
+        m = re.match(r"^(#+)\s*(.+?)\s*$", ln)
+        if m and (not skip or len(m.group(1)) <= skip):
+            title = re.sub(r"^[第\d０-９.．\-－§章節編\s　（）()]+", "", m.group(2))
+            skip = len(m.group(1)) if TITLES.fullmatch(re.sub(r"[\s　]+", "", title)) else 0
+        if not skip:
+            out.append(ln)
+    return "\n".join(out)
+
+
 def _no(text: str) -> int:
     return int(unicodedata.normalize("NFKC", text))
 
@@ -149,5 +174,5 @@ def run(project_dir: str | Path, title: str | None = None, final: bool = False) 
                                   f"（{wordstyle.DIR}/{style.name} を Word で開いて今回の名称にする）")
             notes.append(f"書式の見本の表紙に [要確認] が {left}件 あります（{wordstyle.DIR}/{style.name} を Word で開いて今回の名称にする）")
     out = markdown_to_docx(body, project / "output" / f"{name}.docx", ledger=led, title=name, draft=not final,
-                           toc=True, page_numbers=True, style=style)
+                           toc=True, page_numbers=True, style=style, photos=project)
     return Result(out, chs, notes)

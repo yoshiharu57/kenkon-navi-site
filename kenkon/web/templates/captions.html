@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}図・表の番号と題 - 建コンナビ{% endblock %}
+{% block body %}
+<p><a href="/p/{{ folder | urlencode }}">← 業務に戻る</a></p>
+<h1>図・表の番号と題</h1>
+<form method="post" action="/p/{{ folder | urlencode }}/captions">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="seen" value="{{ seen }}">
+  <h2>① 番号の形</h2>
+  <p><select name="style" aria-label="番号の形">{% for k, v in styles.items() %}<option value="{{ k }}"{% if k == style %} selected{% endif %}>{{ k }}・{{ k | replace('図', '表') }}　{{ v[3] }}</option>{% endfor %}</select></p>
+  <p class="note">番号は、Word にするとき出てくる順にふる。章の番号は見出しの「第3章」「3 」から読む。写真の番号は写真台帳のまま。</p>
+  {% if refs %}<details><summary>参考報告書の番号の形（多い順。文字だけの目安）：{% for k, names in refs %}{{ k }}が{{ names | length }}業務{% if not loop.last %}、{% endif %}{% endfor %}</summary><ul class="files">{% for k, names in refs %}<li>{{ k }}：{{ names | join('、') }}</li>{% endfor %}</ul></details>{% endif %}
+  <h2>② 題のない表に題をつける</h2>
+  {% if books | selectattr('tables') | list %}<p class="note">題は候補。直してから保存する。題をつけない表はチェックを外す。</p>
+  {% for b in books if b.tables %}<h3>{{ b.name }}</h3>
+  <table class="list small"><thead><tr><th>つける</th><th>題</th><th>表</th><th>節</th></tr></thead><tbody>{% for t in b.tables %}<tr>
+    <td><input type="checkbox" name="on:{{ t.key }}" value="1" checked aria-label="{{ t.title }}に題をつける"></td>
+    <td class="cap-title"><input type="text" name="t:{{ t.key }}" value="{{ t.title }}" maxlength="80" aria-label="表の題"></td>
+    <td>{{ t.what }}{% if t.by_hand %}<br><span class="note">いまの題「{{ t.by_hand }}」を置き換える</span>{% endif %}</td><td>{{ t.section }}</td></tr>{% endfor %}</tbody></table>{% endfor %}
+  {% elif books %}<p class="note">題のない表はない。</p>{% else %}<p class="note">業務計画書・報告書の下書きがまだない。</p>{% endif %}
+  <p><button>保存する</button></p>
+</form>
+{% if mentions %}<h2>③ 本文に直接書いた番号を直す</h2>
+<p class="note">図・表を足すとずれるので、どの図・表のことかを選んで印に直す。いまの番号が同じものを先に選んである。題と文を見て、違えば選び直す。基準・ほかの資料の図表は「そのまま」にする。</p>
+<form method="post" action="/p/{{ folder | urlencode }}/captions/fix">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="seen" value="{{ seen }}">
+  {% for m in mentions %}<h3>{{ m.name }}</h3>
+  <table class="list small"><thead><tr><th>本文</th><th>どの図・表のことか</th><th>ファイル</th></tr></thead><tbody>{% for r in m.refs %}<tr>
+    <td>{{ r.before }}<mark>{{ r.shown }}</mark>{{ r.after }}</td>
+    <td class="cap-title"><select name="r:{{ r.key }}" aria-label="{{ r.text }}"><option value="">（そのまま）</option>{% for no, title, token in m.choices %}<option value="{{ token }}"{% if token == r.guess %} selected{% endif %}>{{ no }}　{{ title }}</option>{% endfor %}</select>{% if r.outside %}<br><span class="note">基準・資料の図表らしい</span>{% elif not r.guess %}<br><span class="note">同じ番号の図・表が決まらない</span>{% endif %}</td>
+    <td>{{ r.file }} {{ r.line + 1 }}行目</td></tr>{% endfor %}</tbody></table>{% endfor %}
+  <p><button>選んだ番号を印に直す</button></p>
+</form>{% endif %}
+{% if books | selectattr('numbers') | list %}<h2>いまの番号</h2>
+<p class="note">文の中で図・表を引くときは、番号を直接書かず右の印を書く。図・表を足しても番号がずれない。</p>
+{% for b in books if b.numbers %}<h3>{{ b.name }}</h3>
+<table class="list small"><thead><tr><th>番号</th><th>題</th><th>文の中で引くときの印</th></tr></thead><tbody>{% for no, title, token in b.numbers %}<tr><td>{{ no }}</td><td>{{ title }}</td><td><code class="pick">{{ token }}</code></td></tr>{% endfor %}</tbody></table>{% endfor %}{% endif %}
+{% endblock %}

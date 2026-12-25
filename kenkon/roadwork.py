@@ -43,6 +43,8 @@ import yaml
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
+from . import stdyaml
+
 ROOT = Path(__file__).resolve().parent.parent
 FILES = (ROOT / "standards" / "design" / "道路設計_業務内容.yaml", ROOT / "standards" / "design" / "河川構造物設計_業務内容.yaml")
 FILE = FILES[0]
@@ -159,7 +161,7 @@ def load(path: Path | None = None, mode: str = DESIGN) -> tuple[str, list[Kind]]
         parts = [load(f) for f in MODES[mode].files]
         return "；".join(s for s, _ in parts), [k for _, ks in parts for k in ks]
     try:
-        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        raw = stdyaml.read(path)
     except (OSError, yaml.YAMLError) as e:
         raise RoadworkError(f"{Path(path).name} を読み込めません: {e}") from None
     kinds = []
@@ -218,17 +220,22 @@ def _texts(project: Path, summary_only: bool = False, plan: bool = False) -> lis
     for f in files:
         try:
             # 「設計図書」（発注者の図書）を「設計図」と取り違えない
-            out.append((f.name, _norm(f.read_text(encoding="utf-8", errors="replace")).replace("設計図書", "")))
+            # まだ書いていないところ（ひな形の「- 設計条件：[要確認]」の一覧・[要確認：…] の案内）の言葉は、書いたものに数えない
+            # 「実施方法」の節の進め方も、設計の結果を書いたものに数えない
+            from .report import without_method, written
+            out.append((f.name, _norm(written(without_method(f.read_text(encoding="utf-8", errors="replace"), unconfirmed="業務計画書" in f.name))).replace("設計図書", "")))
         except OSError:
             continue
     return out
 
 
 def _glob(project: Path, *patterns: str) -> list[str]:
+    from .quantity import is_blank
     p = Path(project)
     hits = []
     for pat in patterns:
-        hits += [f.relative_to(p).as_posix() for f in sorted(p.glob(pat)) if f.is_file() and not f.name.startswith((".", "~$"))]
+        hits += [f.relative_to(p).as_posix() for f in sorted(p.glob(pat)) if f.is_file() and not f.name.startswith((".", "~$"))
+                 and not (f.parent.name == "quantities" and is_blank(f))]   # 記入前の数量計算のひな形は記録に数えない
     return hits
 
 
@@ -588,14 +595,14 @@ def articles_markdown(project: Path, led=None) -> str:
         return f"[要確認：業務内容の条を読めない（{e}）]"
     matched, rest = match(_works(led), pick(kinds, led))
     if not matched:
-        return f"（業務台帳の業務内容に当たる{mode.what}はない。業務内容は特記仕様書による）"
+        return f"[要確認：業務台帳の業務内容に当たる{mode.what}がない。業務内容・実施方針を特記仕様書から書く]"
     lines = [f"| 業務内容（業務台帳） | {mode.what} | 条 | 業務内容の項目 |", "|---|---|---|---|"]
     for work, k, _ in matched:
         items = "、".join(f"{it}（条件つき：{k.conditional[it]}）" if it in k.conditional else it for it in k.works)
         lines.append(f"| {work} | {k.name} | {k.part} {k.article} 第2項 | {items} |")
-    lines += ["", f"（設計業務等共通仕様書の各条の業務内容の写し。業務内容は特記仕様書による。条件つきの項目を行うかは技術者が決める）"]
+    lines += ["", "（設計業務等共通仕様書の各条の業務内容の写し。業務内容は特記仕様書による。条件つきの項目を行うかは技術者が決める）"]
     if rest:
-        lines += ["", f"（{mode.what}に当たらない業務内容：{'、'.join(rest)}。特記仕様書による）"]
+        lines += ["", f"（上の表のほかの業務内容：{'、'.join(rest)}。特記仕様書による）"]
     return "\n".join(lines) + "\n"
 
 

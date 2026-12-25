@@ -14,7 +14,7 @@
 <tbody>{% for e in items %}<tr>
 <td>{{ e.kind }}<br>{{ e.series }}</td>
 <td>{{ e.name }}{% if e.aliases %}<br><small>（{{ e.aliases | join('・') }}）</small>{% endif %}</td>
-<td style="white-space:nowrap">{{ e.part }} {{ e.article }}<br>p.{{ e.page }}</td>
+<td class="nowrap">{{ e.part }} {{ e.article }}<br>p.{{ e.page }}</td>
 <td>{% for w in e.works %}{{ w }}{% if w in e.conditional %} <small>（条件つき：{{ e.conditional[w] }}）</small>{% endif %}<br>{% endfor %}{% if e.follows %}<small>※{{ e.follows }} に準ずる</small>{% endif %}</td>
 <td>{% for x in e.summary %}{{ x }}<br>{% endfor %}{% for x in e.checks %}{{ x }}<br>{% endfor %}</td>
 <td>{% for x in e.loans %}{{ x }}<br>{% endfor %}</td>

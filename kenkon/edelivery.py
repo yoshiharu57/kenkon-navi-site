@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from datetime import date
@@ -72,14 +73,14 @@ class Result:
 
 def template(led: dict, company: dict) -> str:
     period = led.get("履行期間") or {}
-    q = lambda v: '"' + str(v or "").replace('"', "'") + '"'  # noqa: E731
+    q = lambda v: json.dumps(str(v or ""), ensure_ascii=False)  # noqa: E731
     return "\n".join([
         f"# 電子納品の準備（{GUIDE}、設計業務等）",
         "# 業務管理項目は INDEX_D.XML に書く値。契約書のとおりに書く（空欄は事前確認で「要修正」になる）",
         "業務管理項目:",
         "  設計書コード: \"\"          # 栃木県工事執行管理システムの契約番号から「-」を除いた半角数字9桁（例 205-010013 → 205010013）",
         f"  業務名称: {q(led.get('業務名'))}",
-        f"  住所: \"\"                  # 契約書の委託箇所の箇所名と分割番号（例 ○○市○○その○○）。業務台帳の業務箇所: {led.get('業務箇所') or ''}",
+        f"  住所: \"\"                  # 契約書の委託箇所の箇所名と分割番号（例 ○○市○○その○○）。業務台帳の業務箇所: {' '.join(str(led.get('業務箇所') or '').split())}",
         "  住所コード: \"\"            # TECRIS コード表（市町村まで）",
         "  対象水系路線名: \"\"        # 契約書の委託箇所の路河川名（例 一般県道 ○○線）",
         f"  履行期間-着手: {q(period.get('着手'))}",
@@ -99,7 +100,6 @@ def template(led: dict, company: dict) -> str:
 
 def _company() -> dict:
     from .forms import ROOT
-    import json
     p = ROOT / "standards" / "company" / "company.json"
     try:
         return json.loads(p.read_text(encoding="utf-8"))

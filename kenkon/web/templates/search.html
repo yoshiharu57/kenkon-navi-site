@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}言葉でさがす - 建コンナビ{% endblock %}
+{% block body %}
+{% if folder %}<p><a href="/p/{{ folder | urlencode }}">← 業務に戻る</a></p>{% endif %}
+<h1>言葉でさがす</h1>
+{% if folder %}<p class="meta">{{ name }}</p>{% endif %}
+<form method="get" class="card searchbox">
+  <label>さがす言葉<input type="search" name="q" value="{{ q }}" maxlength="200" placeholder="例：打合せ 着手時（空白で区切ると、すべてあるところだけ）" autofocus></label>
+  <input type="hidden" name="go" value="1">
+  <span class="picks">さがすところ：
+  {% for key, label in scopes %}<label class="check"><input type="checkbox" name="{{ key }}" value="1" {% if key in on %}checked{% endif %}> {{ label }}</label> {% endfor %}</span>
+  <button>さがす</button>
+</form>
+{% if error %}<p class="msg err">{{ error }}</p>{% endif %}
+{% if res %}
+{% if res.docs %}<p><strong>{{ res.total }}か所</strong>（{{ res.docs | length }}の文書）で見つかりました。</p>
+{% else %}<p class="msg warn">「{{ q }}」は見つかりませんでした。言葉を短くするか、別の言い方でさがしてください。文字のないページ（スキャン）にあることもあります。</p>{% endif %}
+{% for group, docs in res.groups() %}
+<section class="card hits"><h2>{{ group }} <small>{{ docs | sum(attribute='total') }}か所</small></h2>
+{% for d in docs[:max_docs] %}
+  <h3>{{ d.label }} <small>{{ d.total }}か所</small></h3>
+  <ul>{% for h in d.hits %}<li><a href="{{ link(d, h) }}">{{ h.where }}</a>　{{ h.before }}<mark>{{ h.word }}</mark>{{ h.after }}</li>{% endfor %}
+  {% if d.total > d.hits | length %}<li class="note">ほか {{ d.total - d.hits | length }}か所。言葉を足すと絞れる。</li>{% endif %}</ul>
+{% endfor %}
+{% if docs | length > max_docs %}<p class="note">ほか {{ docs | length - max_docs }}の文書。言葉を足すと絞れる。</p>{% endif %}
+</section>
+{% endfor %}
+{% if res.notes %}<ul class="issues">{% for n in res.notes %}<li class="warn">{{ n }}</li>{% endfor %}</ul>{% endif %}
+{% if res.skipped %}<details><summary>さがしていないファイル（{{ res.skipped | length }}件。古い形式の .doc・.xls、文字を取り出していない資料など）</summary><ul>{% for f in res.skipped[:200] %}<li>{{ f }}</li>{% endfor %}</ul></details>{% endif %}
+{% endif %}
+<p class="note">全角と半角、大文字と小文字、「打合せ」「打ち合わせ」のような用語統一表の書き方の違いは、同じ言葉とみる。意味の近い別の言葉はさがさない。見つからないことは、書いていないことの証明にはならない。大事なことは、もとの資料で確かめる。</p>
+{% endblock %}

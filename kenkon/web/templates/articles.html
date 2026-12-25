@@ -11,6 +11,6 @@
 <p>{{ items | length }}条のうち、建コンナビで扱う条文 {{ items | selectattr('handled') | list | length }}条</p>
 <table class="list">
 <thead><tr><th>条</th><th>題名</th><th>原本</th><th>区分</th><th>建コンナビで見ること</th><th>コマンド</th><th>技術者が行うこと</th></tr></thead>
-<tbody>{% for a in items %}<tr{% if not a.handled %} style="background:#f2f2f2"{% endif %}><td style="white-space:nowrap">{{ a.label }}</td><td>{{ a.title }}</td><td style="white-space:nowrap">p.{{ a.page }}</td><td>{{ a.group }}</td><td>{{ a.tool }}</td><td>{{ a.commands | join('、') }}</td><td>{{ a.engineer }}</td></tr>{% endfor %}</tbody>
+<tbody>{% for a in items %}<tr{% if not a.handled %} class="unhandled"{% endif %}><td class="nowrap">{{ a.label }}</td><td>{{ a.title }}</td><td class="nowrap">p.{{ a.page }}</td><td>{{ a.group }}</td><td>{{ a.tool }}</td><td>{{ a.commands | join('、') }}</td><td>{{ a.engineer }}</td></tr>{% endfor %}</tbody>
 </table>
 {% endblock %}

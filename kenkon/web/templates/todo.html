@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}[要確認] を埋める - 建コンナビ{% endblock %}
+{% block body %}
+<p><a href="/p/{{ folder | urlencode }}">← 業務に戻る</a></p>
+<h1>下書きの [要確認] を1件ずつ埋める</h1>
+{% if not counts %}<p class="msg warn">下書き（drafts/ の .md）がまだありません。業務計画書・報告書の下書きかひな形を作ってから開いてください。</p>
+{% else %}
+<div class="fill">
+<div class="card fill-docs">
+  <h2>下書き</h2>
+  <ul>{% for name, a, b in counts %}<li>{% if name == doc %}<strong>{{ name }}</strong>{% else %}<a href="?doc={{ name | urlencode }}">{{ name }}</a>{% endif %}<br>
+    <span class="tag {{ 'warn' if a else 'ok' }}">書く {{ a }}</span>{% if b %} <span class="tag todo">記録から {{ b }}</span>{% endif %}</li>{% endfor %}</ul>
+</div>
+<div>
+<h2>{{ doc }}　<a class="small" href="/p/{{ folder | urlencode }}/view?path={{ ('drafts/' ~ doc) | urlencode }}" target="_blank">全体を読む</a></h2>
+<p class="note">書いた欄だけが下書きに入る。空欄の [要確認] は残る。技術的な判断（設計条件・区分・結論）は技術者が書く。値は根拠の資料名とページを添える。わからないことは [要確認：○○] と書けば残せる。</p>
+{% if rows %}
+<form method="post" action="/p/{{ folder | urlencode }}/todo" data-unsaved>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="doc" value="{{ doc }}"><input type="hidden" name="seen" value="{{ seen }}">
+  {% for r in rows %}{% if loop.first or r.i.section != loop.previtem.i.section %}<h3>{{ r.i.section or '（見出しの前）' }}</h3>{% endif %}
+  <div class="fill-item">
+    <p class="fill-q" id="q{{ r.i.pos }}">{% if r.i.place %}<strong>{{ r.i.place }}</strong>　{% endif %}{{ r.text | safe }}</p>
+    <input type="hidden" name="n" value="{{ r.i.pos }}">
+    <textarea aria-labelledby="q{{ r.i.pos }}" name="v" rows="{{ 5 if r.i.way == W.WRITE else 1 }}"></textarea>
+    <label class="check"><input type="checkbox" name="drop" value="{{ r.i.pos }}"> 書かずに [要確認] を消す{% if r.i.way in (W.HINT, W.BIND) %}（確かめたら消してよいもの）{% endif %}</label>
+  </div>{% endfor %}
+  <p class="fill-save"><button>書いた欄を下書きに入れる</button></p>
+</form>
+{% else %}<p class="msg ok">この下書きの文に、書く [要確認] は残っていません。</p>{% endif %}
+{% if made %}
+<h2>もとの記録を書くと消えるもの（{{ made | length }}件）</h2>
+<p class="note">表の差し込みから出るもの。ここでは書かず、もとの記録を直す。</p>
+<table class="list small"><tr><th>章・節</th><th>どこ</th><th>確認すること</th><th>もとの記録</th></tr>
+{% for m in made %}<tr><td>{{ m.i.section }}</td><td>{{ m.i.place }}</td><td>{{ m.i.text }}</td><td><a href="{{ m.url }}">{{ m.i.source }}</a></td></tr>{% endfor %}</table>
+{% endif %}
+</div></div>
+{% endif %}
+{% endblock %}

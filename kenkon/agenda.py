@@ -47,8 +47,10 @@ class Result:
 
 
 def project_dirs(root: Path) -> list[Path]:
+    """業務フォルダ（練習用の業務は除く）。"""
+    from .practice import is_practice
     root = Path(root)
-    return sorted(p for p in root.iterdir() if p.is_dir() and (p / ledger.LEDGER_FILE).exists()) if root.is_dir() else []
+    return sorted(p for p in root.iterdir() if p.is_dir() and not p.name.startswith(".") and (p / ledger.LEDGER_FILE).exists() and not is_practice(p)) if root.is_dir() else []
 
 
 def collect(dirs: list[Path], today: date | None = None, days: int = DAYS) -> Result:
@@ -56,9 +58,9 @@ def collect(dirs: list[Path], today: date | None = None, days: int = DAYS) -> Re
     rows, skipped = [], []
     for p in dirs:
         try:
-            led = ledger.load(p)
-            items = progress.deadlines(p, led, today)
-        except (ValueError, OSError):
+            got = progress.overview(p, today)
+            led, items = got.data, got.deadlines
+        except Exception:  # noqa: BLE001 - 1つの業務のファイルがこわれていても、ほかの業務の期限は出す
             skipped.append(p.name)
             continue
         for d in items:

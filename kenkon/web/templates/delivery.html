@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}成果品の構成 - 建コンナビ{% endblock %}
+{% macro line(r) %}<tr>{% for c in cols %}{% set x = r[loop.index0] if r else '' %}<td>{% if c == 'ファイル' %}<input type="text" value="{{ x }}" aria-label="{{ c }}" list="d-file">{% else %}<textarea rows="1" aria-label="{{ c }}">{{ x }}</textarea>{% endif %}</td>{% endfor %}<td><button type="button" class="link danger" data-row-delete>消す</button></td></tr>{% endmacro %}
+{% block body %}
+<p><a href="/p/{{ folder | urlencode }}">← 業務に戻る</a>{% if exists %}　<a href="/p/{{ folder | urlencode }}/edit?path={{ path | urlencode }}">文字のまま編集</a>{% endif %}</p>
+<h1>成果品の構成（名称・部数・ファイル）</h1>
+{% if error %}<p class="msg err" role="alert">{{ error }}</p>{% endif %}
+<p class="note">1行に1ファイル。1つの成果品にファイルが2つ以上あるときは、次の行の名称を空欄にしてファイルだけを書く。部数は特記仕様書による。図面のPDF・CADなど建コンナビで作らないものは、業務の画面で「成果品の構成」にアップロードすると、ここで選べる。{% if not exists %}いまの内容は業務台帳の成果品から作ったひな形で、ファイルは名前で選んだ候補である。技術者が確かめて保存する。{% endif %}</p>
+<datalist id="d-file">{% for f in files %}<option value="{{ f }}"></option>{% endfor %}</datalist>
+<form method="post" action="/p/{{ folder | urlencode }}/delivery" data-unsaved data-table-form>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="seen" value="{{ seen }}"><input type="hidden" name="data" value="">
+  <div data-sheet><div class="sheet"><table class="list small delivery"><thead><tr>{% for c in cols %}<th>{{ c }}</th>{% endfor %}<th></th></tr></thead>
+  <tbody>{% for r in rows %}{{ line(r) }}{% endfor %}{{ line(none) }}</tbody></table></div>
+  <p><button type="button" class="link" data-row-add>＋ 行を足す</button></p></div>
+  <p class="fill-save"><button name="then" value="">保存する</button> <button name="then" value="run">保存して「成果品をまとめる」も行う</button></p>
+</form>
+{% if checks %}<h2>提出前の確認（保存してある内容）</h2>
+<table class="list small"><thead><tr><th>成果品</th><th>ファイル</th><th>確認</th></tr></thead><tbody>{% for name, f, ps in checks %}<tr><td>{{ name }}</td><td>{{ f }}</td><td>{% if ps %}{{ ps | join('／') }}{% else %}指摘なし{% endif %}</td></tr>{% endfor %}</tbody></table>{% endif %}
+{% if unused %}<h2>どの成果品にも入っていないファイル</h2><p class="note">入れ忘れがないか確かめる（入れなくてよいものもある）。</p><ul>{% for f in unused %}<li>{{ f }}</li>{% endfor %}</ul>{% endif %}
+<noscript><p class="msg warn">この画面は JavaScript が要ります。「文字のまま編集」を使ってください。</p></noscript>
+{% endblock %}

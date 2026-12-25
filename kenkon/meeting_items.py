@@ -67,9 +67,16 @@ class Result:
         return [i for i in self.items if i.status in OPEN]
 
 
+def is_report_chapter(name: str) -> bool:
+    """報告書の章の下書き・Word（「報告書_第5章_打合せ記録簿.md」。打合せ記録簿を綴じる章）。打合せ記録簿そのものではない。"""
+    return re.match(r"^報告書_第\s*\d+\s*章", Path(name).name) is not None
+
+
 def minutes(project: Path) -> list[Path]:
+    """打合せ記録簿の下書き（drafts/*打合せ*.md。報告書の章の下書きは除く）。"""
     d = Path(project) / "drafts"
-    return sorted(f for f in d.glob("*打合せ*.md") if f.is_file() and not f.name.startswith((".", "~$"))) if d.is_dir() else []
+    return sorted(f for f in d.glob("*打合せ*.md")
+                  if f.is_file() and not f.name.startswith((".", "~$")) and not is_report_chapter(f.name)) if d.is_dir() else []
 
 
 def _cells(line: str) -> list[str]:

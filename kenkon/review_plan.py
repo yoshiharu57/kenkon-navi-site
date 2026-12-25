@@ -84,10 +84,10 @@ def expand(text: str, project: Path) -> str:
 
 def expand_all(text: str, project: Path) -> str:
     """Word にするときの差し込み（〔業務工程表〕〔照査計画〕、橋梁点検の表、〔設計条件〕〔調査条件〕）。"""
-    from . import basis, bridgetables, conditions, delivery, envtables, plantables, quantity, recordtables, roadwork, schedule, staff
+    from . import basis, bridgetables, calcs, captions, compare, conditions, construction, delivery, emergency, envtables, estimate, flow, handover, improve, obstacles, photofig, plantables, quantity, recordtables, recycling, roadwork, schedule, siteinfo, specs, staff, survey
     project = Path(project)
     text = expand(schedule.expand_meetings(schedule.expand(text, project), project), project)
-    for mod in (bridgetables, envtables, conditions, basis, delivery, staff, plantables, quantity, recordtables, roadwork):
+    for mod in (bridgetables, envtables, conditions, basis, delivery, staff, plantables, quantity, recordtables, roadwork, flow, emergency, survey, compare, handover, estimate, construction, obstacles, recycling, improve, calcs, siteinfo, specs, photofig, captions):
         text = mod.expand(text, project)
     return text
 
@@ -95,18 +95,47 @@ def expand_all(text: str, project: Path) -> str:
 PENDING = re.compile(r"\[要確認[^\]]*\]")
 
 
+# 下書き・表につく案内文（「（Word にするとき、…に置き換わる）」「（会社情報（standards/…）から写した）」など）。
+# 1行が丸ごとかっこの中にあり、建コンナビの中の言葉（業務フォルダのパス・業務台帳・画面のボタン）が出てくるものだけを見る。
+_NOTE_WORDS = re.compile(r"Word にするとき|(?:drafts|standards|schedule|bridge|quantities|env|delivery|photos)/|業務台帳|点検データ|"
+                         r"技術者名簿|「[^「」]*を作る」|技術者が(?:決める|写す|書いたもの)")
+_NOTE_HEAD = re.compile(r"^【下書き】参考(?:の業務計画書|報告書)（.*ひな形")
+_INNER = re.compile(r"〔((?!(?:表|図|写真)番号)[^〔〕\n]*)〕")
+
+
+def is_note(line: str) -> bool:
+    """Word に入れない案内文の行か。[要確認] を含む行は案内文とみない。"""
+    s = line.strip()
+    if _NOTE_HEAD.match(s):
+        return True
+    if not (s.startswith("（") and s.endswith("）")) or "[要確認" in s or not _NOTE_WORDS.search(s):
+        return False
+    depth = 0
+    for n, c in enumerate(s):      # 「（A）本文（B）」は案内文ではない
+        depth += (c == "（") - (c == "）")
+        if depth == 0:
+            return n == len(s) - 1
+    return False
+
+
+def clean(text: str) -> str:
+    """案内文の行を外し、[要確認…] の説明の中に例として書いた印（〔設計条件：樋管〕など）を「」にして、表に置き換わらないようにする。"""
+    text = "\n".join(ln for ln in text.split("\n") if not is_note(ln))
+    return PENDING.sub(lambda m: _INNER.sub(r"「\1」", m.group(0)), text)
+
+
 def render(text: str, project: Path, led=None) -> str:
-    """Word にする本文：台帳の値（〔業務名〕など）と表の差し込み（〔業務工程表〕〔設計条件〕など）を入れた下書き。"""
+    """Word にする本文：台帳の値（〔業務名〕など）と表の差し込み（〔業務工程表〕〔設計条件〕など）を入れた下書き。案内文は入れない。"""
     from . import hikari, ledger
     led = led if led is not None else ledger.load(project)
-    return expand_all(hikari.fill_tokens(text, led), Path(project))
+    return clean(expand_all(hikari.fill_tokens(clean(text), led), Path(project)))
 
 
 def pending(text: str) -> int:
     return len(PENDING.findall(text))
 
 
-LEFTOVER = re.compile(r"〔[^〔〕\n]{1,30}〕")
+LEFTOVER = re.compile(r"〔(?:[^〔〕\n]{1,30}|表(?:題|番号)[：:][^〔〕\n]*)〕")
 
 
 def leftover(text: str) -> list[str]:
@@ -120,6 +149,9 @@ def final_guard(text: str, raw: str) -> None:
     if left:
         raise ValueError(f"置き換わらない印が残っているため、下書き表示を外せません：{'、'.join(left[:5])}"
                          "（印の名前の書き違いか、業務台帳にない値。「表の差し込みを確かめる」で使える印を確かめる）")
+    from . import captions, photofig
+    if photofig.ELSEWHERE in text or captions.ELSEWHERE in text:
+        raise ValueError("ほかの下書きにある図・表の番号を引いているため、下書き表示を外せません（図・表をこの下書きに入れるか、章をつないだ報告書で作る）")
     n = pending(text)
     if n:
         extra = n - pending(raw)
@@ -145,18 +177,41 @@ TABLE_SOURCES = {
     "〔業務組織計画〕": ("ledger.json", "../技術者名簿.csv"),
     "〔打合せ計画〕": ("ledger.json", "schedule/*.yaml"),
     "〔業務項目〕": ("ledger.json",),
-    "〔業務概要〕": ("ledger.json",),
+    "〔業務概要": ("ledger.json",),
     "〔連絡体制〕": ("ledger.json",),
+    "〔コスト縮減〕": ("drafts/改善の検討.csv",),
+    "〔新技術〕": ("drafts/改善の検討.csv",),
+    "〔生産性向上〕": ("drafts/改善の検討.csv",),
+    "〔リサイクル計画": ("drafts/リサイクル計画_*.csv",),
+    "〔現況": ("drafts/現況の整理.csv",),
+    "〔設計諸元": ("drafts/設計諸元.csv",),
+    "〔計算結果": ("drafts/計算結果.csv",),
+    "〔支障物件": ("drafts/支障物件一覧.csv",),
+    "〔申し送り事項": ("drafts/申し送り事項.csv",),
+    "〔概算工事費": ("drafts/概算工事費.csv", "quantities/*.yaml"),
+    "〔施工計画": ("drafts/施工計画.csv",),
+    "〔計画工程表〕": ("drafts/施工計画_工程.csv", "quantities/*.yaml"),
+    "〔比較検討": ("drafts/比較検討.csv",),
+    "〔現地踏査": ("drafts/現地踏査の記録.csv", "photos/写真台帳.csv"),
+    "〔緊急連絡体制〕": ("drafts/緊急連絡先.csv", "ledger.json"),
+    "〔点検対象橋梁一覧〕": ("bridge/橋梁一覧.csv", "bridge/*.yaml"),
+    "〔その他の事項〕": ("ledger.json", "drafts/個人情報管理台帳.csv", "drafts/再委託.csv"),
     "〔貸与資料〕": ("ledger.json", "drafts/貸与資料管理簿.csv"),
     "〔使用する主な機器〕": ("drafts/情報管理_機器.csv", "drafts/設計条件.csv", "drafts/調査条件.csv"),
     "〔確認種一覧〕": ("env/observations.csv",),
     "〔確認種数〕": ("env/observations.csv",),
     "〔重要種一覧〕": ("env/observations.csv",),
-    "〔調査計画〕": ("drafts/調査計画.csv",),
+    "〔調査計画": ("drafts/調査計画.csv",),
     "〔数量集計表〕": ("quantities/*.yaml",),
     "〔協議事項〕": ("drafts/協議事項一覧.csv",),
     "〔業務内容の条〕": ("ledger.json",),
+    "〔業務フロー〕": ("drafts/業務フロー.csv", "ledger.json"),
     "〔関係機関協議〕": ("drafts/関係者との協議.csv",),
+    "〔現地作業〕": ("drafts/現地作業.csv",),
+    "〔写真": ("photos/写真台帳.csv",),
+    "〔図": ("figures/**/*", "drafts/図表番号の付け方.txt"),
+    "〔位置図〕": ("figures/位置図.*", "drafts/図表番号の付け方.txt"),
+    "〔表題": ("drafts/図表番号の付け方.txt",),
 }
 
 

@@ -90,6 +90,14 @@ def load_observations(path: str | Path, aliases: dict[str, str] | None = None) -
     return records, notes
 
 
+def is_empty(path: str | Path) -> bool:
+    """確認記録が見出しだけ（種の記録が1件もない）か。読めないファイルは空とみなさない。"""
+    try:
+        return not load_observations(path)[0]
+    except (OSError, UnicodeDecodeError, ValueError, csv.Error):
+        return False
+
+
 def load_redlist(path: Path = REDLIST_FILE) -> dict[str, dict]:
     """和名 → {学名, 環境省RL, 栃木県RDB, その他} 。ファイルがなければ空。"""
     if not path.exists():

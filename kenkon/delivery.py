@@ -24,6 +24,7 @@ FILE = Path("delivery") / "成果品.yaml"
 LIST_NAME = "成果品一覧.xlsx"
 ALLOWED_DIRS = ("output", "delivery", "photos")
 DRAFT_WORD = "【下書き】"
+NOTE = re.compile(r"（Word にするとき、[^）]*|参考の業務計画書（[^）]*|（会社情報（standards/[^）]*")      # 案内文を外す前の版で作った Word に残るもの
 PENDING = re.compile(r"\[要確認[^\]]*\]")
 # 台帳の成果品名 → output/ のファイル名に含まれる語（ひな形を作るときの候補。技術者が確かめる）
 ALIASES = {
@@ -168,6 +169,8 @@ def check_file(project: Path, rel: str) -> list[str]:
     pending = PENDING.findall(text)
     if pending:
         problems.append(f"[要確認] が {len(pending)}件残っています（例: {pending[0][:40]}）")
+    if suffix == ".docx" and (old := NOTE.findall(text)):
+        problems.append(f"建コンナビの案内文が {len(old)}か所 残っています（例: {old[0][:30]}…）。下書きから Word を作り直す")
     left = list(dict.fromkeys(re.findall(r"〔[^〔〕<>\n]{1,30}〕", re.sub(r"<[^>]+>", "", text) if suffix in (".docx", ".xlsx") else text)))
     if left:
         problems.append(f"置き換わっていない印が残っています：{'、'.join(left[:3])}"

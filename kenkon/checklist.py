@@ -17,7 +17,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.worksheet.datavalidation import DataValidation
 
-from . import basis as basis_mod
+from . import basis as basis_mod, stdyaml
 from . import bridge as bridge_mod
 from . import env as env_mod
 from . import ledger as ledger_mod
@@ -123,8 +123,7 @@ def read_filled(path: Path) -> Filled:
 
 
 def load_master(path: Path = MASTER_FILE) -> tuple[str, list[dict]]:
-    with path.open(encoding="utf-8") as f:
-        doc = yaml.safe_load(f) or {}
+    doc = stdyaml.read(path)
     return str(doc.get("版", "")), list(doc.get("項目") or [])
 
 
@@ -164,7 +163,9 @@ class _Context:
         self._insp_error = None
 
     def docs(self, *words: str) -> list[tuple[str, str]]:
-        return [(n, t) for n, t in self.documents if any(w in Path(n).name for w in words)]
+        # 報告書の章の下書き・Word（「報告書_第8章_現地踏査.md」「報告書_第1章_設計概要書.md」）は、名前の言葉の書類そのものではない
+        from .meeting_items import is_report_chapter
+        return [(n, t) for n, t in self.documents if any(w in Path(n).name for w in words) and not is_report_chapter(n)]
 
     def by_kind(self, *kinds: str) -> Auto:
         hits = [f for f in self.findings if f.kind in kinds]
@@ -222,7 +223,8 @@ def _plan(c: _Context) -> Auto:
     docs = _plan_docs(c)
     if not docs:
         return Auto(NG, ["業務計画書（drafts/ または output/ の「業務計画書」を含む名前のファイル）が見つかりません"])
-    text = "\n".join(t for _, t in docs)
+    from .report import without_method, written   # ひな形の [要確認：…] の案内の言葉は書いたものに数えない
+    text = written("\n".join(without_method(t) for _, t in docs))
     missing = [label for label, words in _PLAN_ITEMS if not any(w in text for w in words)]
     return Auto(NG, [f"記載が見つかりません: {m}" for m in missing]) if missing else Auto(OK)
 
@@ -234,7 +236,8 @@ def _review_plan(c: _Context) -> Auto:
     docs = _plan_docs(c)
     if not docs:
         return Auto(NG, ["業務計画書が見つかりません"])
-    text = "\n".join(t for _, t in docs)
+    from .report import without_method, written
+    text = written("\n".join(without_method(t) for _, t in docs))
     hits = []
     if "照査" not in text:
         hits.append("業務計画書に照査計画（照査の時期・項目・方法）の記載が見つかりません")
@@ -245,7 +248,7 @@ def _review_plan(c: _Context) -> Auto:
 
 
 def _meetings(c: _Context) -> Auto:
-    files = [n for n, _ in c.docs("打合せ")]
+    files = [n for n, _ in c.docs("打合せ")]   # 報告書の章（打合せ記録簿を綴じる章）は docs が除く
     planned = (c.led.get("打合せ") or {}).get("回数") if isinstance(c.led.get("打合せ"), dict) else None
     if not files:
         return Auto(NG, ["打合せ記録（ファイル名に「打合せ」を含む下書き・Word）が見つかりません"])
@@ -286,7 +289,7 @@ def _survey(c: _Context) -> Auto:
 
 
 def _quantity_basis(c: _Context) -> Auto:
-    files = sorted((c.project / "quantities").glob("*.yaml"))
+    files = quantity_mod.data_files(c.project)
     if not files:
         return Auto(NG, ["数量計算データ（quantities/*.yaml）がありません"])
     hits = []
@@ -308,7 +311,7 @@ def _quantity_basis(c: _Context) -> Auto:
 def quantity_totals(project: Path) -> list[tuple[str, str, quantity_mod.Decimal, str]]:
     """(ファイル名, 種別, 数量, 単位) の一覧。計算できないファイルは除く。"""
     out = []
-    for y in sorted((project / "quantities").glob("*.yaml")):
+    for y in quantity_mod.data_files(project):
         try:
             _, items = quantity_mod.load(y)
         except Exception:
@@ -342,7 +345,8 @@ _DELIVERABLES = [("設計業務成果概要書", ("概要",)), ("設計計算書
 
 
 def _deliverables(c: _Context) -> Auto:
-    names = [p.name for d in ("drafts", "output") if (c.project / d).is_dir() for p in (c.project / d).iterdir()]
+    names = [p.name for d in ("drafts", "output") if (c.project / d).is_dir() for p in (c.project / d).iterdir()
+             if p.suffix.lower() != ".csv"]      # 記録の表（概算工事費.csv など）は成果そのものではない
     missing = [label for label, words in _DELIVERABLES if not any(w in n for n in names for w in words)]
     details = [f"drafts/・output/ に見当たりません: {m}（特記仕様書で求められているか確認）" for m in missing]
     return Auto(INFO, details or ["第1211条の7項目に当たるファイルがそろっています"])
@@ -386,6 +390,7 @@ def _photobook(c: _Context) -> Auto:
     hits = []
     names = {p.file for p in listed}
     hits += [f"写真一覧にない写真: {f}" for f in files if f not in names]
+    listed = [p for p in listed if not p.skip]      # 「台帳に入れない」写真は、説明・番号を求めない
     for p in listed:
         label = f"写真{p.number or '?'}（{p.file}）"
         if p.file not in files:
@@ -520,6 +525,7 @@ AUTO_CHECKS = {
     "特定事象": _events, "区分": _soundness, "診断の確定": _final, "様式1": _form1,
     "調査時期": _seasons, "確認種": _species, "重要種リスト": _redlist, "写真台帳": _photobook, "照査報告書": _review_report,
     "書類と台帳": lambda c: c.by_kind("台帳との不一致"),
+    "記録と本文": lambda c: c.by_kind("値の食い違い"),
     "未確定": lambda c: c.by_kind("確認待ち"),
     "用語": lambda c: c.by_kind("用語", "表記ゆれ"),
     "下書き表示": _draft_mark,

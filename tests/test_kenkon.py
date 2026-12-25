@@ -3488,7 +3488,7 @@ def test_outline(sample, monkeypatch):
         ("1.3", "業務内容", 4), ("1.3.1", "設計計画", 4), ("1.3.2", "現地踏査", 4),
         ("第2章", "設計条件", 5), ("2.1", "道路規格", 5), ("2.2", "幅員構成", 5), ("第3章", "比較検討", 6)]
     ch1 = (p / "drafts" / "報告書_第1章_業務概要.md").read_text(encoding="utf-8")
-    assert ch1.startswith("# 第1章 業務概要\n\n## 1.1 業務目的\n\n[要確認：この節の本文を")
+    assert ch1.startswith("# 第1章 業務概要\n\n## 1.1 業務目的\n\n道路詳細設計は、")
     assert "### 1.3.1 設計計画" in ch1 and "## 1.3 業務内容\n\n### 1.3.1" in ch1  # 子の見出しがある節には [要確認] を置かない
     assert "本業務は" not in ch1 and "1.5 m" not in ch1 and "飛んだ番号" not in ch1 and "架空川大橋" not in ch1
     assert "報告書.pdf」p.4" in ch1
@@ -3546,8 +3546,10 @@ def test_outline_plan(sample, monkeypatch):
     (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
     monkeypatch.setattr(pdftext, "extract", lambda path: (OUTLINE_TEXT, []))
     references.prepare(p.parent)
-    with pytest.raises(outline.OutlineError):
-        outline.run(p, doc_kind="業務計画書")  # 業務計画書がない
+    res = outline.run(p, doc_kind="業務計画書")  # 業務計画書も業務計画書に当たる章もない：第1112条の記載事項の標準のひな形
+    assert any("標準のひな形" in n for n in res.notes)
+    assert "業務計画書.md" in [w.name for w in res.written]
+    (p / "drafts" / "業務計画書.md").unlink()
     (d / "業務計画書.pdf").write_bytes(b"%PDF-1.4 dummy")
     (d / "変更業務計画書.pdf").write_bytes(b"%PDF-1.4 dummy")
     monkeypatch.setattr(pdftext, "extract", lambda path: (
@@ -3558,7 +3560,7 @@ def test_outline_plan(sample, monkeypatch):
     assert res.ref == "設計/参考A/業務計画書.pdf" and [w.name for w in res.written] == ["業務計画書.md"]
     md = (p / "drafts" / "業務計画書.md").read_text(encoding="utf-8")
     assert md.startswith("# 業務計画書\n") and "業務名：町道サンプル線道路詳細設計業務委託" in md
-    assert "## 1. 業務概要\n\n### 1.1 業務目的\n\n[要確認：この節を" in md and "## 6. 成果品の内容、部数" in md and "## 7. 本業務は" not in md
+    assert "## 1. 業務概要\n\n### 1.1 業務目的\n\n道路詳細設計は、" in md and "## 6. 成果品の内容、部数" in md and "## 7. 本業務は" not in md
     assert "架空" not in md and "架替え" not in md  # 本文・氏名は写さない
     # 第1112条の記載事項のうち見出しにないものを章として補う
     for k, item in enumerate(["成果品の品質を確保するための計画", "使用する主な図書及び基準", "連絡体制（緊急時含む）",
@@ -4294,8 +4296,25 @@ def test_outline_plan_from_report_chapter(sample, monkeypatch):
     assert "## 1. 業務概要\n" in plan and "### 1.1 業務の目的" in plan and "## 2. 実施方針" in plan and "## 5. 打合せ計画" in plan
     assert "護岸" not in plan.split("## 6.")[0]
     assert any("業務計画書に当たる章" in n for n in res.notes) and any("「第1章 業務概要」から" in n for n in res.notes)
-    # 業務計画書に当たる章がない報告書ではエラー
+    # 業務計画書に当たる章がない報告書：指定したときはエラー、指定しないときは同じ業務区分のほかの参考報告書から探す
     assert outline.plan_part([outline.Heading(1, "第1章", "護岸設計", 1), outline.Heading(2, "1.1", "工法", 1)]) == []
+    q = d.parent / "参考Q"
+    q.mkdir()
+    (q / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    other = ("===== 報告書.pdf p.1 =====\n表紙\n===== 報告書.pdf p.2 =====\n第１章　護岸設計\n1.1 護岸工法の選定\n1.2 護岸配置計画\n"
+             "1.3 根固工\n===== 報告書.pdf p.3 =====\n第２章　数量計算\n2.1 数量\n2.2 集計\n===== 報告書.pdf p.4 =====\n第３章　照査\n3.1 照査\n3.2 記録\n")
+    monkeypatch.setattr(pdftext, "extract", lambda path: (other if Path(path).parent.name == "参考Q" else text, []))
+    references.prepare(p.parent, force=True)
+    with pytest.raises(outline.OutlineError):
+        outline.run(p, ref="設計/参考Q", doc_kind="業務計画書", force=True)
+    monkeypatch.setattr(outline, "score", lambda project, r, d: (1.0 if r.path.name == "参考Q" else 0.0, ""))
+    res = outline.run(p, doc_kind="業務計画書", force=True)
+    assert any("業務計画書に当たる章がないので、設計/参考P/報告書.pdf" in n for n in res.notes), res.notes
+    assert "## 5. 打合せ計画" in (p / "drafts" / "業務計画書.md").read_text(encoding="utf-8")
+    shutil.rmtree(d)
+    res = outline.run(p, doc_kind="業務計画書", force=True)   # どの参考報告書にもなければ第1112条の記載事項の標準のひな形
+    assert any("標準のひな形" in n for n in res.notes)
+    assert "打合せ計画" in (p / "drafts" / "業務計画書.md").read_text(encoding="utf-8")
 
 
 def test_outline_prefill_from_spec_and_ledger(sample, monkeypatch):
@@ -4337,9 +4356,9 @@ def test_outline_prefill_from_spec_and_ledger(sample, monkeypatch):
     led2 = ledger.load(p)
     led2.data["業務内容"] = []
     assert "| 1 | 設計計画 | [要確認] | [要確認] |" in "\n".join(outline.prefill("業務項目", p, led2))
-    assert "## 1.5 位置図\n\n[要確認：この節の本文を" in ch1              # 写せない節はこれまでどおり
-    assert res.filled == 4 and any("4節を、特記仕様書と業務台帳から写して埋めました" in n for n in res.notes)
-    assert outline.prefill("位置図", p, led) is None
+    assert "## 1.5 位置図\n\n〔位置図〕" in ch1
+    assert res.filled == 5 and any("5節を、特記仕様書と業務台帳から写して埋めました" in n for n in res.notes)
+    assert outline.prefill("地形概要", p, led) is None
 
 
 def test_outline_prefill_schedule_team_place(sample):
@@ -4364,6 +4383,8 @@ def test_outline_prefill_schedule_team_place(sample):
     assert "| 主任技術者 | 建設 太郎 | 技術士（建設部門） |" in table and "RCCM" not in table
     assert "| 照査技術者 | 照査 花子 | ＲＣＣＭ（道路） |" in table
     assert "| 担当技術者 | 担当 一郎 | [要確認：資格（技術者名簿にない）] |" in table
+    led.data["体制"]["情報管理責任者"] = "建設 太郎"
+    assert "| 情報管理責任者 | 建設 太郎 | 行政情報流出防止対策の責任者（第1136条） |" in staff.markdown(p, led)
     led.data["体制"] = {}
     assert "| 主任技術者 | [要確認：主任技術者（業務台帳の体制）] |" in staff.markdown(p, led)
     # 業務計画書の記載事項の確認では、〔業務組織計画〕 を台帳の氏名の表として見る
@@ -4382,11 +4403,17 @@ def test_outline_prefill_safety_contact_other(sample):
     safety = "\n".join(outline.prefill("安全管理", p, led))
     assert "第1132条" in safety and "事故報告書" in safety and "[要確認：この業務の現地作業に応じた安全対策" in safety
     contact = "\n".join(outline.prefill("連絡体制（緊急時含む）", p, led))
-    assert contact.startswith("〔連絡体制〕") and "[要確認：緊急時" in contact
+    assert contact.startswith("〔連絡体制〕") and "〔緊急連絡体制〕" in contact
     from kenkon import plantables
     assert "| 受注者 | 株式会社ダイミック | 主任技術者 " in plantables.contact_markdown(p, led)
-    other = "\n".join(outline.prefill("その他", p, led))
-    assert "個人情報の取扱い（第1131条）" in other and "行政情報流出防止対策（第1136条）" in other
+    assert outline.prefill("その他", p, led)[0] == "〔その他の事項〕"
+    from kenkon import plantables
+    other = plantables.others_markdown(p, led)
+    assert "個人情報の取扱い（第1131条）：[要確認" in other and "行政情報流出防止対策（第1136条）：[要確認" in other
+    assert "再委託（第1128条）：[要確認" in other
+    led.data["体制"] = dict(led.data.get("体制") or {}, 情報管理責任者="情報 一郎", 個人情報管理責任者="個人 花子")
+    other = plantables.others_markdown(p, led)
+    assert "管理の責任者は 個人 花子" in other and "情報管理責任者は 情報 一郎" in other
 
 
 def test_outline_hints_from_input(sample):
@@ -4839,7 +4866,7 @@ def test_articles_table(sample):
     assert outline.prefill("実施方針", e, ledger.load(e)) is None   # 当たる調査種別がない
     text = review_plan.expand_all(roadwork.TOKEN, p)
     assert "| 道路詳細設計 | 道路詳細設計 | 道路編 第6408条 第2項 | 設計計画、現地踏査、平面・縦断設計" in text
-    assert "| 擁壁工詳細設計 | 一般構造物詳細設計 | 道路編 第6424条 第2項 |" in text and "当たらない業務内容：現地踏査" in text
+    assert "| 擁壁工詳細設計 | 一般構造物詳細設計 | 道路編 第6424条 第2項 |" in text and "上の表のほかの業務内容：現地踏査" in text
     # 業務計画書の記載事項の確認では、表の条と項目を計画書にあるものとして見る
     (p / "drafts").mkdir(exist_ok=True)
     (p / "drafts" / "業務計画書.md").write_text(f"# 業務計画書\n\n## 2 実施方針\n\n{roadwork.TOKEN}\n", encoding="utf-8")
@@ -4965,3 +4992,1091 @@ def test_outline_repeats_bridge_sections(sample, monkeypatch):
     assert any("橋の数だけ繰り返し" in n for n in res.notes)
     body = review_plan.expand_all(ch1, p)
     assert not review_plan.leftover(body)
+
+
+def test_sitework_table(sample):
+    import csv as _csv
+    from kenkon import outline, recordtables, review_plan, sitework
+    p = sample("design")
+    led = ledger.load(p)
+    assert recordtables.SITEWORK in outline.prefill("安全管理", p, led)
+    assert "現地作業.csv。「現地作業の管理表を作る」で作る" in review_plan.expand_all(recordtables.SITEWORK, p)
+    (p / "drafts").mkdir(exist_ok=True)
+    with (p / "drafts" / sitework.WORK_NAME).open("w", encoding="utf-8-sig", newline="") as f:
+        w = _csv.writer(f)
+        w.writerow(sitework.WORK_COLUMNS)
+        w.writerow(["2026-06-20", "9:00", "16:00", "No.0〜No.10", "現地踏査", "担当 一郎、担当 二郎", "有", "2026-06-15", ""])
+        w.writerow(["2026-06-22", "19:00", "22:00", "交差点部", "交通量の確認", "担当 一郎", "無", "", ""])
+    text = review_plan.expand_all(recordtables.SITEWORK, p)
+    assert "| 令和8年6月20日 | 09:00〜16:00 | No.0〜No.10 | 現地踏査 | 2名 | 有 | 休日等（土曜日） |" in text
+    assert "| 令和8年6月22日 | 19:00〜22:00 | 交差点部 | 交通量の確認 | 1名 | 無 | 夜間 |" in text
+
+
+def test_scan_spaced_headings_and_masks():
+    """「1 業務の目的」（点のない番号）の見出し、日付の見出しを伏せる、協議相手の「○○氏」・契約番号を写さない言葉の候補にする。"""
+    from kenkon import outline, references
+    body = ["===== p.3 =====", "第2章 環境調査", "1 作業計画", "1-1 現地踏査", "本文。", "2 現地調査実施概要",
+            "2-1 実施日", "3 月中に実施予定", "2-2 結果概要", "3 オオタカ調査", "3-1 調査項目"]
+    heads, _ = outline.scan(2, body)
+    assert [(h.number, h.title) for h in heads] == [("1.", "作業計画"), ("1-1", "現地踏査"), ("2.", "現地調査実施概要"),
+                                                    ("2-1", "実施日"), ("2-2", "結果概要"), ("3.", "オオタカ調査"), ("3-1", "調査項目")]
+    # 「１．」の形の見出しがある章では、「1 直線」のような表の行を見出しにしない
+    heads, _ = outline.scan(3, ["第3章 線形", "1. 線形計画", "1 直線", "2 円曲線", "2. 縦断計画"])
+    assert [h.title for h in heads] == ["線形計画", "縦断計画"]
+    assert outline._mask("令和8年9月25日", []) == "[要確認：今回の日付]"
+    text = "契約番号 207-012345\n協議には山田氏、川上氏が出席した。\n主要地方道大田原氏\n家線\n"
+    got = references.candidates(text, "契約番号 207-012345\n令和7年度 環境調査業務委託\n", [])
+    assert "207-012345" in got and "山田" in got and "川上" in got and "大田原" not in got
+
+
+def test_hen_with_subnumbers_and_bare_section_marks():
+    """「第2-1編 線形計算書（上部工）」「第2-2編 …（下部工）」は1つの編、「§１．」だけの行は次の行を題名にする。一般的な「○○橋」は候補にしない。"""
+    from kenkon import outline, references
+    pg = [(1, ["表紙"]), (2, ["第１編 設計概要"]), (3, ["本文"]), (4, ["第2-1編 線形計算書（上部工）"]), (5, ["本文"]),
+          (6, ["第2-2編 線形計算書（下部工）"]), (7, ["本文"]), (8, ["第３編 上部工設計計算書"]), (9, ["本文"])]
+    heads = references._headings(pg, references._HEN)
+    assert [(h[2], h[3]) for h in heads] == [(1, "設計概要"), (2, "線形計算書"), (3, "上部工設計計算書")]
+    secs, _ = outline.scan(2, ["第2編 線形計算書", "§１．", "大座標", "本文", "§２． ラインの設定"])
+    assert [(h.number, h.title) for h in secs] == [("§1", "大座標"), ("§2", "ラインの設定")]
+    got = references.candidates("新柳原橋の架設後橋と斜角橋、上部工橋は新柳原橋である。足利市市", "", [])
+    assert "新柳原橋" in got and not {"架設後橋", "斜角橋", "上部工橋", "足利市市"} & set(got)
+
+
+def test_chapter_one_only_in_toc_and_core_near():
+    """第１章の見出しが目次にだけあるときは補う。業務内容の「下部工詳細設計」は見出しの「下部工設計計算書」と近い。
+    写してよい氏名の名から始まるかけら（「一之那珂川」）は候補にしない。"""
+    from kenkon import outline, references
+    pg = [(1, ["表紙"]), (2, ["目次", "第１章　設計概要書 …… 1-", "第２章　設計計画 …… 2-", "第３章　線形計算書 …… 3-"]),
+          (3, ["１．業務概要", "本文"]), (4, ["第２章　設計計画"]), (5, ["本文"]), (6, ["第３章　線形計算書"])]
+    heads = references._hen(pg, references._CHAPTER)
+    assert [(h[2], h[3]) for h in heads] == [(1, "設計概要書"), (2, "設計計画"), (3, "線形計算書")]
+    assert outline._near("下部工詳細設計", "下部工設計計算書") and not outline._near("橋梁詳細設計", "上部工設計計算書")
+    got = references.candidates("江田 一之那珂川警察署。久那川橋と久那川橋。農道橋。", "", ["江田 一之"])
+    assert "一之那珂川" not in got and "農道橋" not in got and "久那川橋" in got
+    got = references.candidates("主要地方道宇都宮今市線と主要地方道宇都宮今市線。", "", [])
+    assert not any(w.startswith("方道") for w in got)   # 「地方道」のかけら
+
+
+def test_toc_dotted_continuation_and_numbered_chapter_sections():
+    """題名が画像で点線だけ残った目次の続きのページは目次とみなす。「１．業務概要」の下に「１-１…」があり、
+    「２．位置図」以下に項がない章も「１．」を節・「１-１」を項にする。読点を含む見出し（20文字まで）も章にする。"""
+    from kenkon import outline, references
+    dots = ["………………………… -"] * 8 + ["概算工事費……… -", "5.", "130"]
+    pg = [(1, ["表紙"]), (2, ["＜目次＞", "第１章 業務概要 …… 1", "第２章 計画 …… 2"]), (3, dots + ["第９章　施工計画"]),
+          (4, ["第１章 業務概要"]), (5, ["本文"]), (6, ["第２章 付替用、管理用及び工事用道路計画"]), (7, ["本文"])]
+    assert 3 in references._toc_pages(pg)
+    assert [(h[2], h[3]) for h in references._hen(pg, references._CHAPTER)] == [(1, "業務概要"), (2, "付替用、管理用及び工事用道路計画")]
+    body = ["第1章 業務概要", "１．業務概要", "１-１ 業務の目的", "１-２ 業務概要", "２．位置図", "３．業務のフローチャート", "４．業務工程"]
+    heads, _ = outline.scan(1, body)
+    assert [(h.number, h.title) for h in heads] == [("1.", "業務概要"), ("1-1", "業務の目的"), ("1-2", "業務概要"),
+                                                    ("2.", "位置図"), ("3.", "業務のフローチャート"), ("4.", "業務工程")]
+
+
+def test_work_items_article_with_no(sample):
+    """「第３条（業務の内容）」の「１）砂防堰堤 １基」も業務内容の項目として読む。"""
+    from kenkon import outline
+    p = sample("design")
+    t = p / "input" / "_text"
+    t.mkdir(parents=True, exist_ok=True)
+    for f in t.glob("*特記*.txt"):
+        f.unlink()
+    (t / "特記仕様書.txt").write_text("第３条（業務の内容）\n業務の内容は次のとおりとする。\n １ 設計内容\n１）砂防堰堤 １基\n"
+                                      "２）付替用道路 １箇所\n第４条（疑義）\n", encoding="utf-8")
+    assert outline.work_items(p)[0] == ["砂防堰堤", "付替用道路"]
+
+
+def test_two_line_section_title_and_generic_crossings():
+    """「２－１ 計画路線の」「位置づけ」のように2行に分かれた節の題名をつなぐ。「T字交差点」「一丁目交差点」は候補にしない。"""
+    import re
+    from kenkon import outline, references
+    heads, _ = outline.scan(2, ["２．設計区間の現況", "２－１ 計画 路線の", "位置づけ ", "本文。", "２－２ 周辺状況"])
+    assert [re.sub(r"\s", "", h.title) for h in heads] == ["計画路線の位置づけ", "周辺状況"]
+    got = references.candidates("No.4付近T字交差点、T字交差点、しらさぎ一丁目交差点、一丁目交差点。", "", [])
+    assert "字交差点" not in got and "一丁目交差点" not in got
+
+
+def test_marked_dash_items_and_numbered_title():
+    """「§１ 業務概要及び適用基準」の下の「１-１ 業務の目的」を項にし、「§２ ２次選定…」も節にする。"""
+    from kenkon import outline, references
+    body = ["§１ 業務概要及び適用基準", "１-１ 業務の目的", "本文。", "１ - ２ 業務概要", "本文。",
+            "§２　２次選定及び実施案の選定", "本文。", "§３ 概算工費"]
+    heads, _ = outline.scan(3, body)
+    assert [(h.level, h.number, h.title) for h in heads][:4] == [
+        (2, "§1", "業務概要及び適用基準"), (3, "1-1", "業務の目的"), (3, "1-2", "業務概要"), (2, "§2", "２次選定及び実施案の選定")]
+    assert references._SECTION_MARK.match("§２　２次選定").group("title") == "２次選定"
+    for w in ("部現橋", "歩道単独橋", "設橋", "号線交差点", "合成橋", "事業六美町", "北部土地区"):
+        assert references._GENERIC.search(w), w
+
+
+def test_score_uses_reference_folder_name(tmp_path):
+    """表紙の業務名に工種がない参考報告書（「予備設計業務委託 ○○線その22」）は、参考業務の名前の種別とも比べる。"""
+    from types import SimpleNamespace
+    from kenkon import outline, references
+    proj = tmp_path / "R1_試し"
+    proj.mkdir()
+    (proj / "ledger.json").write_text('{"業務番号": "1", "業務名": "道路予備設計業務委託 試行線その1", "業務区分": "設計"}', encoding="utf-8")
+    ref = tmp_path / "_参考報告書" / "設計" / "道路予備設計_サンプル1"
+    (ref / references.TEXT_DIR).mkdir(parents=True)
+    (ref / references.TEXT_DIR / "報告書.txt").write_text("===== 報告書.pdf p.1 =====\n予備設計業務委託 試験線その22\n", encoding="utf-8")
+    pt, why = outline.score(proj, SimpleNamespace(path=ref), SimpleNamespace(pdf=ref / "報告書.pdf"))
+    assert pt >= 2 and "道路予備設計」と「道路予備設計" in why
+
+
+def test_toc_binders_adds_bound_chapters_only_in_toc(tmp_path):
+    """目次にあって PDF に入っていない後ろの綴じる章（「第５編 打合せ記録簿」）を足す。中身のわからない章は足さない。"""
+    from types import SimpleNamespace
+    from kenkon import outline, references
+    ref = tmp_path / "道路予備設計_サンプル1"
+    (ref / references.TEXT_DIR).mkdir(parents=True)
+    toc = ["目　次", "第１編 設計概要------------1-1", "第２編 道路予備設計--------2-1",
+           "第３編 打合せ記録簿--------3-1", "第４編 照査記録------------4-1", "第５編 付図--------5-1"]
+    text = "===== 報告書.pdf p.1 =====\n" + "\n".join(toc) + "\n===== 報告書.pdf p.2 =====\n第１編 設計概要\n本文。\n"
+    (ref / references.TEXT_DIR / "報告書.txt").write_text(text, encoding="utf-8")
+    doc = SimpleNamespace(pdf=ref / "報告書.pdf", chapters=[references.Chapter(1, "設計概要", 2, 2, "", "編"),
+                                                            references.Chapter(2, "道路予備設計", 3, 3, "", "編")])
+    got = outline.toc_binders(SimpleNamespace(path=ref), doc)
+    assert [(c.no, c.title, c.unit) for c in got] == [(3, "打合せ記録簿", "編"), (4, "照査記録", "編")]
+
+
+def test_reference_words_review(tmp_path, capsys):
+    """写さない言葉を見直したと記録し、後で言葉が変わったら知らせる（references --reviewed）。"""
+    import pytest
+    from kenkon import cli, references
+    d = references.root(tmp_path) / "設計" / "架空設計_サンプル1"
+    d.mkdir(parents=True)
+    assert not references.review_status(d)["reviewed"]
+    with pytest.raises(FileNotFoundError):
+        references.mark_reviewed(d, "試験 太郎")
+    (d / references.WORDS_NAME).write_text("# 説明\n架空川\n", encoding="utf-8-sig")
+    with pytest.raises(SystemExit):
+        cli.main(["references", "--root", str(tmp_path), "--reviewed", "設計/架空設計_サンプル1"])   # 氏名がない
+    cli.main(["references", "--root", str(tmp_path), "--reviewed", "設計/架空設計_サンプル1", "--by", "試験 太郎"])
+    assert "試験 太郎 が見直したと記録しました" in capsys.readouterr().out
+    st = references.review_status(d)
+    assert st["reviewed"] and st["by"] == "試験 太郎"
+    (d / references.WORDS_NAME).write_text("# 説明は変えてもよい\n架空川\n", encoding="utf-8-sig")
+    assert references.review_status(d)["reviewed"]       # 説明の行だけの変更は見直しのやり直しにしない
+    (d / references.WORDS_NAME).write_text("架空川\n架空町\n", encoding="utf-8-sig")
+    st = references.review_status(d)
+    assert not st["reviewed"] and st["changed"]
+
+
+def test_add_allowed_words_drops_from_reference_words(tmp_path, capsys):
+    """写してよい言葉に足すと、各参考報告書の写さない言葉の同じ言葉の行を消す（「高橋」で「高橋東堰」は消さない）。"""
+    from kenkon import cli, references
+    d = references.root(tmp_path) / "設計" / "架空設計_サンプル1"
+    d.mkdir(parents=True)
+    (d / references.WORDS_NAME).write_text("# 説明\n試験 一郎\n高橋\n高橋東堰\n架空川\n", encoding="utf-8-sig")
+    references.mark_reviewed(d, "試験 次郎")
+    cli.main(["references", "--root", str(tmp_path), "--allow", "試験　一郎", "--allow", "高橋"])
+    out = capsys.readouterr().out
+    assert "2語を足しました" in out and "試験 一郎、高橋 を消しました" in out
+    assert references.read_words(d / references.WORDS_NAME) == ["高橋東堰", "架空川"]
+    allowed = references.read_words(references.root(tmp_path) / references.ALLOWED_NAME)
+    assert allowed == ["試験 一郎", "高橋"]
+    assert references.review_status(d)["changed"]           # 見直した後に言葉が変わった
+    added, gone = references.add_allowed(tmp_path, ["高橋"])  # 2度目は足さない
+    assert added == [] and gone == {}
+
+
+def test_marked_items_keep_reference_separator():
+    """§の下の項の番号は参考報告書の区切りのまま（「3.1 縦断設計」は「3.1」、「１-１ 業務の目的」は「1-1」）。"""
+    from kenkon import outline
+    heads, _ = outline.scan(3, ["§１．設計条件", "本文。", "§２.縦横断設計", " 2.1 縦断設計", "本文。", "2.2 横断設計", "本文。", "§３．舗装設計"])
+    assert [(h.number, h.title) for h in heads][1:4] == [("§2", "縦横断設計"), ("2.1", "縦断設計"), ("2.2", "横断設計")]
+    heads, _ = outline.scan(1, ["§１ 概要", "１-１ 業務の目的", "本文。", "１-２ 業務概要", "§２ 条件"])
+    assert [h.number for h in heads][:3] == ["§1", "1-1", "1-2"]
+
+
+def test_outline_contrast_with_standard_items_without_spec(tmp_path):
+    """特記仕様書がないときは、業務台帳の業務内容に当たる共通仕様書の条（橋梁詳細設計：道路編 第6804条）の
+    業務内容の項目と見出しを比べる（照査・報告書作成など章にしない項目と条件つきの項目は除く）。"""
+    import json
+    from kenkon import outline
+    p = tmp_path / "R1_試し"
+    p.mkdir()
+    (p / "ledger.json").write_text(json.dumps({"業務番号": "1", "業務名": "橋梁詳細設計業務委託 試行橋", "業務区分": "設計",
+                                                "業務内容": [{"項目": "橋梁詳細設計", "数量": 1, "単位": "橋"}]},
+                                               ensure_ascii=False), encoding="utf-8")
+    heads = [outline.Heading(1, "第1章", "設計条件", 1), outline.Heading(2, "1.1", "架設計画", 1)]
+    extra, missing, name = outline.contrast(p, heads)
+    assert name.startswith(outline.STANDARD) and "第6804条" in name and extra == []
+    assert "設計図" in missing and "架設計画" not in missing
+    assert not any(w in m for m in missing for w in ("照査", "報告書作成", "現地踏査", "設計計画"))
+    (p / "ledger.json").write_text(json.dumps({"業務番号": "1", "業務名": "試し", "業務区分": "設計", "業務内容": []},
+                                               ensure_ascii=False), encoding="utf-8")
+    assert outline.contrast(p, heads) == ([], [], "")
+
+
+def test_report_chapter_is_not_meeting_minutes(sample):
+    """報告書の章の下書き「報告書_第5章_打合せ記録簿.md」（打合せ記録簿を綴じる章）は打合せ記録簿の下書きに数えない。"""
+    from kenkon import meeting_items, progress
+    p = sample("design")
+    d = p / "drafts"
+    d.mkdir(exist_ok=True)
+    for f in d.glob("*打合せ*.md"):
+        f.unlink()
+    (d / "報告書_第5章_打合せ記録簿.md").write_text("# 第5章 打合せ記録簿\n\n[要確認：綴じる]\n", encoding="utf-8")
+    assert meeting_items.minutes(p) == []
+    from kenkon import ledger
+    st = {x.label: x for x in progress.steps(p, ledger.load(p))}
+    assert st["打合せ記録簿"].detail.startswith("下書き 0件") and st["打合せ記録簿"].status == progress.TODO
+    (d / "打合せ記録簿_第1回.md").write_text("# 打合せ記録簿\n", encoding="utf-8")
+    assert [f.name for f in meeting_items.minutes(p)] == ["打合せ記録簿_第1回.md"]
+    assert meeting_items.is_report_chapter("報告書_第12章_打合せ記録.docx") and not meeting_items.is_report_chapter("打合せ記録簿_報告書.md")
+    # 「現地踏査」「設計概要書」「整備計画書」の章も、現地踏査報告書・設計業務成果概要書・業務計画書の下書きに数えない
+    from kenkon import plancheck, wordstyle
+    for name in ("報告書_第2章_現地踏査.md", "報告書_第1章_設計概要書.md", "報告書_第3章_電線共同溝整備計画書.md"):
+        (d / name).write_text("# 章\n", encoding="utf-8")
+    for f in d.glob("*計画書*.md"):
+        if not f.name.startswith("報告書_第"):
+            f.unlink()
+    st = {x.label: x for x in progress.steps(p, ledger.load(p))}
+    assert "報告書_第2章" not in st["現地踏査報告書"].detail and st["現地踏査報告書"].status == progress.TODO
+    assert st["設計業務成果概要書"].status == progress.TODO
+    assert plancheck.find_plan(p) is None
+    assert wordstyle.kind_of("報告書_第3章_電線共同溝整備計画書.md") == "報告書" and wordstyle.kind_of("業務計画書.md") == "業務計画書"
+
+
+def test_reference_word_contexts(tmp_path):
+    """写さない言葉の見直し用に、言葉ごとの回数とページつきの前後の文字を出す（空白の入り方が違っても見つける）。"""
+    from kenkon import references
+    d = references.root(tmp_path) / "設計" / "架空設計_サンプル1"
+    (d / references.TEXT_DIR).mkdir(parents=True)
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    (d / references.TEXT_DIR / "報告書.txt").write_text(
+        "===== 報告書.pdf p.1 =====\n架空川大橋の設計\n===== 報告書.pdf p.2 =====\n地図　試験　一郎　宅\n架空川大橋\n", encoding="utf-8")
+    got = references.word_contexts(d, ["架空川大橋", "試験 一郎", "無い言葉"])
+    assert got["架空川大橋"]["count"] == 2 and got["架空川大橋"]["contexts"][0].startswith("報告書.pdf p.1：")
+    assert got["試験 一郎"]["count"] == 1 and "p.2" in got["試験 一郎"]["contexts"][0]
+    assert got["無い言葉"] == {"count": 0, "contexts": []}
+
+
+def test_reference_person_like_words(tmp_path):
+    """本文の「姓 名」の形の言葉（よくある姓で始まるもの）を、写さない言葉・写してよい言葉にないものだけ候補に出す。
+    「関 連」「荒川 縦断図」のような言葉のかけらは出さない。"""
+    from kenkon import references
+    d = references.root(tmp_path) / "設計" / "架空設計_サンプル1"
+    (d / references.TEXT_DIR).mkdir(parents=True)
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    (d / references.TEXT_DIR / "報告書.txt").write_text(
+        "===== 報告書.pdf p.1 =====\n地図 佐藤 試郎 宅\n関 連法規\n荒川 縦断図\n高橋 試一\n===== 報告書.pdf p.2 =====\n佐藤　試郎\n", encoding="utf-8")
+    got = references.person_like(d, existing=["高橋 試一"], allowed=["高橋"])
+    assert [(g["word"], g["count"]) for g in got] == [("佐藤 試郎", 2)] and got[0]["context"].startswith("報告書.pdf p.1：")
+    assert references.person_like(d, existing=[], allowed=["佐藤試郎"])[0]["word"] == "高橋 試一"   # 姓だけが写してよい言葉でも氏名は出す
+
+
+def test_references_notes_person_like(tmp_path, monkeypatch):
+    """読み込みのとき、氏名らしい言葉の候補が残っている参考報告書を知らせる。"""
+    from kenkon import pdftext, references
+    d = references.ensure_root(tmp_path) / "設計" / "架空設計_サンプル1"
+    d.mkdir()
+    (d / "報告書.pdf").write_bytes(b"%PDF-1.4 dummy")
+    text = "===== 報告書.pdf p.1 =====\n第１章 業務概要\n地図 佐藤 試郎 宅\n===== 報告書.pdf p.2 =====\n第２章 設計\n本文\n"
+    monkeypatch.setattr(pdftext, "extract", lambda path: (text, []))
+    res = references.prepare(tmp_path)
+    assert any("氏名らしい言葉" in n and "設計/架空設計_サンプル1（1件）" in n for n in res.notes)
+    references.add_allowed(tmp_path, ["佐藤 試郎"])
+    assert not any("氏名らしい言葉" in n for n in references.prepare(tmp_path).notes)
+
+
+def test_marked_section_stops_at_restarted_mark():
+    """「§9 概算工事費」の後ろに綴じた別の資料の「§1.積算用鋼材数量」から先の「(2)規格エキストラ」などは §9 の項にしない。
+    ページの頭にくり返す同じ番号の「§2 設計条件」では切らない。"""
+    from kenkon import outline
+    body = ["§1. 事業概要", "本文。", "§2 設計条件", "2-1．一般条件", "本文。", "2-2．線形条件", "本文。",
+            "§2 設計条件", "2-3．交差条件", "本文。", "§3. 概算工事費", "本文。", "■数量内訳書", "§1.積算用鋼材数量",
+            "(1)パネル本体質量", "W = 9.280 t", "(2)規格エキストラ", "W = 0.000 t", "§4. 橋梁一般図", "本文。"]
+    heads, _ = outline.scan(4, body)
+    got = [(h.number, h.title) for h in heads]
+    assert ("2-3", "交差条件") in got and ("§3", "概算工事費") in got and ("§4", "橋梁一般図") in got
+    assert not any("規格エキストラ" in t or "パネル本体質量" in t for _, t in got)
+
+
+def test_marked_section_stops_at_attached_first_chapter():
+    """「§11 上部工概略設計」の後ろに綴じた計算書の「第 1 章 設計条件」から先の「(1) コンクリート」などは §11 の項にしない。"""
+    from kenkon import outline
+    body = ["§1. 概要", "本文。", "§2. 上部工概略設計", "第 1 章 設計条件", "(1) コンクリート", "値", "(2) 横断面図", "図",
+            "§3. 下部工概略設計", "(1) 設計条件", "本文。", "(2) 安定計算", "本文。"]
+    got = [(h.number, h.title) for h in outline.scan(4, body)[0]]
+    assert ("§2", "上部工概略設計") in got and not any(t in ("コンクリート", "横断面図") for _, t in got)
+    assert ("（1）", "設計条件") in got and ("（2）", "安定計算") in got
+
+
+def test_outline_summary_checklist_and_roadwork_ignores_placeholders(tmp_path):
+    """「設計概要書」「総合検討」の章の頭に、業務内容に当たる条の設計概要書の項目を [要確認] の一覧で入れる。
+    業務内容の確認（roadwork）は、まだ書いていない一覧（「- 設計条件：[要確認]」）と [要確認：…] の言葉を書いたものに数えない。"""
+    import json
+    from kenkon import ledger, outline, roadwork
+    p = tmp_path / "R1_試し"
+    (p / "drafts").mkdir(parents=True)
+    (p / "ledger.json").write_text(json.dumps({"業務番号": "1", "業務名": "橋梁詳細設計業務委託 試行橋", "業務区分": "設計",
+                                                "業務内容": [{"項目": "橋梁詳細設計", "数量": 1, "単位": "橋"}]},
+                                               ensure_ascii=False), encoding="utf-8")
+    led = ledger.load(p)
+    lines = outline.summary_checklist("設計概要書", led)
+    assert "第6804条" in lines[0] and "- 設計条件：[要確認]" in lines and "- 主要材料、工事数量の総括：[要確認]" in lines
+    assert outline.summary_checklist("線形計算書", led) == [] and outline.summary_checklist("総合検討", None) == []
+    (p / "drafts" / "報告書_第1章_設計概要書.md").write_text("# 第1章 設計概要書\n\n" + "\n".join(lines) + "\n", encoding="utf-8")
+    texts = roadwork._texts(p, summary_only=True)
+    assert texts and "主要材料" not in texts[0][1] and "第6804条" not in texts[0][1]
+    (p / "drafts" / "報告書_第1章_設計概要書.md").write_text("# 第1章 設計概要書\n\n主要材料、工事数量の総括は表-1のとおりである。\n", encoding="utf-8")
+    assert "主要材料" in roadwork._texts(p, summary_only=True)[0][1]
+
+
+def test_written_text_ignores_placeholders(tmp_path):
+    """言葉の有無で書いたかを見るチェックは、ひな形の [要確認：…] の案内・手がかりと「- 項目：[要確認]」の一覧の言葉を数えない。"""
+    import json
+    from kenkon import conditions, ledger, report
+    assert report.written("本文。\n- 設計条件：[要確認]\n[要確認：今回の資料の手がかり：特記 p.1「NETIS」]\nNETIS を検討した。") \
+        == "本文。\n\nNETIS を検討した。"
+    p = tmp_path / "R1_試し"
+    (p / "drafts").mkdir(parents=True)
+    (p / "ledger.json").write_text(json.dumps({"業務番号": "1", "業務名": "道路予備設計業務委託 試行線", "業務区分": "設計"},
+                                               ensure_ascii=False), encoding="utf-8")
+    (p / "drafts" / "報告書_第1章_設計.md").write_text("# 第1章\n\n[要確認：今回の資料の手がかり：特記 p.2「新技術（NETIS）の活用」]\n",
+                                                   encoding="utf-8")
+    found = {d.name: d.found for d in conditions.deliverables(p, ledger.load(p))}
+    assert not found["新技術・新工法の活用の検討（NETIS 等）"]
+    (p / "drafts" / "報告書_第1章_設計.md").write_text("# 第1章\n\n新技術（NETIS）の活用を比較した。\n", encoding="utf-8")
+    assert {d.name: d.found for d in conditions.deliverables(p, ledger.load(p))}["新技術・新工法の活用の検討（NETIS 等）"]
+
+
+def test_plancheck_ignores_placeholder_words(sample):
+    """業務計画書の記載事項チェックは、ひな形の [要確認：緊急時（事故・災害）の連絡…] の「緊急」を書いたものに数えない。"""
+    from kenkon import plancheck
+    p = sample("design")
+    d = p / "drafts"
+    for f in d.glob("*計画書*.md"):
+        f.unlink()
+    (d / "業務計画書.md").write_text("# 業務計画書\n\n## 連絡体制\n\n[要確認：緊急時（事故・災害）の連絡の順番と夜間・休日の連絡先]\n", encoding="utf-8")
+    row = next(r for r in plancheck.run(p).rows if r.name == "緊急時の連絡体制")
+    assert row.state == plancheck.MISSING
+    (d / "業務計画書.md").write_text("# 業務計画書\n\n## 連絡体制\n\n緊急時は主任技術者から監督職員へ電話で連絡する。\n", encoding="utf-8")
+    assert next(r for r in plancheck.run(p).rows if r.name == "緊急時の連絡体制").state == plancheck.FOUND
+
+
+def test_blank_quantity_template_is_not_counted(tmp_path):
+    """業務フォルダを作ったときの記入前の数量計算のひな形は、数量集計表・進み具合・業務内容の確認に数えない。"""
+    from kenkon import ledger, progress, project, quantity, roadwork
+    p = project.create("1", "架空道路詳細設計", "設計", tmp_path)
+    y = p / "quantities" / "sample.yaml"
+    assert quantity.is_blank(y) and quantity.run(p) == [] and "[要確認" in quantity.summary_markdown(p)
+    st = {s.label: s for s in progress.steps(p, ledger.load(p))}["数量計算書・数量集計表"]
+    assert st.status == progress.TODO and roadwork._glob(p, "quantities/*.yaml") == []
+    text = y.read_text(encoding="utf-8")
+    y.write_text(text.replace("[__]", "3"), encoding="utf-8")             # 根拠を書けば（0 でも）数える
+    assert quantity.data_files(p) == [y]
+    y.write_text(text.replace("A1: 0.0, A2: 0.0", "A1: 1.0, A2: 3.0"), encoding="utf-8")   # 寸法を書けば数える
+    assert quantity.data_files(p) == [y] and "40" in quantity.summary_markdown(p)
+    y.write_text("こわれた: [", encoding="utf-8")                          # 読めないファイルは黙って除かない
+    assert quantity.data_files(p) == [y]
+
+
+def test_extension_uses_ledger_when_template_dates_are_blank(sample):
+    """台帳が空のうちに作った履行期間の変更のひな形（当初の日付が空欄・[要確認]）は、業務台帳の履行期間を使って知らせる。"""
+    from kenkon import extension
+    p = sample("design")
+    f = p / extension.FILE
+    f.parent.mkdir(exist_ok=True)
+    f.write_text("当初の着手: [要確認：契約書の着手日]\n当初の完了:\n変更後の完了:\n延長の理由: []\n作業の変更: []\n", encoding="utf-8")
+    res = extension.run(p)
+    assert res.begin and res.finish and sum("業務台帳の" in n and "を使いました" in n for n in res.notes) == 2
+    f.write_text("当初の着手: 2026/6/1\n当初の完了:\n", encoding="utf-8")   # 書き違いは黙って台帳の値にしない
+    with pytest.raises(extension.ExtensionError):
+        extension.run(p)
+
+
+def test_empty_privacy_list_is_not_personal_information(tmp_path):
+    """見出しだけの個人情報管理台帳では、個人情報を扱う業務とみなさない。"""
+    from kenkon import privacy
+    d = tmp_path / "drafts"
+    d.mkdir()
+    assert not privacy.has_records(tmp_path)
+    head = "資料名,入手の区分,入手日,含まれる個人情報,保管場所,複製,再委託先での取扱い,発注者の承諾日,返却等の日,返却等の方法,備考\n"
+    (d / privacy.LIST_NAME).write_text(head, encoding="utf-8-sig")
+    assert not privacy.has_records(tmp_path)
+    (d / privacy.LIST_NAME).write_text(head + "地権者名簿,貸与,,氏名,,,,,,,\n", encoding="utf-8-sig")
+    assert privacy.has_records(tmp_path)
+
+
+def test_blank_env_observations_are_not_zero_species(tmp_path):
+    """確認記録が見出しだけのとき、「0種」の表や「該当する種がない」を出さず、進み具合も済にしない。"""
+    from kenkon import env, envtables, ledger, progress, project
+    p = project.create("1", "架空環境調査", "環境調査", tmp_path)
+    obs = p / "env" / "observations.csv"
+    assert env.is_empty(obs)
+    for fn in (envtables.species_markdown, envtables.counts_markdown, envtables.important_markdown):
+        assert fn(p).startswith("[要確認：確認記録") and "記録がない" in fn(p)
+    for name in ("確認種リスト.xlsx", "重要種の位置の確認.xlsx"):
+        (p / "output" / name).write_bytes(b"x")
+    st = {s.label: s.status for s in progress.steps(p, ledger.load(p))}
+    assert st["確認種リスト・重要種の照合"] == progress.TODO and st["重要種の位置の確認（公開版）"] == progress.TODO
+    with obs.open("a", encoding="utf-8") as f:
+        f.write("春季,St.1,鳥類,スズメ,Passer montanus,2,\n")
+    assert not env.is_empty(obs) and "| 鳥類 |" in envtables.counts_markdown(p)
+
+
+def test_blank_bridge_template_is_not_done(tmp_path):
+    """記入前の点検データのひな形だけでは、点検調書・第三者被害の記録を済にしない。ほかに点検データがあればひな形は数えない。"""
+    from kenkon import bridge, ledger, progress, project, thirdparty
+    p = project.create("1", "架空橋梁点検", "橋梁点検", tmp_path)
+    bridge.run_all(p)
+    thirdparty.run(p)
+    label, tp = "点検調書・国交省様式・点検結果総括表", "第三者被害・応急措置の記録（様式3 特記事項）"
+    st = {s.label: s.status for s in progress.steps(p, ledger.load(p))}
+    assert bridge.filled_files(p) == [] and st[label] == progress.TODO and st[tp] == progress.TODO
+    for f in (p / "output").glob("*.xlsx"):
+        f.unlink()
+    blank = p / "bridge" / "inspection.yaml"
+    text = blank.read_text(encoding="utf-8").replace('橋梁名: "[橋梁名]"', '橋梁名: "架空橋"', 1)
+    (p / "bridge" / "架空橋.yaml").write_text(text.replace('定期点検実施年月日: ""', '定期点検実施年月日: "2026-10-01"', 1), encoding="utf-8")
+    bridge.run_all(p)
+    thirdparty.run(p)
+    st = {s.label: s for s in progress.steps(p, ledger.load(p))}
+    assert [f.name for f in bridge.filled_files(p)] == ["架空橋.yaml"]
+    assert st[label].status == progress.DONE and st[label].detail.startswith("1橋") and st[tp].status == progress.DONE
+
+
+def test_blank_records_are_not_ready(tmp_path):
+    """見出しだけの記録の表では、進み具合を済に・完了検査準備表を「そろっている」にしない。書けばそろう。"""
+    import json
+    from kenkon import (changes, completion, conditions, extension, incidents, inquiries, ledger, liaison, monthly, progress, project,
+                        records, repairs, schedule, sitework, subcontract)
+    p = project.create("1", "架空道路設計", "設計", tmp_path)
+    f = p / "ledger.json"
+    d = json.loads(f.read_text(encoding="utf-8"))
+    d.update({"契約日": "2026-10-01", "履行期間": {"着手": "2026-10-02", "完了": "2027-03-19"},
+              "業務内容": [{"項目": "道路詳細設計", "数量": 1, "単位": "km"}]})
+    f.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    for m in (schedule, changes, conditions, extension, incidents, inquiries, liaison, repairs, sitework, subcontract, monthly):
+        m.run(p)
+    made = ("業務工程表", "業務内容の変更対比表", "設計条件の承諾（第1209条）", "履行期間の変更（延長理由書・変更工程表）",
+            "事故・臨機の措置・一時中止・不当介入", "質疑応答（ワンデーレスポンス。第1111条）", "関係官公庁・地元関係者との協議",
+            "修補（検査職員の指示）", "現地作業の管理（休日・夜間、身分証明書）", "再委託（承諾・書面の契約）", "履行状況報告（毎月）")
+    st = {s.label: s.status for s in progress.steps(p, ledger.load(p))}
+    assert all(st[x] != progress.DONE for x in made), {x: st[x] for x in made}
+    got = {r.name: r for r in completion.run(p).rows}
+    assert got["修補"].state == completion.ENGINEER and "1件もありません" in got["修補"].detail
+    assert got["設計条件の承諾"].state == completion.ACTION
+    assert not [r.name for r in got.values() if r.group == completion.MANAGE and r.state == completion.READY]
+    path = p / "drafts" / repairs.LIST_NAME
+    assert records.is_blank(path)
+    with path.open("a", encoding="utf-8") as g:
+        g.write(",,,,,,,,\n")                                      # 空欄だけの行は書いたものに数えない
+    assert records.is_blank(path)
+    with path.open("a", encoding="utf-8") as g:
+        g.write("2027-03-20,検査 花子,表題の誤り,報告書,2027-03-25,直した,2027-03-22,2027-03-23,\n")
+    repairs.run(p)
+    assert {r.name: r.state for r in completion.run(p).rows}["修補"] == completion.READY
+    assert {s.label: s.status for s in progress.steps(p, ledger.load(p))}["修補（検査職員の指示）"] == progress.DONE
+
+
+def test_blank_cells_in_report_tables_are_marked(tmp_path):
+    """報告書・業務計画書に入る表で、必ず書く欄の空欄は [要確認] にする（空欄を「なし」「無」と断定しない・行を黙って落とさない）。"""
+    import csv
+    from kenkon import conditions, envplan, envtables, liaison, project, recordtables, review_plan, sitework, thirdparty
+    d = project.create("1", "架空設計", "設計", tmp_path)
+    e = project.create("2", "架空環境", "環境調査", tmp_path)
+    b = project.create("3", "架空橋梁", "橋梁点検", tmp_path)
+
+    def put(p, name, **kw):
+        with (p / "drafts" / name).open("w", encoding="utf-8-sig", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(kw)
+            w.writerow(kw.values())
+
+    put(b, thirdparty.LIST_NAME, 橋梁名="架空橋")
+    row = review_plan.expand_all("〔第三者被害の記録〕", b).splitlines()[2]
+    assert "| なし |" not in row and "[要確認：応急措置" in row and "[要確認：部位・部材番号]" in row
+    put(b, thirdparty.LIST_NAME, **{"橋梁名": "架空橋", "部位・部材番号": "床版1", "状態": "うき", "応急措置": "なし"})
+    assert "| なし |" in review_plan.expand_all("〔第三者被害の記録〕", b)
+    put(d, sitework.WORK_NAME, 作業日="2026-10-05")
+    row = recordtables.sitework_markdown(d).splitlines()[2]
+    assert "| 無 |" not in row and "[要確認：第三者の土地への立入" in row and "[要確認：場所]" in row
+    put(d, sitework.WORK_NAME, 作業日="2026-10-05", 場所="架空町", 作業内容="踏査", 第三者の土地への立入="無")
+    assert "要確認" not in recordtables.sitework_markdown(d) and "| 無 |" in recordtables.sitework_markdown(d)
+    put(d, liaison.LIST_NAME, 相手="架空警察署", 種類=liaison.OURS)
+    row = recordtables.liaison_markdown(d).splitlines()[2]
+    assert "[要確認：日付]" in row and "[要確認：内容]" in row and "[要確認：監督職員への報告日]" in row
+    put(d, conditions.LIST_NAME, 項目="設計速度")          # 区分が空欄でも表から落とさない
+    assert "設計速度" in conditions.markdown(d) and "[要確認：設定値" in conditions.markdown(d)
+    put(e, envplan.LIST_NAME, 分類群="魚類")
+    row = envtables.plan_markdown(e).splitlines()[2]
+    assert all(f"[要確認：{x}]" in row for x in ("調査時期", "期間", "地点", "手法"))
+    (e / "env" / "observations.csv").write_text("調査時期,地点,分類群,和名,学名,個体数,備考\n,,,スズメ,,,\n", encoding="utf-8")
+    assert "[要確認：分類群]" in envtables.species_markdown(e) and "[要確認：調査時期]" in envtables.counts_markdown(e)
+
+
+def test_todo_list(tmp_path):
+    """[要確認] の一覧：件数は --final を止めるものと同じ。章節・どこ・もとの記録を示し、担当などの記入は作り直しても引き継ぐ。"""
+    from openpyxl import load_workbook
+    from kenkon import ledger, project, review_plan, todo
+    p = project.create("1", "架空設計", "設計", tmp_path)
+    with pytest.raises(todo.TodoError):
+        todo.run(p)
+    f = p / "drafts" / "報告書_第1章_概要.md"
+    f.write_text("# 第1章 概要\n\n## 1.1 目的\n\n[要確認：この節の本文を今回の業務台帳と資料から書く。]\n\n## 1.2 条件\n\n〔設計条件〕\n\n"
+                 "| No. | 項目 | 値 |\n|---|---|---|\n| 1 | 設計速度 | [要確認] |\n| 2 | 幅員 | [要確認] |\n\n〔書き違い〕\n", encoding="utf-8")
+    (p / "drafts" / "報告書_章立て.md").write_text("[要確認：数えない]", encoding="utf-8")
+    res = todo.run(p)
+    assert len(res.items) == review_plan.pending(review_plan.render(f.read_text(encoding="utf-8"), p, ledger.load(p))) == 4
+    a, b, c, d = res.items
+    assert (a.section, a.way) == ("第1章 概要 ＞ 1.1 目的", todo.WRITE)
+    assert b.way == todo.RECORD and "設計条件.csv" in b.source and res.by_source()[0][1] == 1
+    assert (c.place, d.place) == ("設計速度／値", "幅員／値") and c.section.endswith("1.2 条件")
+    for name in ("報告書_第10章_照査.md", "報告書_第2章_設計.md", "業務計画書.md"):
+        (p / "drafts" / name).write_text("書いた。\n", encoding="utf-8")
+    assert [x.name for x in todo.drafts(p)] == ["業務計画書.md", f.name, "報告書_第2章_設計.md", "報告書_第10章_照査.md"]
+    # 記入（担当・メモ）は残っている行に引き継ぐ。書き終えた行は消える
+    wb = load_workbook(res.path)
+    ws = wb[todo.MAIN]
+    assert [ws.cell(5, x).value for x in (2, 5)] == [f.name, a.text]
+    ws.cell(5, 8, "消える 一郎")
+    ws.cell(8, 8, "試験 二郎")
+    ws.cell(8, 10, "図面で確かめる")
+    wb.save(p / "drafts" / todo.OUT_NAME)          # 画面では「下書き」にアップロードする
+    f.write_text(f.read_text(encoding="utf-8").replace("[要確認：この節の本文を今回の業務台帳と資料から書く。]", "目的を書いた。"), encoding="utf-8")
+    res = todo.run(p)
+    assert (res.before, len(res.items), res.kept) == (4, 3, 1)
+    assert res.items[2].notes == ("試験 二郎", "", "図面で確かめる") and res.items[1].notes == ("", "", "")
+    assert todo.run(p).kept == 1                    # output/ の新しい一覧からも引き継ぐ
+
+
+def test_todo_fill(tmp_path):
+    """一覧から選んだ [要確認] だけを下書きの中で書き換える。表・文の途中は1行に、消して空になった行は行ごと消す。"""
+    from kenkon import ledger, project, todo
+    p = project.create("1", "架空設計", "設計", tmp_path)
+    f = p / "drafts" / "報告書_第1章_概要.md"
+    f.write_text("# 第1章\n\n[要確認：この節の本文を今回の業務台帳と資料から書く。]\n\n[要確認：今回の資料の手がかり：特記 p.1]\n\n〔設計条件〕\n\n"
+                 "| 項目 | 値 | 根拠 |\n|---|---|---|\n| 幅員 | [要確認] | [要確認：根拠] |\n\n本業務は[要確認：目的]である。\n", encoding="utf-8")
+    items = [i for i in todo.collect(p, f, ledger.load(p))]
+    assert [i.pos for i in items] == [0, 1, -1, 2, 3, 4]
+    seen = todo.digest(f)
+    assert todo.fill(f, {0: "一段落目。\r\n\r\n二段落目。", 2: "7.0 m | 片側\n歩道別", 4: "道路の\n設計"}, {1}, seen) == (3, 1)
+    text = f.read_text(encoding="utf-8")
+    assert text == ("# 第1章\n\n一段落目。\n\n二段落目。\n\n〔設計条件〕\n\n| 項目 | 値 | 根拠 |\n|---|---|---|\n"
+                    "| 幅員 | 7.0 m ／ 片側 歩道別 | [要確認：根拠] |\n\n本業務は道路の 設計である。\n")
+    with pytest.raises(todo.TodoError):          # 画面を開いたあとに書き換わっていれば書かない
+        todo.fill(f, {0: "x"}, set(), seen)
+    assert f.read_text(encoding="utf-8") == text and todo.fill(f, {0: " "}, set(), todo.digest(f)) == (0, 0)
+
+
+def test_schedule_template_with_punctuated_names(tmp_path):
+    """業務内容の項目名に「,」「:」「[」「#」があっても、工程データのひな形が読める（名前が切れない）。"""
+    from kenkon import schedule
+    names = ["橋梁設計, 下部工", "設計: 本線", "[要確認：項目]", "A #1", "道路詳細設計（A）", "12", "はい", "{x}", 'a"b']
+    led = {"履行期間": {"着手": "2026-10-01", "完了": "2027-03-19"}, "業務内容": [{"項目": n} for n in names]}
+    f = tmp_path / schedule.FILE
+    f.parent.mkdir()
+    f.write_text(schedule.template(led), encoding="utf-8")
+    assert [t.name for t in schedule.load(tmp_path, led).tasks][1:len(names) + 1] == names
+
+
+def test_photo_tokens(sample):
+    """〔写真：…〕 は写真と写真台帳の番号・説明の題に、〔写真番号：…〕 は番号になる。番号を振り直しても本文とずれない。"""
+    from docx import Document
+    from kenkon import photobook, photofig, review_plan, tables, todo
+    from kenkon.docx_writer import docx_text, markdown_to_docx
+    p = sample("bridge")
+    path = p / "photos" / photobook.LIST_NAME
+    photobook.sync_list(p)
+    photos = photobook.read_list(path)
+    first, second = photos[1], photos[2]
+    text = f"# 1 現地踏査\n\n腐食を〔写真番号：{first.file}〕に示す。\n\n〔写真：{first.file}〕\n\n続き\n〔写真：{first.file}、{second.file}〕\n"
+    body = review_plan.render(text, p, ledger.load(p))
+    assert f"腐食を写真{first.number}に示す。" in body and body.count(f"![写真{first.number}　{first.text}](photos/{first.file})") == 2
+    assert not review_plan.leftover(body) and not review_plan.pending(body)
+    out = markdown_to_docx(body, p / "output" / "写真入り.docx", photos=p)
+    doc = Document(str(out))
+    assert len(doc.element.xpath("//pic:pic")) == 3 and len(doc.tables) == 1
+    assert not doc.tables[0]._tbl.xpath(".//w:keepNext") and doc.tables[0]._tbl.xpath(".//w:cantSplit")     # 段ごとにページを分けられる
+    assert f"写真{second.number}　{second.text}" in docx_text(out) and "photos/" not in docx_text(out)
+    # 番号を振り直すと、印の番号も変わる
+    first.number = "77"
+    photobook.write_list(path, photos)
+    assert "写真77に示す" in review_plan.expand_all(text, p)
+    # 一覧にない・説明や番号が空・台帳に入れない・ファイル名なし・壊れた写真は [要確認]
+    first.number, first.text, second.book = "", "", photobook.SKIP
+    photobook.write_list(path, photos)
+    for t, why in ((f"〔写真：{first.file}〕", "の写真番号]　[要確認：写真の説明]"), (f"〔写真番号：{second.file}〕", "台帳に入れない"), ("〔写真：ない.jpg〕", "写真一覧にない"),
+                   ("〔写真〕", "ファイル名をつける"), ("〔写真番号〕", "ファイル名をつける"), ("〔写真：〕", "ファイル名をつける")):
+        got = review_plan.expand_all(t, p)
+        assert why in got and not review_plan.leftover(got), t
+    (p / "photos" / photos[3].file).write_bytes(b"x")
+    got = review_plan.expand_all(f"〔写真：{photos[3].file}〕", p)
+    assert "見つからないか読めない" in got and "![" not in got
+    photos[3].file = "../ledger.json"
+    photobook.write_list(path, photos)
+    assert "見つからないか読めない" in review_plan.expand_all("〔写真：ledger.json〕", p)
+    # 確認の一覧・件数・作り直しの目安にも入る
+    d = p / "drafts" / "報告書_第1章_踏査.md"
+    d.parent.mkdir(exist_ok=True)
+    d.write_text(f"# 第1章 踏査\n\n〔写真：{first.file}〕\n\n写真 3 のとおり\n", encoding="utf-8")
+    assert f"〔写真：{first.file}〕" in tables.find(p) and path in review_plan.table_sources(p, [d.read_text(encoding="utf-8")])
+    assert len(todo.collect(p, d, ledger.load(p))) == 2 == review_plan.table_pending(p, d.read_text(encoding="utf-8"))
+    assert photofig.direct_numbers(p) == [d.name]
+
+
+def test_figure_tokens(sample):
+    """〔図：…｜題〕 は図と題に、〔図番号：…〕 は番号になる。番号は出てくる順で、章をつないでも通し。"""
+    from io import BytesIO
+    from docx import Document
+    from PIL import Image
+    from kenkon import photobook, photofig, report, review_plan, tables, todo
+    from kenkon.docx_writer import docx_text
+    p = sample("design")
+    d = p / "figures"
+    (d / "平面").mkdir(parents=True)
+    Image.new("RGBA", (3000, 1500), (0, 0, 0, 0)).save(d / "位置図.png")
+    Image.new("RGB", (800, 600), "white").save(d / "平面" / "平面図 1.jpg")
+    (d / "図面.pdf").write_bytes(b"%PDF")
+    assert photofig.figures(p) == ["位置図.png", "平面/平面図 1.jpg"]
+    with Image.open(BytesIO(photobook.line_image(d / "位置図.png"))) as im:      # 透明なところは白。線がにじまない PNG のまま
+        assert im.format == "PNG" and im.size == (2400, 1200) and im.getpixel((5, 5)) == (255, 255, 255)
+    for f in (p / "drafts").glob("報告書_*.md"):
+        f.unlink()
+    one, two = p / "drafts" / "報告書_第1章_概要.md", p / "drafts" / "報告書_第2章_設計.md"
+    one.write_text("# 第1章 概要\n\n位置を〔図番号：位置図.png〕、平面を〔図番号：平面/平面図 1.jpg〕に示す。\n\n〔図：位置図.png｜業務位置図〕\n", encoding="utf-8")
+    two.write_text("# 第2章 設計\n\n〔図：平面/平面図 1.jpg、位置図.png|再掲〕\n", encoding="utf-8")
+    led = ledger.load(p)
+    single = review_plan.render(one.read_text(encoding="utf-8"), p, led)
+    assert "![図1　業務位置図](figures/位置図.png)" in single and photofig.ELSEWHERE in single and not review_plan.pending(single)
+    with pytest.raises(ValueError, match="ほかの下書き"):
+        review_plan.final_guard(single, "")
+    text = docx_text(report.run(p).path)
+    assert "位置を図1、平面を図2に示す。" in text and "図1　業務位置図" in text and "図2　平面図 1" in text and "図1　再掲" in text and "figures/" not in text
+    assert len(Document(str(report.run(p).path)).element.xpath("//pic:pic")) == 3
+    # 前に図を足しても、本文の番号はずれない
+    both = "〔図：平面/平面図 1.jpg〕\n\n" + one.read_text(encoding="utf-8")
+    assert "位置を図2、平面を図1に示す。" in review_plan.render(both, p, led)
+    # 見つからない・PDF・フォルダの外・印だけ・入れていない図は [要確認]
+    for t, why in (("〔図：ない.png〕", "見つからないか読めない"), ("〔図：図面.pdf｜平面図〕", "PNG・JPEG"), ("〔図：../ledger.json〕", "見つからないか"),
+                   ("〔図〕", "題をつける"), ("〔図：〕", "題をつける"), ("〔図番号〕", "題をつける"), ("〔図番号：図面.pdf〕", "下書きに入っていない")):
+        got = review_plan.expand_all(t, p)
+        assert why in got and review_plan.pending(got) == 1 and "![" not in got and not review_plan.leftover(got), t
+    assert "〔図：位置図.png｜業務位置図〕" in tables.find(p) and d / "位置図.png" in review_plan.table_sources(p, ["〔図：a.png〕"])
+    assert not todo.collect(p, one, led)
+
+
+def _map_pdf(path, pages=3, map_page=2):
+    """架空の設計書（1ページ目は文章、map_page に位置図の枠と赤い丸）。"""
+    from io import BytesIO
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+    w = PdfWriter()
+    for n in range(1, pages + 1):
+        page = w.add_blank_page(400, 600)
+        s = DecodedStreamObject()
+        s.set_data(b"4 w 100 200 200 250 re S 1 0 0 rg 180 300 40 40 re f" if n == map_page else b"1 w 50 50 m 60 60 l S")
+        page[NameObject("/Contents")] = w._add_object(s)
+        page[NameObject("/Resources")] = DictionaryObject()
+    buf = BytesIO()
+    w.write(buf)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(buf.getvalue())
+
+
+def test_locmap(sample):
+    """設計書の PDF から位置図を切り出すと、業務計画書と報告書の両方の Word に入る。差し替えればどちらも変わる。"""
+    from io import BytesIO
+    from docx import Document
+    from PIL import Image
+    from kenkon import locmap, report, review_plan, tables
+    from kenkon.docx_writer import docx_text, markdown_to_docx
+    p = sample("design")
+    pdf = p / "input" / "設計書.pdf"
+    _map_pdf(pdf)
+    assert "input/設計書.pdf" in locmap.pdfs(p) and [x.no for x in locmap.pages(pdf)] == [2, 1, 3]
+    whole = Image.open(BytesIO(locmap.cut(pdf, 2, trim=False)))
+    assert whole.size == (1600, 2400)
+    data = locmap.cut(pdf, 2)            # まわりの白いところを除く
+    im = Image.open(BytesIO(data))
+    assert abs(im.width / im.height - 204 / 254) < 0.03 and im.format == "PNG"
+    turned = Image.open(BytesIO(locmap.cut(pdf, 2, rotate=90)))
+    assert turned.width > turned.height
+    for args, why in (((9,), "p.9 はありません"), ((2, (10, 10, 10.5, 90)), "小さすぎます"), ((2, (0, 0, 10, 10)), "何もありません")):
+        with pytest.raises(locmap.LocmapError, match=why):
+            locmap.cut(pdf, *args)
+    (p / "input" / "壊れ.pdf").write_bytes(b"x")
+    with pytest.raises(locmap.LocmapError, match="開けません"):
+        locmap.pages(p / "input" / "壊れ.pdf")
+
+    for f in [*(p / "drafts").glob("報告書_*.md"), *(p / "drafts").glob("*計画書*.md")]:
+        f.unlink()
+    plan, one, two = (p / "drafts" / n for n in ("業務計画書.md", "報告書_第1章_概要.md", "報告書_第2章_設計.md"))
+    plan.write_text("# 業務計画書\n\n## 1. 業務概要\n\n〔業務概要〕\n\n## 2. 実施方針\n\n方針。\n", encoding="utf-8")
+    one.write_text("# 第1章 業務概要\n\n## 1.1 業務の目的\n\n目的。\n\n## 1.2 位置図\n\n[要確認：この節の本文を書く]\n\n<!-- pagebreak -->\n\n## 1.3 工程\n", encoding="utf-8")
+    two.write_text("# 第2章 設計\n\n〔図番号：位置図〕の位置で設計した。\n", encoding="utf-8")
+    led = ledger.load(p)
+    assert review_plan.pending(review_plan.expand_all("〔位置図〕", p)) == 1 and locmap.missing(p) == []      # まだ位置図がない
+    assert locmap.store(p, "位置図", data, ".png", "設計書.pdf p.2") == "位置図.png" and set(locmap.missing(p)) == {"業務計画書", "報告書"}
+    done, notes = locmap.place(p)
+    assert done == ["業務計画書.md「1. 業務概要」", "報告書_第1章_概要.md「1.2 位置図」"] and not notes
+    assert "〔業務概要〕\n\n〔位置図〕\n\n## 2. 実施方針" in plan.read_text(encoding="utf-8")
+    text = one.read_text(encoding="utf-8")
+    assert "## 1.2 位置図\n\n〔位置図〕\n\n<!-- pagebreak -->" in text and "[要確認：この節" not in text and "〔位置図〕" not in two.read_text(encoding="utf-8")
+    assert locmap.place(p) == ([], []) and locmap.missing(p) == [] and plan.read_text(encoding="utf-8").count("〔位置図〕") == 1     # 2回入れない
+    out = markdown_to_docx(review_plan.render(plan.read_text(encoding="utf-8"), p, led), p / "output" / "業務計画書.docx", photos=p)
+    rep = report.run(p).path
+    for f in (out, rep):
+        assert "図1　業務位置図" in docx_text(f) and len(Document(str(f)).element.xpath("//pic:pic")) == 1
+    assert "図1の位置で設計した。" in docx_text(rep)
+    assert p / "figures" / "位置図.png" in review_plan.table_sources(p, [text]) and "〔位置図〕" in tables.find(p)
+    # 差し替え：前の図は残り、下書きはそのままで新しい図になる
+    buf = BytesIO()
+    Image.new("RGB", (300, 200), "blue").save(buf, "JPEG")
+    locmap.store(p, "位置図", buf.getvalue(), ".jpg", "位置図の画像")
+    assert locmap.current(p) == "位置図.jpg" and (p / "figures" / "位置図_前.png").is_file() and "(figures/位置図.jpg)" in review_plan.expand_all("〔位置図〕", p)
+    assert (p / "figures" / locmap.SOURCES).read_text(encoding="utf-8-sig").count("設計書.pdf p.2") == 1
+    for name, data2, why in (("a/b", b"x", "使えません"), ("位置図", b"x", "読めません")):
+        with pytest.raises(locmap.LocmapError, match=why):
+            locmap.store(p, name, data2, ".png")
+    assert locmap.current(p) == "位置図.jpg"
+    # 合う見出しがなければ知らせ、選んだ節に入れる。画面を開いた後に下書きが変わっていれば入れない
+    plan.write_text("# 業務計画書\n\n## 1. 方針\n\n本文\n## 2. 体制\n", encoding="utf-8")
+    assert locmap.place(p)[1][0].startswith("業務計画書：位置図を入れる節")
+    assert "書き換えられている" in locmap.place(p, {"業務計画書": "業務計画書.md|9|なし"})[1][0]
+    assert locmap.place(p, {"業務計画書": "業務計画書.md|2|1. 方針"})[0] and "本文\n\n〔位置図〕\n\n## 2. 体制" in plan.read_text(encoding="utf-8")
+
+
+def test_locmap_area(tmp_path):
+    """スキャンした設計書（文字なし）から色のついた図のページを先に出し、見出しとページ番号を除いた範囲を案にする。"""
+    from PIL import Image, ImageDraw
+    from kenkon import locmap
+    def sheet(kind):
+        im = Image.new("RGB", (800, 1130), "white")
+        d = ImageDraw.Draw(im)
+        if kind == "表":
+            for y in range(80, 1000, 40):
+                d.text((80, y), "text text text text text", fill="black")
+        if kind == "地図":
+            d.rectangle((60, 40, 200, 56), fill="black")           # 見出し
+            d.rectangle((100, 200, 700, 900), outline="black", width=3)
+            for x in range(120, 700, 30):
+                d.line((x, 210, x - 15, 890), fill="green", width=2)
+            d.ellipse((300, 400, 380, 480), outline="red", width=4)
+            d.rectangle((390, 1080, 410, 1092), fill="black")      # ページ番号
+        return im
+    pdf = tmp_path / "設計書.pdf"
+    first, *rest = [sheet(k) for k in ("表", "表", "地図", "白")]
+    first.save(pdf, save_all=True, append_images=rest)
+    ps = locmap.pages(pdf)
+    assert [(x.no, x.likely) for x in ps] == [(3, True), (1, False), (2, False), (4, False)]
+    x1, y1, x2, y2 = locmap.figure_area(pdf, 3)
+    assert 11 < x1 <= 12.5 and 16.5 < y1 <= 17.7 and 87.5 <= x2 < 89 and 79.6 <= y2 < 81
+    side = locmap.figure_area(pdf, 3, 90)
+    assert side[2] - side[0] < 65 and side[3] - side[1] > 70       # 回した向きでの範囲
+    assert locmap.figure_area(pdf, 1) is None and locmap.figure_area(pdf, 4) is None       # 文章だけ・白紙は案を出さない
+
+
+def test_captions(tmp_path, capsys):
+    """図・表の番号の形を選び、題のない表に題をつける。番号は章ごとに出てくる順、文の中の印も同じ番号になる。"""
+    from PIL import Image
+    from docx import Document
+    from kenkon import captions, ledger, photofig, report, review_plan, tables, todo
+    from kenkon.cli import main
+    from kenkon.docx_writer import docx_text
+    p = tmp_path / "design"
+    shutil.copytree(ROOT / "samples" / "design", p)
+    d = p / "drafts"
+    d.mkdir(exist_ok=True)
+    for f in d.glob("*.md"):
+        f.unlink()
+    (p / "figures").mkdir(exist_ok=True)
+    for n in ("a.png", "b.png"):
+        Image.new("RGB", (300, 200), "white").save(p / "figures" / n)
+    one, two, plan = d / "報告書_第1章_概要.md", d / "報告書_第2章_設計.md", d / "業務計画書.md"
+    one.write_text("# 第1章 概要\n\n## 1.1 業務概要\n\n〔業務概要〕\n\n〔図：a.png｜平面図〕\n\n比較は〔表番号：工法の比較〕、断面は〔図番号：b.png〕。\n", encoding="utf-8")
+    two.write_text("# 第2章 設計\n\n## 2.1 比較\n\n表2-7　工法の比較\n\n| 案 | 評価 |\n|---|---|\n| A | ○ |\n\n## 2.2 工程\n\n〔業務工程表〕\n\n〔図：b.png｜断面図〕\n\n"
+                   "| 項目 | 値 |\n|---|---|\n| 幅 | 5 |\n", encoding="utf-8")
+    plan.write_text("# 業務計画書\n\n## 3. 業務概要\n\n〔業務概要〕\n", encoding="utf-8")
+    led = ledger.load(p)
+    # 題の候補：印の名前・手で書いた題・節の題。画面を開いた後に書き換わっていれば保存しない
+    books = {b.name: b for b in captions.books(p)}
+    assert [(t.title, bool(t.by_hand)) for t in books["報告書"].tables] == [("業務概要", False), ("工法の比較", True), ("業務工程表", False), ("工程", False)]
+    assert [n for n, *_ in books["報告書"].numbers] == ["図1", "図2"]      # 手で書いた「表2-7」は印で引けないので出さない
+    seen = captions.digest(p)
+    one.write_text(one.read_text(encoding="utf-8") + "\n追記。\n", encoding="utf-8")
+    with pytest.raises(captions.CaptionError, match="書き換えて"):
+        captions.apply(p, seen=seen)
+    same = {t.key: "同じ" for t in books["報告書"].tables}
+    with pytest.raises(captions.CaptionError, match="同じ題"):
+        captions.apply(p, same)
+    assert "〔表題" not in one.read_text(encoding="utf-8")
+    main(["captions", str(p), "--style", "図3.1", "--apply"])
+    said = capsys.readouterr().out
+    assert "番号の形: 図3.1" in said and "題のない表 0件" in said and "表2.2　業務工程表" in said and not captions.apply(p)
+    assert "〔表題：工法の比較〕\n\n| 案" in two.read_text(encoding="utf-8") and "表2-7" not in two.read_text(encoding="utf-8")
+    res = report.run(p)
+    text = docx_text(res.path)
+    assert "比較は表2.1、断面は図2.1。" in text and "表1.1　業務概要" in text and "図1.1　平面図" in text and "表2.3　工程" in text and "〔" not in text
+    # 題は表のすぐ上（表の前書きは題の上）・中央・表と同じページ
+    body = Document(str(res.path)).element.body
+    rows = [("".join(t.text or "" for t in x.xpath(".//w:t")), x) for x in body]
+    k = next(i for i, (t, _) in enumerate(rows) if t == "表2.2　業務工程表")
+    assert rows[k + 1][1].tag.endswith("}tbl") and rows[k - 1][0].startswith("履行期間") and rows[k][1].xpath(".//w:keepNext") and rows[k][1].xpath(".//w:jc[@w:val='center']")
+    # 番号の形ごと。計画書は「## 3. 業務概要」が章
+    t2 = two.read_text(encoding="utf-8")
+    for style, want in (("図1", ("表1　工", "図1　断", "表3　工程")), ("図-1", ("表-1　工", "図-1　断", "表-3　工程")), ("図3-1", ("表2-1　工", "図2-1　断", "表2-3　工程")),
+                        ("図-3.1", ("表-2.1　工", "図-2.1　断", "表-2.3　工程")), ("図3.2.1", ("表2.1.1　工", "図2.2.1　断", "表2.2.2　工程")), ("図3-2-1", ("表2-1-1　工", "図2-2-1　断", "表2-2-2　工程"))):
+        captions.set_style(p, style)
+        got = review_plan.render(t2, p, led)
+        assert all(w in got for w in want), (style, got)
+    captions.set_style(p, "図3.1")
+    assert "表3.1　業務概要" in review_plan.render(plan.read_text(encoding="utf-8"), p, led)
+    with pytest.raises(captions.CaptionError):
+        captions.set_style(p, "図A")
+    # 1章だけの Word：ほかの章の表は番号を入れず、下書き表示を外せない
+    single = review_plan.render(one.read_text(encoding="utf-8"), p, led)
+    assert captions.ELSEWHERE in single and photofig.ELSEWHERE in single
+    with pytest.raises(ValueError, match="ほかの下書き"):
+        review_plan.final_guard(single, "")
+    # 表のない題・同じ題の表を引いた印は残して知らせる。題のない印・ない表は [要確認]
+    assert review_plan.leftover(review_plan.render("# 1 章\n\n〔表題：長い題" + "あ" * 40 + "〕\n\n本文。\n", p, led))
+    twice = "〔表番号：同〕\n\n" + "〔表題：同〕\n\n| a |\n|---|\n\n" * 2
+    assert review_plan.leftover(review_plan.render(twice, p, led)) == ["〔表番号：同〕"]
+    for t in ("〔表番号〕", "〔表番号：ない表〕", "〔表題〕"):
+        got = review_plan.expand_all(t, p)
+        assert review_plan.pending(got) == 1 and not review_plan.leftover(got), t
+    assert not todo.collect(p, two, led) and "〔表題：工法の比較〕" in tables.find(p)
+    assert p / "drafts" / "図表番号の付け方.txt" in review_plan.table_sources(p, ["〔表題：a〕"])
+    # 本文に直接書いた番号：見出し・印・枚数・題の行は見ない。基準の表は「資料の図表らしい」
+    f = d / "報告書_第3章_まとめ.md"
+    f.write_text("# 第3章 図1のまとめ\n\n比較は表２－１、断面は図 2.1 のとおり。表9に示す。写真3枚、平面図1、図12枚、〔図番号：a.png〕、[要確認：表5]。\n\n"
+                 "道路土工要綱の指針の表2.1 による。写真1を見る。\n", encoding="utf-8")
+    m = next(x for x in captions.mentions(p) if x.name == "報告書")
+    assert [(r.text, r.outside, r.guess) for r in m.refs] == [("表２－１", False, "〔表番号：工法の比較〕"), ("図 2.1", False, "〔図番号：b.png〕"), ("表9", False, ""),
+                                                              ("表2.1", True, ""), ("写真1", False, "")]
+    said = [x[2] for x in captions.problems(p)]
+    assert len(said) == 3 and "直接書かれて" in said[0] and "直接書かれて" in said[1] and "「表9」に当たる表が報告書にありません" in said[2]
+    from kenkon import check
+    assert sum(x.kind == "図・表の番号" for x in check.run(p)[2]) == 3
+    with pytest.raises(captions.CaptionError, match="ありません"):
+        captions.fix(p, {m.refs[0].key: "〔表番号：ない〕"})
+    assert len(captions.fix(p, {r.key: r.guess for r in m.refs}, captions.digest(p))) == 2
+    assert "比較は〔表番号：工法の比較〕、断面は〔図番号：b.png〕 のとおり。表9に" in f.read_text(encoding="utf-8")
+    assert "比較は表2.1、断面は図2.1 のとおり。表9に" in docx_text(report.run(p).path)
+    # 続けて書いた番号の2つ目から・長音の「ー」・勾配・出典
+    f.write_text("# 第3章 まとめ\n\n表2.1、2と図ー2.1〜2.2、2次選定。すりつけ図 1/185。（設計公式集(ﾏﾆｭｱﾙ)表3-6より）\n", encoding="utf-8")
+    m = next(x for x in captions.mentions(p) if x.name == "報告書")
+    assert [(r.text, r.shown, r.outside) for r in m.refs] == [("表2.1", "表2.1", False), ("表2", "2", False), ("図ー2.1", "図ー2.1", False), ("図2.2", "2.2", False), ("表3-6", "表3-6", True)]
+    assert m.refs[2].guess == "〔図番号：b.png〕"
+    captions.fix(p, {m.refs[1].key: "〔表番号：工法の比較〕"})
+    assert "表2.1、〔表番号：工法の比較〕と図ー2.1" in f.read_text(encoding="utf-8")
+    # 手で書いた題を印にすると、その番号を引いている本文も印になる（同じ番号の題が2つあれば直さない）
+    f.write_text("# 第3章 まとめ\n\n条件は表3-1、結果は表3-2による。\n\n表3-1　条件\n\n| a |\n|---|\n\n表3-2 結果1\n\n| a |\n|---|\n\n表3-2 結果2\n\n| a |\n|---|\n", encoding="utf-8")
+    assert not captions.problems(p)
+    assert len(captions.apply(p)) == 4 and "条件は〔表番号：条件〕、結果は表3-2による。" in f.read_text(encoding="utf-8")
+    # 参考報告書の番号の形（文字だけの目安）
+    ref = tmp_path / "_参考報告書" / "設計" / "架空_1" / "_text"
+    ref.mkdir(parents=True)
+    (ref / "a.txt").write_text("図 4.1 平面\n表－3．2　条件\n図4.2 縦断\n表に示す\n", encoding="utf-8")
+    assert captions.ref_styles(tmp_path, "設計") == [("図3.1", ["架空_1"])]
+    # ひな形に引き継ぐ：参考報告書に十分な数があるときだけ。選んである形は変えない。いま作った下書きだけ
+    assert not captions.follow_ref(p, ref.parent, [plan])
+    (ref / "a.txt").write_text("".join(f"表ー{i}　条件{i}\n" for i in range(1, 6)), encoding="utf-8")
+    plan.write_text("# 業務計画書\n\n## 3. 業務概要\n\n〔業務概要〕\n", encoding="utf-8")
+    f.write_text("# 第3章 まとめ\n\n| a |\n|---|\n", encoding="utf-8")
+    said = captions.follow_ref(p, ref.parent, [plan])
+    assert len(said) == 1 and "1件に題の候補" in said[0] and captions.style(p) == "図3.1" and "〔表題" not in f.read_text(encoding="utf-8")
+    (p / captions.STYLE_FILE).unlink()
+    assert "「図-1」" in captions.follow_ref(p, ref.parent, [plan])[0] and captions.style(p) == "図-1"
+
+
+def test_reference_prepare_only(tmp_path):
+    """もう読み込んだ直後は、指定した参考報告書だけを読む（ひな形作りを速くする）。"""
+    from kenkon import references
+    for n in ("架空_1", "架空_2"):
+        d = tmp_path / "_参考報告書" / "設計" / n
+        d.mkdir(parents=True)
+    assert len(references.prepare(tmp_path).refs) == 2
+    assert [r.name for r in references.prepare(tmp_path, only="設計/架空_2").refs] == ["架空_2"]
+
+
+def test_stdyaml_cache(tmp_path):
+    """基準の写しは覚えておき、ファイルが変われば読み直す。書式の誤りは覚えない。写しを読んだあとの一覧は毎回新しく作る。"""
+    import os
+    import yaml
+    from kenkon import deliverables, roadwork, stdyaml
+    f = tmp_path / "a.yaml"
+    f.write_text("a: 1\n", encoding="utf-8")
+    assert stdyaml.read(f) is stdyaml.read(f) and stdyaml.read(f) == {"a": 1}
+    f.write_text("a: 23\n", encoding="utf-8")
+    assert stdyaml.read(f) == {"a": 23}
+    st = f.stat()
+    f.write_text("a: 45\n", encoding="utf-8")
+    os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))      # 更新日時と大きさが同じ書き換え（Windows は日時の刻みが粗い）
+    assert stdyaml.read(f) == {"a": 45}
+    f.write_text("a: [1\n", encoding="utf-8")
+    for _ in range(2):
+        with pytest.raises(yaml.YAMLError):
+            stdyaml.read(f)
+    for load in (roadwork.load, deliverables.load):      # 呼んだ側で一覧を変えても、次に読む人に響かない
+        first = load()[1]
+        name, n = first[0].name, len(first)
+        first[0].name = "変えた"
+        first[0].aliases.append("変えた")
+        again = load()[1]
+        assert again[0].name == name and "変えた" not in again[0].aliases and len(again) == n
+
+
+def test_flow(tmp_path):
+    """業務のフローチャート：特記仕様書・条の業務内容から案を作り、照査と打合せを置く。直した一覧がそのまま Word の図になる。"""
+    from docx import Document
+    from kenkon import captions, flow, ledger, outline, review_plan
+    from kenkon.docx_writer import docx_text, markdown_to_docx
+    p = tmp_path / "design"
+    shutil.copytree(ROOT / "samples" / "design", p)
+    shutil.rmtree(p / "input", ignore_errors=True)
+    steps, source, notes = flow.draft(p)
+    names = [s.name for s in steps]
+    assert names[:3] == ["設計計画", "現地踏査", "設計条件の確認"] and names[-3:] == ["数量計算", "報告書作成", "納品"] and "第6408条" in source and not notes
+    main = next(s for s in steps if s.name == "道路詳細設計")
+    assert "横断設計" in main.parts and "照査" not in main.parts and "設計計画" not in main.parts
+    assert [s.name for s in steps if any("照査" in x for x in s.left)] == ["設計条件の確認", "擁壁工詳細設計", "報告書作成"]
+    assert (steps[0].right, steps[2].right, steps[-1].right) == (["初回打合せ"], ["中間打合せ"], ["最終打合せ"])      # 台帳の打合せ3回
+    # 特記仕様書の項目があれば、そちらから
+    (p / "input" / "_text").mkdir(parents=True)
+    (p / "input" / "_text" / "特記仕様書.txt").write_text(
+        "===== 特記仕様書.pdf p.1 =====\n第３条 業務内容\n（１）仮名詳細設計\n・設計計画\n・現地踏査\n・設計条件の整理検討\n・管路部設計\n・特殊部設計\n・数量計算\n・照査\n第４条 打合せ\n", encoding="utf-8")
+    led = ledger.load(p)
+    led.data["打合せ"]["回数"] = 5
+    steps, source, _ = flow.draft(p, led)
+    assert "特記仕様書" in source and [s.name for s in steps] == ["設計計画", "現地踏査", "設計条件の整理検討", "仮名詳細設計", "数量計算", "報告書作成", "納品"]
+    assert steps[3].parts == ["管路部設計", "特殊部設計"] and [s.right for s in steps[2:5]] == [["中間打合せ①"], ["中間打合せ②"], ["中間打合せ③"]]
+    # 調査：同じ言葉で始まる項目は1つの枠にまとめる
+    led.data.update({"業務区分": "環境調査", "業務内容": [{"項目": x} for x in ("計画準備", "鳥類調査 春季調査", "鳥類調査 夏季調査", "結果の整理", "環境整備")]})
+    steps, _, _ = flow.draft(p, led)
+    assert [s.name for s in steps] == ["計画準備", "鳥類調査", "結果の整理", "環境整備", "報告書作成", "納品"] and steps[1].parts == ["春季調査", "夏季調査"]
+    (p / "input" / "_text" / "特記仕様書.txt").unlink()
+    led.data["業務内容"] = []
+    assert flow.draft(p, led)[0] == [] and "業務台帳を書くか" in flow.draft(p, led)[2][0]
+
+    # ひな形の節 → 一覧（技術者が直す）→ Word
+    body = outline.prefill("業務のフローチャート", p, ledger.load(p))
+    assert body[0] == flow.TOKEN and "[要確認" in body[-2] and outline.prefill("検討フロー（全体）", p, ledger.load(p)) is None
+    res = flow.run(p)
+    assert res.made and (p / "drafts" / flow.LIST_NAME).is_file() and "ＳＴＡＲＴ" in docx_text(res.path)
+    flow.write_list(p / "drafts" / flow.LIST_NAME, [flow.Step("準備", ["A（甲、乙）", "B"], ["照査①"], ["初回打合せ", "現地確認"]), flow.Step("納品")])
+    res = flow.run(p)
+    assert not res.made and "道路詳細設計" in res.notes[0]
+    text = review_plan.expand_all("# 計画書\n\n## フロー\n\n〔業務フロー〕\n\n本文。\n\n| a | b |\n|---|---|\n| 1 | 2 |\n", p)
+    out = markdown_to_docx(text, tmp_path / "x.docx")
+    t, plain = Document(str(out)).tables
+    assert [c.text for c in t.rows[2].cells] == ["照査①", "→", "準備\n① A（甲、乙）\n② B", "―", "初回打合せ\n現地確認"] and t.rows[1].cells[2].text == "↓"
+    assert len(t.rows) == 5 and [c.text for c in plain.rows[0].cells] == ["a", "b"]      # ふつうの表はそのまま
+    (p / "drafts" / "業務計画書.md").write_text("# 業務計画書\n\n## 1. 業務フロー\n\n〔業務フロー〕\n", encoding="utf-8")
+    assert not [x for b in captions.books(p) for x in b.tables if "フロー" in x.token]      # 図なので表の題はつけない
+    (p / "drafts" / flow.LIST_NAME).write_text("a,b\n1,2\n", encoding="utf-8")
+    assert "[要確認：業務のフローチャート" in flow.markdown(p)
+    with pytest.raises(flow.FlowError):
+        flow.run(p)
+
+
+def test_notes_not_in_word(tmp_path):
+    """ひな形・表の案内文は Word に入らない。読み手に要る注記と本文のかっこ書きは残る。"""
+    from kenkon import delivery, hikari, ledger, outline, review_plan, tables, todo
+    from kenkon.docx_writer import docx_text, markdown_to_docx
+    assert review_plan.is_note("（会社情報（standards/company/company.json）から写した）")
+    assert not review_plan.is_note("（重要種の確認位置は取扱注意のため示さない）")
+    assert not review_plan.is_note("（1）業務台帳の整理（2回）") and not review_plan.is_note("（業務台帳の[要確認：発注者]）")
+    assert not review_plan.is_note("【下書き】技術者の確認前")
+    p = tmp_path / "design"
+    shutil.copytree(ROOT / "samples" / "design", p)
+    led = ledger.load(p)
+    titles = ["業務概要", "業務項目", "貸与資料", "成果品の内容、部数", "使用する主な機器", "使用する主な図書及び基準", "業務工程", "照査計画", "業務組織計画",
+              "業務のフローチャート", "連絡体制", "安全管理", "その他", "設計条件", "打合せ計画", "位置図", "実施方針"]
+    body = ["# 業務計画書", "", "【下書き】参考の業務計画書（設計/仮名/報告書.pdf）の章・節の見出しを基にしたひな形。本文は写さない。", ""]
+    for n, t in enumerate(titles, 1):
+        body += [f"## {n}. {t}", "", *(outline.prefill(t, p, led) or [])]
+    f = p / "drafts" / "業務計画書.md"
+    f.parent.mkdir(exist_ok=True)
+    f.write_text("\n".join(body) + "\n本文（甲）である。\n", encoding="utf-8")
+    assert f.read_text(encoding="utf-8").count("Word にするとき") >= 10
+    text = review_plan.render(f.read_text(encoding="utf-8"), p, led)
+    rest = review_plan.PENDING.sub("", text)
+    for word in ("Word にするとき", "参考の業務計画書", "standards/", "drafts/", "schedule/", "写した", "から）"):
+        assert word not in rest, word
+    assert "本文（甲）である。" in rest and "監督職員の承諾を得る" in rest and "予定日は工程に合わせて" in rest
+    # [要確認] の説明に例として書いた印は表にせず、使っている印にも数えない
+    assert "「設計条件：樋管」 のように言葉をつける" in text and "〔設計条件：樋管〕" not in tables.find(p)
+    assert hikari.lost_tokens("[要確認：〔設計条件：樋管〕 のように書く]\n\n〔成果品〕", "済んだ") == ["〔成果品〕"]
+    # 一覧表の件数は Word に出る件数と同じ
+    assert len(todo.collect(p, f, led)) == review_plan.pending(text)
+    # 前の版で作った Word に残っていれば、成果品の確認で知らせる
+    (p / "output").mkdir(exist_ok=True)
+    markdown_to_docx("（Word にするとき、業務台帳の表に置き換わる）\n", p / "output" / "old.docx", draft=False)
+    markdown_to_docx(review_plan.render("（Word にするとき、業務台帳の表に置き換わる）\n\n本文\n", p, led), p / "output" / "new.docx", draft=False)
+    assert "案内文が 1か所" in delivery.check_file(p, "output/old.docx")[0] and delivery.check_file(p, "output/new.docx") == []
+    assert "本文" in docx_text(p / "output" / "new.docx")
+
+
+def test_table_column_widths(tmp_path):
+    """表の列幅は書いてある長さに合わせる（No. は細く、資料名は広く）。合計は本文の幅のまま。"""
+    from docx import Document
+    from kenkon.docx_writer import column_widths, markdown_to_docx
+    rows = [["No.", "資料名", "受領日", "備考"], ["1", "令和4年度 仮名線測量業務委託 報告書", "", ""]]
+    w = column_widths(rows, 48)
+    assert abs(sum(w) - 48) < 0.01 and w[0] < 5 and w[1] > 20 and w[2] >= 6
+    long = column_widths([["区分", "内容", "理由"], ["甲", "あ" * 200, "い" * 100]], 48)      # 長い列があっても短い列はつぶれない
+    assert abs(sum(long) - 48) < 0.01 and long[0] >= 3.5 and long[1] > long[2] > 10
+    assert column_widths([["番号", "所見"], ["1", "[要確認：" + "説明" * 60 + "]"]], 48)[0] < 9
+    many = column_widths([["列"] * 30, ["あ" * 9] * 30], 48)
+    assert min(many) > 1 and abs(sum(many) - 48) < 0.01
+    out = markdown_to_docx("| No. | 資料名 |\n|---|---|\n| 1 | 仮名線測量業務委託 報告書 |\n", tmp_path / "a.docx")
+    a, b = Document(str(out)).tables[0].rows[1].cells
+    assert a.width * 3 < b.width
+
+
+def test_emergency_contacts(tmp_path):
+    """緊急時の連絡体制：連絡先の表と順番の図。発注者・受注者は業務台帳から、消防署などは技術者が書くまで [要確認]。"""
+    from docx import Document
+    from kenkon import emergency, ledger, outline, review_plan
+    p = tmp_path / "design"
+    shutil.copytree(ROOT / "samples" / "design", p)
+    led = ledger.load(p)
+    led.data.update({"発注者": "架空県架空土木事務所", "監督職員": {"氏名": "架空 一郎", "電話": "000-111-2222"}})
+    led.data["体制"]["主任技術者"] = "仮名 二郎"
+    text = emergency.markdown(p, led)
+    assert "| 発注者（監督職員） | 架空県架空土木事務所 | 架空 一郎 | 000-111-2222 | [要確認：夜間・休日の連絡先] |" in text
+    assert "| 消防・救急 | [要確認：最寄りの消防署] |  | 119 |" in text and "[要確認：最寄りの救急病院]" in text
+    chart = text[text.index("<!--"):]
+    assert "[要確認" not in chart and "仮名 二郎" in chart and chart.index("主任技術者への連絡") < chart.index("監督職員への報告") < chart.index("事故報告書の提出")
+    res = emergency.run(p)
+    assert res.made and res.pending and (p / "drafts" / emergency.LIST_NAME).is_file()
+    with pytest.raises(emergency.EmergencyError):
+        emergency.run(p, draft=False)
+    emergency.write_list(p / "drafts" / emergency.LIST_NAME, [
+        emergency.Contact(emergency.OWNER, "甲事務所", "乙", "1", "2"), emergency.Contact(emergency.SELF, "丙社", "丁", "3", "4"),
+        emergency.Contact(emergency.FIRE, "仮名消防署", "", "119"), emergency.Contact(emergency.POLICE, "仮名警察署", "", "110")])
+    res = emergency.run(p, draft=False)
+    assert not res.made and res.pending == 0
+    table, chart = Document(str(res.path)).tables
+    assert table.rows[1].cells[1].text == "甲事務所" and chart.rows[0].cells[2].text == "事故・災害の発生"
+    assert "消防・救急 119" in chart.rows[2].cells[4].text and "丁" in chart.rows[4].cells[2].text and len(chart.rows) == 11
+    # ひな形・業務計画書
+    assert "〔緊急連絡体制〕" in outline.prefill("緊急時連絡体制", p, led) and "〔緊急連絡体制〕" in outline.prefill("連絡体制", p, led)
+    out = review_plan.render("〔表題：緊急時の連絡先〕\n\n〔緊急連絡体制〕\n\n〔業務フロー〕\n", p, led)
+    assert "表1" in out and "<!-- 業務フロー：事故・災害の発生 -->" in out and "<!-- 業務フロー -->" in out
+    (p / "drafts" / emergency.LIST_NAME).write_text("a\n1\n", encoding="utf-8")
+    assert emergency.markdown(p, led).startswith("[要確認：緊急時の連絡先")
+
+
+def test_bridge_targets(tmp_path):
+    """点検対象橋梁一覧：橋梁一覧の順。空欄は点検データの諸元、それもなければ [要確認]。業務台帳と橋数が違えば知らせる。"""
+    from kenkon import bridgetables, ledger, outline
+    p = tmp_path / "bridge"
+    shutil.copytree(ROOT / "samples" / "bridge", p)
+    assert "| 1 | サンプル橋 |" in bridgetables.targets_markdown(p)      # 一覧がなければ点検データの橋
+    (p / "bridge" / "橋梁一覧.csv").write_text("No.,橋梁名,路線名,橋長,架設年度\n1,仮名橋,町道1号線,12.5,\n2,サンプル橋,,,\n", encoding="utf-8-sig")
+    text = bridgetables.targets_markdown(p)
+    assert "| 1 | 仮名橋 | 町道1号線 | [要確認：所在地] | 12.5m |" in text and "| 2 | サンプル橋 | 町道サンプル線 |" in text
+    led = ledger.load(p)
+    assert "一覧は 2橋だが、業務台帳の業務内容は 1橋" in text
+    assert outline.prefill("点検対象橋梁一覧表", p, led)[0] == "〔点検対象橋梁一覧〕"
+    one = bridgetables.expand("〔点検対象橋梁一覧：仮名橋〕", p)
+    assert "仮名橋" in one and "サンプル橋" not in one and "一覧は" not in one
+    for f in (p / "bridge").iterdir():
+        f.unlink()
+    assert "別紙一覧表から写す" in bridgetables.targets_markdown(p)
